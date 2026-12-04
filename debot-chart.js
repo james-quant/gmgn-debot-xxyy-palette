@@ -1,0 +1,563 @@
+/* MAIN world, top frame only on debot.ai. Applies and cleanly restores XXYY TradingView palette, density, and 1m preset. */
+(() => {
+  if (
+    typeof window === 'undefined'
+    || typeof top === 'undefined'
+    || top !== window
+    || typeof location === 'undefined'
+    || typeof document === 'undefined'
+    || !/(?:^|\.)debot\.ai$/i.test(location.hostname || '')
+  ) {
+    return;
+  }
+
+  const root = document.documentElement;
+  const selector = 'iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"]';
+  const sessions = new Map();
+
+  const frameCSS = `:root{
+    --dt-bg-color:#111114!important;
+    --tv-color-platform-background:#111114!important;
+    --tv-color-pane-background:#111114!important;
+    --tv-color-pane-background-secondary:#18181a!important;
+    --tv-color-pane-background-hover:#27272b!important;
+    --tv-color-toolbar-button-background-hover:#27272b!important;
+    --tv-color-toolbar-button-text:#8d8f9e!important;
+    --tv-color-toolbar-button-text-hover:#fdfbfc!important;
+    --tv-color-toolbar-button-text-active:#568afa!important;
+    --tv-color-item-active-text:#568afa!important;
+    --tv-color-toolbar-divider-background:#27272b!important;
+  }
+  .layout__area--top,.layout__area--left,.layout__area--center,.layout__area--bottom{
+    background:#111114!important;
+  }`;
+
+  const base = {
+    'paneProperties.background': '#111114',
+    'paneProperties.backgroundType': 'solid',
+    'paneProperties.vertGridProperties.color': '#18181A',
+    'paneProperties.horzGridProperties.color': '#18181A',
+    'paneProperties.crossHairProperties.color': '#27272B',
+    'scalesProperties.fontSize': 14,
+    'scalesProperties.lineColor': '#27272B',
+    'scalesProperties.textColor': '#8D8F9E'
+  };
+
+  const UP_COLOR = '#0A9982';
+  const DOWN_COLOR = '#F33546';
+  const match = (a, b) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+  function roundTrip(target, read, values) {
+    const old = {};
+    const wanted = {};
+    const touched = {};
+    for (const [k, v] of Object.entries(values)) {
+      let value;
+      try { value = read(k); } catch { continue; }
+      if (typeof v === typeof value && !match(v, value)) {
+        old[k] = value;
+        wanted[k] = v;
+      }
+    }
+    try {
+      if (Object.keys(wanted).length) target.applyOverrides(wanted);
+    } catch {}
+    for (const k of Object.keys(wanted)) {
+      try {
+        if (match(read(k), wanted[k])) touched[k] = wanted[k];
+      } catch {}
+    }
+    return () => {
+      const restore = {};
+      for (const k of Object.keys(touched)) {
+        try {
+          if (match(read(k), touched[k])) restore[k] = old[k];
+        } catch {}
+      }
+      try {
+        if (Object.keys(restore).length) target.applyOverrides(restore);
+      } catch {}
+    };
+  }
+
+  const screenshotSpacing = t => {
+    const w = t?.width?.();
+    return Math.round((Number.isFinite(w) && w > 0 ? w / 68.4 : 26.45) * 100) / 100;
+  };
+
+  function setResolutionSafe(api, res) {
+    return new Promise(resolve => {
+      let settled = false;
+      const done = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      try {
+        const ret = api.setResolution(res, done);
+        if (ret && typeof ret.then === 'function') ret.then(done, done);
+        else setTimeout(done, 160);
+      } catch {
+        done();
+      }
+    });
+  }
+
+  function defaultDensity(s) {
+    try {
+      if (s.densityChecked || document.visibilityState === 'hidden') return;
+      const t = s.api.getTimeScale?.();
+      if (!t || !(t.width?.() > 0)) return;
+      const barsSize = s.frame.contentWindow?.chartWidget?.model?.()?.mainSeries?.()?.bars?.()?.size;
+      if (typeof barsSize === 'function' && !(barsSize.call(s.frame.contentWindow.chartWidget.model().mainSeries().bars()) > 0)) return;
+      if (!s.densityReady) {
+        s.densityReady = true;
+        return;
+      }
+      const old = t.barSpacing?.();
+      s.densityChecked = true;
+      if (!Number.isFinite(old) || Math.abs(old - 6) > 0.05) return;
+      const val = screenshotSpacing(t);
+      t.setBarSpacing(val);
+      const applied = t.barSpacing();
+      s.densityUndo = () => {
+        try {
+          if (Math.abs(t.barSpacing() - applied) < 0.05) t.setBarSpacing(old);
+        } catch {}
+      };
+    } catch {}
+  }
+
+  async function restoreView(s) {
+    const v = s.preset;
+    s.preset = null;
+    s.frame.removeAttribute('data-xxdb-preset-active');
+    if (!v) return;
+    try {
+      const a = s.api;
+      if (a.symbol?.() !== v.symbol || a.resolution?.() !== '1') return;
+      const t = a.getTimeScale?.();
+      if (!t) return;
+      const unchanged = Math.abs(t.barSpacing() - v.applied) < 0.05;
+      if (v.res !== '1') await setResolutionSafe(a, v.res);
+      if (unchanged && a.symbol?.() === v.symbol && a.resolution?.() === v.res) {
+        t.setBarSpacing(v.spacing);
+      }
+    } catch {}
+  }
+
+  async function togglePreset(s) {
+    if (!s || s.presetBusy) return;
+    s.presetBusy = true;
+    try {
+      if (s.preset) {
+        await restoreView(s);
+        return;
+      }
+      const a = s.api;
+      const scale = a.getTimeScale?.();
+      const symbol = a.symbol?.();
+      const res = a.resolution?.();
+      const spacing = scale?.barSpacing?.();
+      if (typeof spacing !== 'number' || !Number.isFinite(spacing)) return;
+      s.preset = { symbol, res, spacing };
+      if (res !== '1') await setResolutionSafe(a, '1');
+      if (sessions.get(s.frame) !== s || a.symbol?.() !== symbol || a.resolution?.() !== '1') {
+        s.preset = null;
+        s.frame.removeAttribute('data-xxdb-preset-active');
+        return;
+      }
+      scale.setBarSpacing(screenshotSpacing(scale));
+      s.preset.applied = scale.barSpacing();
+      s.frame.dataset.xxdbPresetActive = 'true';
+    } catch {
+      s.preset = null;
+      s.frame.removeAttribute('data-xxdb-preset-active');
+    } finally {
+      s.presetBusy = false;
+    }
+  }
+
+  const vp = {
+    'volume.color.0': v => v.palettes.volumePalette.colors[0].color,
+    'volume.color.1': v => v.palettes.volumePalette.colors[1].color,
+    'volume.transparency': v => v.styles.vol.transparency
+  };
+
+  function volume(session) {
+    try {
+      const a = session.api;
+      const id = a.getAllStudies?.().find(x => /^volume$/i.test(x.name))?.id;
+      if (id === session.volumeId) return;
+      session.volumeUndo?.();
+      session.volumeUndo = null;
+      session.volumeId = id;
+      if (id == null) return;
+      const v = a.getStudyById?.(id);
+      if (!v?.getStyleValues) return;
+      session.volumeUndo = roundTrip(
+        v,
+        k => vp[k](v.getStyleValues()),
+        { 'volume.color.0': DOWN_COLOR, 'volume.color.1': UP_COLOR, 'volume.transparency': 60 }
+      );
+    } catch {}
+  }
+
+  function applyFeatures(s) {
+    const wantDensity = root.dataset.xxyyDebotChartDensity === 'on';
+    if (wantDensity) {
+      defaultDensity(s);
+    } else {
+      if (s.densityUndo) {
+        s.densityUndo();
+        s.densityUndo = null;
+      }
+      s.densityChecked = false;
+      s.densityReady = false;
+    }
+    volume(s);
+  }
+
+  function drop(frame) {
+    const s = sessions.get(frame);
+    if (!s) return;
+    const reset = restoreView(s);
+    if (s.densityUndo) {
+      s.densityUndo();
+      reset.then(s.densityUndo);
+    }
+    s.volumeUndo?.();
+    s.undo();
+    s.style.remove();
+    frame.removeAttribute('data-xxdb-chart');
+    frame.removeAttribute('data-xxdb-preset-active');
+    sessions.delete(frame);
+  }
+
+  let timer = 0;
+  let lastPresetToken = root.dataset.xxyyDebotTriggerPreset || '';
+  const forced = typeof matchMedia === 'function' ? matchMedia('(forced-colors: active)') : { matches: false };
+  const isEnabled = () => root.dataset.xxyyDebotChart === 'xxyy' && !forced.matches;
+  const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+  function stopTimer() {
+    if (timer) {
+      clearInterval(timer);
+      timer = 0;
+    }
+  }
+
+  function sync() {
+    if (!isEnabled()) {
+      for (const f of [...sessions.keys()]) drop(f);
+      stopTimer();
+      return;
+    }
+    if (isHidden()) {
+      stopTimer();
+      return;
+    }
+
+    for (const f of [...sessions.keys()]) {
+      if (!f.isConnected) drop(f);
+    }
+    if (!timer) {
+      timer = setInterval(() => {
+        if (!isHidden()) sync();
+      }, 1800);
+    }
+
+    for (const f of document.querySelectorAll(selector)) {
+      try {
+        const rawSrc = f.getAttribute('src') || '';
+        const sameOrigin = !rawSrc
+          || rawSrc === 'about:blank'
+          || rawSrc.startsWith('blob:')
+          || new URL(rawSrc, location.href).origin === location.origin;
+        if (!sameOrigin) continue;
+
+        const doc = f.contentDocument;
+        const api = f.contentWindow?.tradingViewApi?.activeChart?.()
+          || f.contentWindow?.tvWidget?.activeChart?.();
+        const series = api?.getSeries?.();
+        if (!doc?.head || !api?.applyOverrides || !api?.properties) continue;
+
+        const prev = sessions.get(f);
+        if (prev?.doc === doc && prev.api === api) {
+          applyFeatures(prev);
+          continue;
+        }
+        drop(f);
+
+        const cp = 'mainSeriesProperties.candleStyle.';
+        const overrides = {
+          ...base,
+          [cp + 'upColor']: UP_COLOR,
+          [cp + 'downColor']: DOWN_COLOR,
+          [cp + 'borderUpColor']: UP_COLOR,
+          [cp + 'borderDownColor']: DOWN_COLOR,
+          [cp + 'wickUpColor']: UP_COLOR,
+          [cp + 'wickDownColor']: DOWN_COLOR
+        };
+        const read = k => {
+          if (k.startsWith(cp) && typeof series?.chartStyleProperties === 'function') {
+            try {
+              const val = series.chartStyleProperties(1)?.[k.slice(cp.length)];
+              if (val !== undefined) return val;
+            } catch {}
+          }
+          return k.split('.').reduce((o, n) => o?.[n], api.properties())?.value?.();
+        };
+
+        const undo = roundTrip(api, read, overrides);
+        const style = doc.createElement('style');
+        style.dataset.xxdbChartChrome = '';
+        style.textContent = frameCSS;
+        doc.head.append(style);
+
+        const s = { api, doc, style, undo, frame: f };
+        sessions.set(f, s);
+        applyFeatures(s);
+        f.setAttribute('data-xxdb-chart', 'xxyy');
+      } catch {}
+    }
+
+    const token = root.dataset.xxyyDebotTriggerPreset || '';
+    if (token && token !== lastPresetToken) {
+      lastPresetToken = token;
+      const first = sessions.values().next().value;
+      if (first) togglePreset(first);
+    }
+  }
+
+  let cachedSpaRoot = null;
+  let cachedSpaNav = null;
+  let cachedSpaExhausted = false;
+  let lastSpaHref = '';
+  let lastSpaTs = 0;
+
+  function inspectCandidateRouter(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    if (typeof obj.navigate === 'function' && (obj.state || obj.routes || typeof obj.subscribe === 'function')) {
+      return { kind: 'router', ref: obj };
+    }
+    if (obj.router && typeof obj.router.navigate === 'function') {
+      return { kind: 'router', ref: obj.router };
+    }
+    if (obj.navigator && typeof obj.navigator.push === 'function') {
+      return { kind: 'navigator', ref: obj.navigator };
+    }
+    if (typeof obj.push === 'function' && ('createHref' in obj || 'encodeLocation' in obj || 'listen' in obj || 'location' in obj)) {
+      return { kind: 'navigator', ref: obj };
+    }
+    if (obj.history && typeof obj.history.push === 'function') {
+      return { kind: 'navigator', ref: obj.history };
+    }
+    return null;
+  }
+
+  function findDebotSpaNavigator() {
+    const appRoot = document.getElementById?.('root') || document.querySelector?.('#root') || null;
+    if (!appRoot) return null;
+    if (
+      cachedSpaRoot === appRoot
+      && cachedSpaNav
+      && (cachedSpaNav.kind === 'router' || cachedSpaExhausted)
+      && (typeof cachedSpaNav.ref?.push === 'function' || typeof cachedSpaNav.ref?.navigate === 'function')
+    ) {
+      return cachedSpaNav;
+    }
+
+    const roots = [];
+    for (const host of [appRoot, appRoot.firstElementChild].filter(Boolean)) {
+      try {
+        for (const k of Object.keys(host)) {
+          if (k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$')) {
+            if (host[k]) roots.push(host[k]);
+          }
+        }
+        if (host._reactRootContainer?._internalRoot?.current) {
+          roots.push(host._reactRootContainer._internalRoot.current);
+        }
+      } catch {}
+    }
+
+    const visited = new Set();
+    const queue = [...roots];
+    let steps = 0;
+    let bestNavigator = null;
+    let navFoundAtStep = 0;
+
+    const considerHit = hit => {
+      if (!hit) return null;
+      if (hit.kind === 'router') {
+        cachedSpaRoot = appRoot;
+        cachedSpaNav = hit;
+        cachedSpaExhausted = true;
+        return hit;
+      }
+      if (!bestNavigator) {
+        bestNavigator = hit;
+        navFoundAtStep = steps;
+      }
+      return null;
+    };
+
+    while (queue.length && steps < 2500) {
+      if (bestNavigator && steps - navFoundAtStep > 800) break;
+      const fiber = queue.shift();
+      if (!fiber || typeof fiber !== 'object' || visited.has(fiber)) continue;
+      visited.add(fiber);
+      steps++;
+
+      for (const props of [fiber.memoizedProps, fiber.pendingProps]) {
+        if (!props || typeof props !== 'object') continue;
+        const routerHit = considerHit(inspectCandidateRouter(props.value)) || considerHit(inspectCandidateRouter(props));
+        if (routerHit) return routerHit;
+      }
+
+      let ctxItem = fiber.dependencies?.firstContext;
+      let ctxSteps = 0;
+      while (ctxItem && ctxSteps++ < 24) {
+        const routerHit = considerHit(inspectCandidateRouter(ctxItem.memoizedValue));
+        if (routerHit) return routerHit;
+        ctxItem = ctxItem.next;
+      }
+
+      let hook = fiber.memoizedState;
+      let hookSteps = 0;
+      while (hook && typeof hook === 'object' && hookSteps++ < 32) {
+        const routerHit = considerHit(inspectCandidateRouter(hook.memoizedState));
+        if (routerHit) return routerHit;
+        hook = hook.next;
+      }
+
+      if (fiber.child) queue.push(fiber.child);
+      if (fiber.sibling) queue.push(fiber.sibling);
+    }
+
+    if (bestNavigator) {
+      cachedSpaRoot = appRoot;
+      cachedSpaNav = bestNavigator;
+      cachedSpaExhausted = true;
+      return bestNavigator;
+    }
+    return null;
+  }
+
+  function spaNavigateDebot(rawHref) {
+    const raw = String(rawHref || '').trim();
+    if (!raw) return false;
+    let u;
+    try {
+      u = new URL(raw, location.href);
+      if (u.origin !== location.origin) return false;
+    } catch {
+      return false;
+    }
+    const targetPath = u.pathname + u.search + u.hash;
+    const now = Date.now();
+    if (targetPath === lastSpaHref && now - lastSpaTs < 35) return true;
+    lastSpaHref = targetPath;
+    lastSpaTs = now;
+
+    root.removeAttribute?.('data-xxdb-spa-nav');
+    if (root.dataset) delete root.dataset.xxdbSpaNav;
+
+    const currentPath = (location.pathname || '') + (location.search || '') + (location.hash || '');
+    if (targetPath === currentPath) {
+      root.setAttribute?.('data-xxdb-spa-nav-ack', targetPath);
+      return true;
+    }
+
+    const found = findDebotSpaNavigator();
+    if (found) {
+      try {
+        if (found.kind === 'router') found.ref.navigate(targetPath);
+        else found.ref.push(targetPath);
+        root.setAttribute?.('data-xxdb-spa-nav-ack', targetPath);
+        setTimeout(sync, 40);
+        return true;
+      } catch {
+        cachedSpaNav = null;
+      }
+    }
+
+    let handledByLink = false;
+    const appRoot = document.getElementById?.('root') || document.querySelector?.('#root') || document.body;
+    if (appRoot && typeof document.createElement === 'function') {
+      const tempA = document.createElement('a');
+      tempA.setAttribute?.('href', targetPath);
+      tempA.href = targetPath;
+      tempA.setAttribute?.('data-discover', 'true');
+      tempA.setAttribute?.('data-xxdb-spa-temp', 'true');
+      if (tempA.style) tempA.style.display = 'none';
+      const guard = ev => { ev?.preventDefault?.(); };
+      window.addEventListener?.('click', guard, { once: true });
+      try {
+        appRoot.appendChild ? appRoot.appendChild(tempA) : appRoot.append?.(tempA);
+        if (typeof MouseEvent === 'function' && typeof tempA.dispatchEvent === 'function') {
+          const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, view: window, button: 0 });
+          tempA.dispatchEvent(clickEv);
+          const afterPath = (location.pathname || '') + (location.search || '') + (location.hash || '');
+          if (afterPath === targetPath) handledByLink = true;
+        }
+      } catch {} finally {
+        tempA.remove?.();
+        window.removeEventListener?.('click', guard);
+      }
+    }
+
+    if (!handledByLink) {
+      try {
+        window.history?.pushState?.({}, '', targetPath);
+        const popEv = typeof PopStateEvent === 'function'
+          ? new PopStateEvent('popstate', { state: {} })
+          : { type: 'popstate', state: {} };
+        window.dispatchEvent?.(popEv);
+      } catch {}
+    }
+    root.setAttribute?.('data-xxdb-spa-nav-ack', targetPath);
+    setTimeout(sync, 40);
+    return true;
+  }
+
+  function onSpaNavEvent(ev) {
+    const detailHref = typeof ev?.detail === 'string'
+      ? ev.detail
+      : (ev?.detail?.href || root.getAttribute?.('data-xxdb-spa-nav') || root.dataset?.xxdbSpaNav || '');
+    if (detailHref) spaNavigateDebot(detailHref);
+  }
+
+  function handleRootMutation(records) {
+    const navAttr = root.getAttribute?.('data-xxdb-spa-nav') || root.dataset?.xxdbSpaNav || '';
+    if (navAttr) spaNavigateDebot(navAttr);
+    else if (
+      Array.isArray(records)
+      && records.length > 0
+      && records.every(r => r?.type === 'attributes' && r.attributeName === 'data-xxdb-spa-nav')
+    ) {
+      return;
+    }
+    sync();
+  }
+
+  globalThis.xxDebotChartHelpers = { findDebotSpaNavigator, spaNavigateDebot };
+
+  root.addEventListener?.('xxdb:spa-nav', onSpaNavEvent);
+  window.addEventListener('xxdb:spa-nav', onSpaNavEvent);
+  new MutationObserver(handleRootMutation).observe(root, {
+    attributes: true,
+    attributeFilter: ['data-xxyy-debot-chart', 'data-xxyy-debot-chart-density', 'data-xxyy-debot-trigger-preset', 'data-xxdb-spa-nav', 'class']
+  });
+  document.addEventListener?.('visibilitychange', () => {
+    if (isHidden()) stopTimer();
+    else sync();
+  });
+  window.addEventListener('pagehide', () => {
+    stopTimer();
+    for (const f of [...sessions.keys()]) drop(f);
+  });
+  window.addEventListener('pageshow', sync);
+  sync();
+})();

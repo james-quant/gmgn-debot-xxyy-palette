@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check all extension scripts
+        run: |
+          for f in *.js; do
+            node --check "$f"
+          done
+      - name: Validate manifest.json
+        run: |
+          node -e "const m = JSON.parse(require('fs').readFileSync('manifest.json','utf8')); if (m.manifest_version !== 3) process.exit(1); console.log('manifest v' + m.version + ' (' + m.content_scripts.length + ' content_scripts)');"
+      - name: Static security invariants on gmgn-tap.js
+        run: |
+          if grep -En "postMessage\([^)]*['\"]\*['\"]|setRequestHeader|getAllResponseHeaders|getResponseHeader|document\.cookie|localStorage" gmgn-tap.js; then
+            echo "Security invariant violated in gmgn-tap.js"
+            exit 1
+          fi
+          echo "gmgn-tap.js security checks clean"
+      - name: Run 48-check Node VM test suite
+        run: node tests/verify_extension.mjs

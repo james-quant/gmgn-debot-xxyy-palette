@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GMGN &amp; DeBot · XXYY</title>
+  <link rel="icon" href="icons/icon-32.png">
+  <link rel="stylesheet" href="font-faces.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header class="glass-head">
+      <strong class="brand"><img src="icons/icon-64.png" width="24" height="24" alt=""><span>GMGN · DeBot / XXYY</span></strong>
+      <button id="language" type="button">中文</button>
+    </header>
+    <div id="site-switch" role="tablist" aria-label="Target site" class="site-switch">
+      <button type="button" id="site-gmgn" role="tab" data-site="gmgn" aria-selected="true">
+        <i class="site-dot" aria-hidden="true"></i><span>GMGN</span>
+      </button>
+      <button type="button" id="site-debot" role="tab" data-site="debot" aria-selected="false">
+        <i class="site-dot" aria-hidden="true"></i><span>DeBot</span>
+      </button>
+    </div>
+    <h1 id="label">All panels</h1>
+    <div role="group" aria-labelledby="label" class="choices">
+      <button type="button" id="xxyy" aria-pressed="false" disabled>XXYY</button>
+      <button type="button" id="original" aria-pressed="false" disabled>GMGN original</button>
+    </div>
+    <p id="detail" role="status"></p>
+    <section id="modules" aria-label="Panel appearance"></section>
+    <p id="tip" class="tip"></p>
+    <footer>
+      <button type="button" id="reset">Reset</button>
+      <span id="version"></span>
+    </footer>
+  </main>
+  <script src="prefs.js"></script>
+  <script src="debot-prefs.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

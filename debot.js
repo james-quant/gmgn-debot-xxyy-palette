@@ -1,0 +1,1529 @@
+/* DeBot XXYY palette coordinator, activity row classifier, structural tagger, and Shadow DOM quick-settings UI. */
+(() => {
+  const BUY_TEXT_RE = /^(?:买入|建仓|加仓|buy|bought)$/i;
+  const SELL_TEXT_RE = /^(?:卖出|减仓|清仓|sell|sold)$/i;
+
+  function parseRgbColor(colorStr) {
+    if (typeof colorStr !== 'string' || !colorStr) return null;
+    const m = colorStr.match(/rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*[,/]\s*(\d+(?:\.\d+)?))?/i);
+    if (!m) return null;
+    const r = Number(m[1]);
+    const g = Number(m[2]);
+    const b = Number(m[3]);
+    const a = m[4] === undefined ? 1 : Number(m[4]);
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a <= 0.05) return null;
+    return [r, g, b, a];
+  }
+
+  function classifyActivityRow(rowEl) {
+    if (!rowEl || typeof rowEl !== 'object') return '';
+    const chip = rowEl.querySelector?.('.MuiChip-root') || null;
+    const tds = rowEl.querySelectorAll?.('td');
+    const cell2 = rowEl.cells?.[1]
+      || (tds && tds.length > 1 ? tds[1] : null)
+      || rowEl.querySelector?.('td:nth-child(2)')
+      || rowEl.children?.[1]
+      || null;
+
+    const candidates = [chip, cell2];
+    if (!chip && !cell2) candidates.push(rowEl);
+
+    for (const el of candidates) {
+      if (!el) continue;
+      const text = String(el.textContent ?? el.innerText ?? '').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      if (BUY_TEXT_RE.test(text)) return 'buy';
+      if (SELL_TEXT_RE.test(text)) return 'sell';
+    }
+
+    for (const el of [chip, chip?.querySelector?.('.MuiChip-label, span'), cell2, (!chip && !cell2 ? rowEl : null)]) {
+      if (!el) continue;
+      let colorStr = el.style?.color || '';
+      if (!colorStr && typeof getComputedStyle === 'function') {
+        try { colorStr = getComputedStyle(el)?.color || ''; } catch {}
+      }
+      const rgb = parseRgbColor(colorStr);
+      if (rgb) {
+        const [r, g] = rgb;
+        if (g > r + 20) return 'buy';
+        if (r > g + 20) return 'sell';
+      }
+    }
+    return '';
+  }
+
+  let lastConfirmedDark = false;
+
+  function isDeBotDarkPage(forceDark = false) {
+    if (forceDark) return true;
+    if (typeof document === 'undefined') return false;
+    const root = document.documentElement;
+    if (!root) return false;
+    const body = document.body;
+    const themeAttr = (
+      root.dataset?.theme
+      || root.getAttribute?.('data-theme')
+      || root.dataset?.colorMode
+      || body?.dataset?.theme
+      || body?.getAttribute?.('data-theme')
+      || ''
+    ).toLowerCase();
+
+    if (root.classList?.contains('light') || body?.classList?.contains('light') || /^(light|day)$/.test(themeAttr)) {
+      lastConfirmedDark = false;
+      return false;
+    }
+    if (root.classList?.contains('dark') || body?.classList?.contains('dark') || /dark|night|black|dusk|obsidian/.test(themeAttr)) {
+      lastConfirmedDark = true;
+      return true;
+    }
+    const csFn = typeof getComputedStyle === 'function'
+      ? getComputedStyle
+      : (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle.bind(window) : null);
+    if (csFn) {
+      try {
+        const rootCss = csFn(root);
+        const scheme = rootCss.colorScheme || '';
+        if (/\blight\b/i.test(scheme) && !/\bdark\b/i.test(scheme)) {
+          lastConfirmedDark = false;
+          return false;
+        }
+        if (/\bdark\b/i.test(scheme)) {
+          lastConfirmedDark = true;
+          return true;
+        }
+        const probe = body || root;
+        const rgb = parseRgbColor(csFn(probe).backgroundColor || '');
+        if (rgb) {
+          const luma = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+          if (luma < 128) {
+            lastConfirmedDark = true;
+            return true;
+          }
+          lastConfirmedDark = false;
+          return false;
+        }
+        const bgVar = (
+          rootCss.getPropertyValue?.('--dt-bg-primary')
+          || rootCss.getPropertyValue?.('--bg-base')
+          || rootCss.getPropertyValue?.('--bg-surface')
+          || ''
+        ).trim();
+        if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(bgVar)) {
+          const hex = bgVar.slice(1);
+          const n = hex.length === 3
+            ? hex.split('').map(ch => parseInt(ch + ch, 16))
+            : [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+          const varDark = (n[0] * 0.299 + n[1] * 0.587 + n[2] * 0.114) < 128;
+          lastConfirmedDark = varDark;
+          return varDark;
+        }
+      } catch {}
+    }
+    return lastConfirmedDark;
+  }
+
+  function formatCompactUsd(n) {
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n >= 1e9) return '$' + (n / 1e9).toFixed(n / 1e9 >= 100 ? 0 : 2).replace(/\.?0+$/, '') + 'B';
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(n / 1e6 >= 100 ? 0 : 2).replace(/\.?0+$/, '') + 'M';
+    if (n >= 1e3) return '$' + (n / 1e3).toFixed(n / 1e3 >= 100 ? 0 : 1).replace(/\.0$/, '') + 'K';
+    if (n >= 1) return '$' + n.toFixed(2).replace(/\.?0+$/, '');
+    return '$' + Number(n.toPrecision(3));
+  }
+
+  function parseRecentPct(raw) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+    const s = String(raw).trim();
+    if (!s || /^(?:--|—|-|null|undefined|nan|infinity)$/i.test(s)) return null;
+    const clean = s.endsWith('%') ? s.slice(0, -1).trim() : s;
+    const n = Number(clean.replace(/,/g, ''));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function extractRecentPct24h(item) {
+    if (!item || typeof item !== 'object') return { pct: '', pctDown: false };
+    const keys = [
+      'price_change_24h', 'priceChange24h', 'change_24h', 'change24h',
+      'pct_24h', 'pct24h', 'percent_24h', 'percent24h',
+      'price_change_percentage_24h', 'change_pct_24h', 'rate_24h',
+      'rose_24h', 'increase_24h', 'price_24h_change', 'h24_change',
+      'chg24h', 'percent_change_24h'
+    ];
+    let n = null;
+    for (const k of keys) {
+      if (!Object.hasOwn(item, k)) continue;
+      n = parseRecentPct(item[k]);
+      if (n !== null) break;
+    }
+    if (n === null) {
+      const rawP24 = item.price_24h ?? item.price24h;
+      if (typeof rawP24 === 'string' && rawP24.trim().endsWith('%')) {
+        n = parseRecentPct(rawP24);
+      } else {
+        const price = Number(item.price);
+        const p24 = parseRecentPct(rawP24);
+        if (Number.isFinite(price) && price > 0 && p24 !== null && p24 > 0) {
+          n = ((price - p24) / p24) * 100;
+        }
+      }
+    }
+    if (n === null || !Number.isFinite(n)) return { pct: '', pctDown: false };
+    const rounded = Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2);
+    const clean = rounded.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
+    const pct = (clean === '-0' || clean === '+0') ? '0%' : ((n > 0 ? '+' : '') + clean + '%');
+    return { pct, pctDown: n < 0 };
+  }
+
+  function readDeBotRecentHistory(storage, currentPathname = '') {
+    let raw = null;
+    try {
+      const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+      if (!store) return [];
+      if (typeof store.getItem === 'function') raw = store.getItem('history_bar');
+      else if (typeof store === 'object') raw = store.history_bar;
+    } catch {
+      return [];
+    }
+    if (!raw) return [];
+    let list;
+    try {
+      list = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(list)) return [];
+
+    const pm = String(currentPathname || '').match(/\/token\/[^/]+\/(\d+_)/i);
+    const acctPrefix = pm ? pm[1] : '';
+    const seen = new Set();
+    const out = [];
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const chain = String(item.chain || '').trim().toLowerCase();
+      const rawAddr = String(item.address || '').trim();
+      if (!chain || !rawAddr) continue;
+      const key = chain + ':' + rawAddr.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const symbol = String(item.symbol || item.name || '').trim() || rawAddr.slice(0, 6);
+      const name = String(item.name || '').trim();
+      const rawLogo = typeof item.logo === 'string' ? item.logo.trim() : '';
+      const logo = /^(?:https?:\/\/|\/)/i.test(rawLogo) ? rawLogo : '';
+      const price = Number(item.price);
+      const rawSupply = Number(item.total_supply);
+      const decimals = Number(item.decimals);
+
+      let mcNum = 0;
+      if (Number.isFinite(price) && price > 0 && Number.isFinite(rawSupply) && rawSupply > 0) {
+        const supply = (rawSupply > 1e15 && Number.isFinite(decimals) && decimals > 0)
+          ? (rawSupply / Math.pow(10, decimals))
+          : rawSupply;
+        if (Number.isFinite(supply) && supply > 0) mcNum = price * supply;
+      }
+
+      const fullAddr = (acctPrefix && !/^\d+_/.test(rawAddr)) ? (acctPrefix + rawAddr) : rawAddr;
+      const href = '/token/' + encodeURIComponent(chain) + '/' + encodeURIComponent(fullAddr);
+      const { pct, pctDown } = extractRecentPct24h(item);
+
+      out.push({
+        chain,
+        address: rawAddr,
+        symbol,
+        name,
+        logo,
+        price: Number.isFinite(price) ? price : 0,
+        mcNum,
+        mc: formatCompactUsd(mcNum),
+        pct,
+        pctDown,
+        href,
+        timestamp: Number(item.creation_timestamp) || 0
+      });
+      if (out.length >= 30) break;
+    }
+    return out;
+  }
+
+  function isMainWorkspaceCandidate(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.matches?.('[data-xxdb-sb-dock], [data-xxdb-dashboard], [data-xxdb-trade-pane]')) return true;
+    return Boolean(
+      el.querySelector?.('[data-xxdb-sb-dock], [data-xxdb-sb], [data-xxdb-dashboard], [data-xxdb-trade-pane], iframe[id^="tradingview_"], iframe[src*="tradingview"], table.MuiTable-root, main')
+    );
+  }
+
+  function findSecondaryTopStrip(docOrWrapper) {
+    const isWrapperEl = Boolean(docOrWrapper && docOrWrapper.nodeType === 1 && docOrWrapper.classList?.contains?.('page-wrapper'));
+    const doc = (!isWrapperEl && docOrWrapper && typeof docOrWrapper.querySelector === 'function')
+      ? docOrWrapper
+      : (typeof document !== 'undefined' ? document : null);
+    const wrapper = isWrapperEl
+      ? docOrWrapper
+      : (doc?.querySelector?.('.page-wrapper') || null);
+    if (!wrapper) return null;
+
+    const children = [...(wrapper.children || [])];
+    const header = children.find(c => c?.tagName === 'HEADER' || c?.matches?.('header.MuiAppBar-root')) || null;
+    const scroller = wrapper.querySelector?.('.favorite-bar-virtual-scroller')
+      || wrapper.querySelector?.('[aria-label="最近"], [aria-label="持有"], [aria-label="观察代币"], [aria-label="自选"], [aria-label="Recent"], [aria-label="Watchlist"]');
+    let markerStrip = scroller ? scroller.closest?.('.page-wrapper > *') : null;
+    if (!markerStrip && scroller) {
+      let cur = scroller;
+      while (cur && cur.parentElement && cur.parentElement !== wrapper) cur = cur.parentElement;
+      if (cur?.parentElement === wrapper) markerStrip = cur;
+    }
+
+    const candidate = markerStrip || header?.nextElementSibling || null;
+    if (!candidate || candidate === header || candidate.tagName === 'HEADER') return null;
+    if (candidate.matches?.('[data-xxdb-footer]')) return null;
+    if (isMainWorkspaceCandidate(candidate)) return null;
+
+    const hasOtherWorkspace = children.some(sib => (
+      sib !== header
+      && sib !== candidate
+      && sib.tagName !== 'HEADER'
+      && !sib.matches?.('[data-xxdb-footer]')
+    ));
+    if (!hasOtherWorkspace) return null;
+
+    if (candidate.getAttribute?.('data-xxdb-topstrip-hidden') === 'true') return candidate;
+    if (markerStrip === candidate) return candidate;
+
+    const inlineH = parseFloat(candidate.style?.height || candidate.style?.minHeight || '');
+    if (Number.isFinite(inlineH) && inlineH > 0 && inlineH <= 44) return candidate;
+    if (typeof candidate.getBoundingClientRect === 'function') {
+      try {
+        const r = candidate.getBoundingClientRect();
+        if (r && r.height > 0 && r.height <= 44) return candidate;
+      } catch {}
+    }
+    return null;
+  }
+
+  function syncTopStrip(doc, shouldHide, targetOverride) {
+    const scope = doc || (typeof document !== 'undefined' ? document : null);
+    if (!scope?.querySelectorAll) return null;
+    const target = shouldHide
+      ? (targetOverride !== undefined ? targetOverride : findSecondaryTopStrip(scope))
+      : null;
+    for (const el of scope.querySelectorAll('[data-xxdb-topstrip-hidden]') || []) {
+      if (el !== target) el.removeAttribute('data-xxdb-topstrip-hidden');
+    }
+    if (target && target.tagName !== 'HEADER') {
+      if (target.getAttribute('data-xxdb-topstrip-hidden') !== 'true') {
+        target.setAttribute('data-xxdb-topstrip-hidden', 'true');
+      }
+    }
+    return target;
+  }
+
+  globalThis.xxDebotHelpers = {
+    classifyActivityRow,
+    isDeBotDarkPage,
+    readDeBotRecentHistory,
+    findSecondaryTopStrip,
+    syncTopStrip
+  };
+
+  const isDebotHost = typeof location !== 'undefined'
+    && typeof document !== 'undefined'
+    && /(?:^|\.)debot\.ai$/i.test(location.hostname || '');
+  if (!isDebotHost || globalThis.xxDebotSync) return;
+
+  const root = document.documentElement;
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.3.0';
+  const forced = typeof matchMedia === 'function'
+    ? matchMedia('(forced-colors: active)')
+    : { matches: false, addEventListener: () => {} };
+
+  const COPY = {
+    zh: {
+      brand: 'DeBot · XXYY',
+      xxyy: 'XXYY 外观',
+      native: 'DeBot 原版',
+      mixed: '已自定义',
+      lightWarn: '检测到 DeBot 处于浅色模式，请切换至深色模式或点击强制启用',
+      toggleTip: '一键切换 XXYY / DeBot 原版 (Alt+Shift+X)',
+      openTip: '打开 DeBot XXYY 快捷设置面板 (Alt+X)',
+      parts: {
+        surface: '全局底色',
+        chart: 'K 线图表',
+        dashboard: '下方活动看板',
+        panels: '交易与悬浮面板',
+        sidebar: '左侧监控边栏'
+      },
+      opts: {
+        forceDark: '强制深色',
+        chartDensity: '自动宽距',
+        quickNav: '快捷导航',
+        sidebarCollapsed: '收起边栏',
+        sidebarNewTab: '新标签打开'
+      },
+      addCol: '+ 新增分栏',
+      navTitle: '快捷导航栏',
+      navItems: {
+        recent: '最近',
+        hold: '持有',
+        fav: '自选',
+        hot: '热门',
+        track: '追踪',
+        social: '社媒',
+        ai: 'AI'
+      },
+      recentTitle: '最近浏览',
+      recentEmpty: '暂无最近浏览代币',
+      pickNavTitle: '选择快捷按钮',
+      forceBtn: '强制启用',
+      diagTitle: '当前页状态',
+      preset1m: '1m 视图',
+      presetTip: '切换 1 分钟 / 每屏约 68 根 K 线 (再点还原)',
+      hint: 'Alt+X 设置 · Alt+Shift+X 切换',
+      reset: '恢复默认',
+      close: '关闭',
+      langBtn: 'EN',
+      shortOn: 'XXYY',
+      shortOff: 'DeBot'
+    },
+    en: {
+      brand: 'DeBot · XXYY',
+      xxyy: 'XXYY',
+      native: 'DeBot original',
+      mixed: 'Mixed',
+      lightWarn: 'DeBot is in Light Mode. Switch DeBot to Dark Mode or force enable.',
+      toggleTip: 'Toggle XXYY / DeBot original (Alt+Shift+X)',
+      openTip: 'Open DeBot XXYY quick settings (Alt+X)',
+      parts: {
+        surface: 'Global surface',
+        chart: 'Chart',
+        dashboard: 'Below chart',
+        panels: 'Trade & panels',
+        sidebar: 'Left sidebar'
+      },
+      opts: {
+        forceDark: 'Force dark',
+        chartDensity: 'Auto spacing',
+        quickNav: 'Quick nav',
+        sidebarCollapsed: 'Collapsed',
+        sidebarNewTab: 'New tab'
+      },
+      addCol: '+ Add column',
+      navTitle: 'Quick navigation',
+      navItems: {
+        recent: 'Recent',
+        hold: 'Hold',
+        fav: 'Watch',
+        hot: 'Hot',
+        track: 'Track',
+        social: 'Social',
+        ai: 'AI'
+      },
+      recentTitle: 'Recent History',
+      recentEmpty: 'No recent tokens yet',
+      pickNavTitle: 'Pick QuickNav pills',
+      forceBtn: 'Force enable',
+      diagTitle: 'Page status',
+      preset1m: '1m View',
+      presetTip: 'Match screenshot: 1m, ~68 bars per screen (click again to restore)',
+      hint: 'Alt+X Settings · Alt+Shift+X Toggle',
+      reset: 'Reset',
+      close: 'Close',
+      langBtn: '中文',
+      shortOn: 'XXYY',
+      shortOff: 'DeBot'
+    }
+  };
+
+  let state = {
+    mode: 'xxyy',
+    language: 'zh',
+    parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
+    opts: { ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }) },
+    allowed: true
+  };
+  let ready = false;
+  let lastHref = location.href;
+  let scanTimer = 0;
+  let observedBody = null;
+
+  let triggerHost, triggerRefs, floatingMode = false, floatBottom = 52, rejectedHeader = null;
+  let popoverHost, popoverBox, popoverOpen = false, lastAnchor = null, lastPopoverHtml = '';
+  let chartBarHost, chartBarRefs, chartFrameRef = null;
+  let chartWatchMut = null, chartPollTimer = 0;
+  let quickNavHost = null, quickNavSig = '', quickNavPopHost = null, quickNavPopKind = '', quickNavPopAnchor = null;
+  let activeStripKey = '';
+  let activeFooterKey = '';
+
+  const OWN_MUT_SEL = '[data-xxyy-debot-trigger],[data-xxyy-debot-popover-host],[data-xxyy-debot-chart-bar],[data-xxdb-quicknav],[data-xxdb-quicknav-pop],[data-xxdb-sb-dock],[data-xxdb-sb],[data-xxdb-sb-frame],[data-xxdb-spa-temp]';
+  const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+  const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
+  function isOwnEl(n) {
+    if (!n) return false;
+    const el = n.nodeType === 1 ? n : n.parentElement;
+    return Boolean(el?.closest?.(OWN_MUT_SEL));
+  }
+  function isOwnMutRecord(r) {
+    if (!r) return false;
+    if (isOwnEl(r.target)) return true;
+    if (r.type === 'childList') {
+      const added = r.addedNodes ? [...r.addedNodes] : [];
+      const removed = r.removedNodes ? [...r.removedNodes] : [];
+      const changed = [...added, ...removed];
+      if (changed.length > 0 && changed.every(isOwnEl)) return true;
+    }
+    return false;
+  }
+
+  const t = () => COPY[state.language === 'zh' ? 'zh' : 'en'];
+
+  const escHtml = s => String(s ?? '').replace(/[&<>"']/g, ch => (
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;'
+  ));
+
+  const NAV_NATIVE = {
+    recent: { kind: 'strip', labels: ['最近', 'Recent'] },
+    hold: { kind: 'strip', labels: ['持有', 'Hold', 'Holding', 'Holdings'] },
+    fav: { kind: 'strip', labels: ['观察代币', '自选', 'Watchlist', 'Watch'] },
+    hot: { kind: 'footer', labels: ['热门', 'Hot', 'Trending'] },
+    track: { kind: 'footer', labels: ['钱包追踪', 'Wallet Track', 'Track'] },
+    social: { kind: 'footer', labels: ['社媒监控', 'Social Monitor', 'Social'] },
+    ai: { kind: 'footer', labels: ['AI 信号', 'AI Signal', 'AI Signals'] }
+  };
+
+  function toggleNavItem(key) {
+    const pool = globalThis.xxDebotPrefs?.navPool || ['recent', 'hold', 'fav', 'hot', 'track', 'social', 'ai'];
+    const cur = Array.isArray(state.opts.navItems) ? state.opts.navItems : ['recent', 'hold', 'fav', 'hot', 'track', 'social'];
+    let next;
+    if (cur.includes(key)) {
+      if (cur.length <= 1) return;
+      next = cur.filter(k => k !== key);
+    } else {
+      const set = new Set([...cur, key]);
+      next = pool.filter(k => set.has(k));
+    }
+    globalThis.xxDebotPrefs?.setNavItems(next);
+  }
+
+  function findTopStripEl() {
+    const anchor = document.querySelector('.favorite-bar-virtual-scroller')
+      || document.querySelector('[aria-label="最近"], [aria-label="持有"], [aria-label="观察代币"]');
+    return anchor?.closest('.page-wrapper > *') || null;
+  }
+
+  function findStripNativeBtn(labels) {
+    const strip = findTopStripEl() || document;
+    const roots = strip !== document ? [strip, document] : [document];
+    const esc = s => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'));
+    for (const scope of roots) {
+      for (const lbl of labels) {
+        const hit = scope.querySelector('[aria-label="' + esc(lbl) + '"]');
+        if (hit && !hit.closest('[data-xxdb-quicknav],[data-xxdb-quicknav-pop]')) {
+          return hit.closest('button, [role="button"]') || hit;
+        }
+      }
+    }
+    return null;
+  }
+
+  function detectActiveStripKey() {
+    for (const k of ['recent', 'hold', 'fav']) {
+      const btn = findStripNativeBtn(NAV_NATIVE[k].labels);
+      if (!btn || typeof getComputedStyle !== 'function') continue;
+      const svg = btn.querySelector('svg') || btn;
+      const rgb = parseRgbColor(getComputedStyle(svg).color) || parseRgbColor(getComputedStyle(btn).color);
+      if (rgb && (rgb[0] + rgb[1] + rgb[2]) / 3 > 190) return k;
+    }
+    return '';
+  }
+
+  function findFooterNativeBtn(labels) {
+    const wrapper = findPageWrapper();
+    const footer = document.querySelector('[data-xxdb-footer]') || findFooterBar(wrapper);
+    const scopes = footer ? [footer, wrapper] : [wrapper];
+    const norm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const wanted = labels.map(norm);
+    for (const scope of scopes) {
+      if (!scope) continue;
+      const btns = [...scope.querySelectorAll('button, a')].filter(
+        el => !el.closest('header, [data-xxdb-quicknav], [data-xxdb-quicknav-pop], .favorite-bar-virtual-scroller')
+      );
+      for (const w of wanted) {
+        const exact = btns.find(el => norm(el.textContent) === w || norm(el.getAttribute('aria-label')) === w);
+        if (exact) return exact;
+      }
+      for (const w of wanted) {
+        const partial = btns.find(el => norm(el.textContent).includes(w));
+        if (partial) return partial;
+      }
+    }
+    return null;
+  }
+
+  function closeQuickNavPop() {
+    if (quickNavPopHost) {
+      quickNavPopHost.remove();
+      quickNavPopHost = null;
+    }
+    quickNavPopKind = '';
+    quickNavPopAnchor = null;
+  }
+
+  function positionQuickNavPop(pop, anchor) {
+    if (!pop) return;
+    const vw = window.innerWidth, vh = window.innerHeight, margin = 8;
+    const rect = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
+    const pw = pop.offsetWidth || 256;
+    const ph = pop.offsetHeight || 220;
+    let left = rect ? rect.left : 14;
+    left = Math.max(margin, Math.min(vw - pw - margin, left));
+    let top = rect ? rect.bottom + 6 : 86;
+    if (top + ph > vh - margin && rect && rect.top - ph - 6 >= margin) {
+      top = rect.top - ph - 6;
+    }
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  }
+
+  function renderQuickNavPop() {
+    if (!quickNavPopHost) return;
+    const c = t();
+    if (quickNavPopKind === 'recent') {
+      const items = readDeBotRecentHistory(globalThis.localStorage, location.pathname);
+      const rowsHtml = items.length
+        ? items.map(item => `
+            <a class="xxdb-rec-item" href="${escHtml(item.href)}">
+              <span class="xxdb-rec-av">${item.logo ? `<img src="${escHtml(item.logo)}" alt="" referrerpolicy="no-referrer">` : escHtml(item.symbol.slice(0, 2).toUpperCase())}</span>
+              <span class="xxdb-rec-sym">${escHtml(item.symbol)}</span>
+              <span class="xxdb-rec-chain">${escHtml(item.chain)}</span>
+              ${item.mc ? `<span class="xxdb-rec-mc">${escHtml(item.mc)}</span>` : ''}
+              ${item.pct ? `<span class="xxdb-rec-mc" style="margin-left:4px;color:${item.pctDown ? '#F0616D' : '#25AD75'}">${escHtml(item.pct)}</span>` : ''}
+            </a>`).join('')
+        : `<div class="xxdb-rec-empty">${escHtml(c.recentEmpty)}</div>`;
+      quickNavPopHost.innerHTML = `
+        <div class="xxdb-pop-head"><span>${escHtml(c.recentTitle)}</span><span>${items.length}</span></div>
+        <div class="xxdb-rec-list">${rowsHtml}</div>
+      `;
+      for (const img of quickNavPopHost.querySelectorAll('img')) {
+        img.addEventListener('error', () => {
+          const av = img.parentElement;
+          const sym = av?.nextElementSibling?.textContent || '?';
+          if (av) av.textContent = sym.slice(0, 2).toUpperCase();
+        }, { once: true });
+      }
+    } else if (quickNavPopKind === 'config') {
+      const pool = globalThis.xxDebotPrefs?.navPool || ['recent', 'hold', 'fav', 'hot', 'track', 'social', 'ai'];
+      const cur = Array.isArray(state.opts.navItems) ? state.opts.navItems : ['recent', 'hold', 'fav', 'hot', 'track', 'social'];
+      quickNavPopHost.innerHTML = `
+        <div class="xxdb-pop-head"><span>${escHtml(c.pickNavTitle)}</span></div>
+        <div class="xxdb-pop-chips">
+          ${pool.map(k => `<button type="button" class="xxdb-pop-chip" data-qn-pick="${escHtml(k)}" aria-pressed="${cur.includes(k)}">${escHtml(c.navItems[k] || k)}</button>`).join('')}
+        </div>
+      `;
+    }
+    positionQuickNavPop(quickNavPopHost, quickNavPopAnchor);
+  }
+
+  function openQuickNavPop(kind, anchor) {
+    if (quickNavPopHost && quickNavPopKind === kind && quickNavPopAnchor === anchor) {
+      closeQuickNavPop();
+      return;
+    }
+    closeQuickNavPop();
+    quickNavPopKind = kind;
+    quickNavPopAnchor = anchor;
+    quickNavPopHost = document.createElement('div');
+    quickNavPopHost.setAttribute('data-xxdb-quicknav-pop', kind);
+    quickNavPopHost.addEventListener('click', e => {
+      const chip = e.target.closest('[data-qn-pick]');
+      if (chip && e.isTrusted) {
+        e.stopPropagation();
+        toggleNavItem(chip.dataset.qnPick);
+        return;
+      }
+      const link = e.target.closest('a.xxdb-rec-item');
+      if (link) {
+        const href = link.getAttribute('href') || '';
+        const plainLeft = !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && (e.button == null || e.button === 0);
+        if (plainLeft && /\/token\//i.test(href)) {
+          e.preventDefault();
+          e.stopPropagation();
+          root.setAttribute('data-xxdb-spa-nav', href);
+          try {
+            root.dispatchEvent(new CustomEvent('xxdb:spa-nav', { detail: { href } }));
+          } catch {}
+        }
+        closeQuickNavPop();
+      }
+    });
+    root.append(quickNavPopHost);
+    renderQuickNavPop();
+  }
+
+  function handleQuickNavAction(key, btnEl, forcePop = false) {
+    const spec = NAV_NATIVE[key];
+    if (!spec) return;
+    if (key === 'recent' && forcePop) {
+      openQuickNavPop('recent', btnEl);
+      return;
+    }
+    if (spec.kind === 'strip') {
+      const nativeBtn = findStripNativeBtn(spec.labels);
+      const wasActive = activeStripKey === key;
+      activeStripKey = key;
+      if (nativeBtn) nativeBtn.click();
+      if (key === 'recent' && (wasActive || !nativeBtn)) {
+        openQuickNavPop('recent', btnEl);
+      } else {
+        closeQuickNavPop();
+      }
+    } else {
+      closeQuickNavPop();
+      activeFooterKey = key;
+      const nativeBtn = findFooterNativeBtn(spec.labels);
+      if (nativeBtn) nativeBtn.click();
+    }
+    ensureQuickNav();
+  }
+
+  function findQuickNavMount() {
+    const stripRoot = findTopStripEl();
+    const scroller = document.querySelector('.favorite-bar-virtual-scroller');
+    const controlsBtn = document.querySelector('[aria-label="最近"], [aria-label="持有"], [aria-label="观察代币"]');
+
+    if (stripRoot) {
+      const anchor = controlsBtn || scroller;
+      let direct = anchor;
+      while (direct && direct.parentElement !== stripRoot) direct = direct.parentElement;
+      const stripCs = direct ? getComputedStyle(stripRoot) : null;
+      if (direct && stripCs?.display.includes('flex') && stripCs.flexDirection !== 'column') {
+        if (controlsBtn && direct.contains(controlsBtn)) {
+          let next = direct.nextElementSibling;
+          while (next && next.hasAttribute?.('data-xxdb-quicknav')) next = next.nextElementSibling;
+          return { parent: stripRoot, before: next || null };
+        }
+        return { parent: stripRoot, before: direct };
+      }
+    }
+
+    if (scroller) {
+      let child = scroller;
+      let parent = scroller.parentElement;
+      while (parent && parent !== document.body && parent !== root) {
+        const cs = getComputedStyle(parent);
+        if (cs.display.includes('flex') && cs.flexDirection !== 'column') {
+          return { parent, before: child };
+        }
+        if (parent === stripRoot) break;
+        child = parent;
+        parent = parent.parentElement;
+      }
+      if (scroller.parentElement) return { parent: scroller.parentElement, before: scroller };
+    }
+    const header = document.querySelector('header.MuiAppBar-root') || document.querySelector('header');
+    const toolbar = header?.querySelector('.MuiToolbar-root') || header;
+    if (toolbar) return { parent: toolbar, before: toolbar.lastElementChild || null };
+    return null;
+  }
+
+  function ensureQuickNav() {
+    const show = Boolean(
+      state.allowed
+      && state.mode !== 'native'
+      && state.parts.sidebar !== 'xxyy'
+      && state.opts.quickNav === true
+    );
+    if (!show) {
+      quickNavHost?.remove();
+      quickNavHost = null;
+      quickNavSig = '';
+      closeQuickNavPop();
+      for (const stale of document.querySelectorAll?.('[data-xxdb-quicknav], [data-xxdb-quicknav-pop]') || []) {
+        stale.remove();
+      }
+      return;
+    }
+    const mount = findQuickNavMount();
+    if (!mount || !mount.parent) return;
+
+    const detected = detectActiveStripKey();
+    if (detected) activeStripKey = detected;
+
+    const c = t();
+    const items = Array.isArray(state.opts.navItems) && state.opts.navItems.length
+      ? state.opts.navItems
+      : ['recent', 'hold', 'fav', 'hot', 'track', 'social'];
+
+    if (!quickNavHost) {
+      quickNavHost = document.createElement('nav');
+      quickNavHost.setAttribute('data-xxdb-quicknav', '');
+      quickNavHost.addEventListener('click', e => {
+        const btn = e.target.closest('button');
+        if (!btn || !e.isTrusted) return;
+        e.stopPropagation();
+        if (btn.dataset.qnDrop) {
+          handleQuickNavAction('recent', btn, true);
+        } else if (btn.dataset.qnCfg) {
+          openQuickNavPop('config', btn);
+        } else if (btn.dataset.qnKey) {
+          handleQuickNavAction(btn.dataset.qnKey, btn, false);
+        }
+      });
+    }
+
+    const beforeEl = (mount.before && mount.before !== quickNavHost && mount.before.parentElement === mount.parent)
+      ? mount.before
+      : null;
+    if (quickNavHost.parentElement !== mount.parent || (beforeEl ? quickNavHost.nextElementSibling !== beforeEl : quickNavHost.nextElementSibling !== null)) {
+      if (beforeEl) mount.parent.insertBefore(quickNavHost, beforeEl);
+      else mount.parent.append(quickNavHost);
+    }
+
+    const sig = state.language + '|' + items.join(',') + '|' + activeStripKey + '|' + activeFooterKey;
+    if (sig !== quickNavSig) {
+      quickNavSig = sig;
+      quickNavHost.setAttribute('aria-label', c.navTitle);
+      const html = items.map(k => {
+        const label = escHtml(c.navItems[k] || k);
+        const active = (NAV_NATIVE[k]?.kind === 'strip' ? activeStripKey === k : activeFooterKey === k);
+        if (k === 'recent') {
+          return `<span class="xxdb-qn-group"><button type="button" data-qn-key="recent" aria-pressed="${active}">${label}</button><button type="button" class="xxdb-qn-drop" data-qn-drop="recent" aria-label="${escHtml(c.recentTitle)}" title="${escHtml(c.recentTitle)}">▾</button></span>`;
+        }
+        return `<button type="button" data-qn-key="${escHtml(k)}" aria-pressed="${active}">${label}</button>`;
+      }).join('') + `<button type="button" class="xxdb-qn-cfg" data-qn-cfg="1" aria-label="${escHtml(c.pickNavTitle)}" title="${escHtml(c.pickNavTitle)}">⚙</button>`;
+      quickNavHost.innerHTML = html;
+    }
+
+    if (quickNavPopHost) renderQuickNavPop();
+  }
+
+  function attr(el, k, v) {
+    if (!el) return;
+    if (v == null || v === '') {
+      if (el.hasAttribute(k)) el.removeAttribute(k);
+    } else if (el.getAttribute(k) !== v) {
+      el.setAttribute(k, v);
+    }
+  }
+
+  function clearAttrEverywhere(name, keepEl = null) {
+    for (const el of document.querySelectorAll('[' + name + ']')) {
+      if (el !== keepEl) el.removeAttribute(name);
+    }
+  }
+
+  function findPageWrapper() {
+    return document.querySelector('.page-wrapper') || document.querySelector('#root > div') || document.body;
+  }
+
+  function findChartFrame() {
+    return document.querySelector('iframe[data-xxdb-chart="xxyy"]')
+      || document.querySelector('iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"]');
+  }
+
+  function findTradePane(wrapper) {
+    if (!wrapper) return null;
+    const TRADE_TAB_RE = /^(?:买入|卖出|自动|buy|sell|auto|limit)$/i;
+    const minLeft = (typeof window !== 'undefined' ? window.innerWidth : 1440) * 0.42;
+    for (const tablist of wrapper.querySelectorAll('[role="tablist"]')) {
+      if (tablist.closest('header, [data-xxdb-footer], [data-xxdb-sb-dock], [data-xxdb-sb], .MuiDrawer-paper, .MuiDialog-paper, .MuiPopover-paper')) continue;
+      const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+      const hits = tabs.filter(tab => TRADE_TAB_RE.test((tab.textContent || '').trim())).length;
+      if (hits < 2) continue;
+      let cur = tablist.parentElement;
+      let best = null;
+      while (cur && cur !== wrapper && cur !== document.body && cur !== root) {
+        if (cur.querySelector('iframe[id^="tradingview_"], iframe[src*="tradingview"], table.MuiTable-root, [data-xxdb-sb-dock]')) break;
+        const r = cur.getBoundingClientRect();
+        if (r.width >= 220 && r.width <= 580 && r.height >= 240 && r.left > minLeft) {
+          best = cur;
+        }
+        cur = cur.parentElement;
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function findFooterBar(wrapper) {
+    if (!wrapper) return null;
+    const FOOTER_TEXT_RE = /(?:战壕|钱包追踪|社媒监控|进阶监控|钱包动向|AI\s*信号|代币喊单|Trenches|Wallet\s*Track)/i;
+    const candidates = wrapper === document.body
+      ? [...document.body.children]
+      : [...wrapper.children, ...document.querySelectorAll('footer')];
+    for (const el of candidates) {
+      if (!el || el.tagName === 'HEADER') continue;
+      if (el.querySelector('iframe[id^="tradingview_"], table.MuiTable-root, .favorite-bar-virtual-scroller, [data-xxdb-sb-dock]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < 24 || r.height > 68 || r.width < 300) continue;
+      if (r.top < window.innerHeight * 0.55) continue;
+      const btnCount = el.querySelectorAll('button, a').length;
+      if (btnCount >= 3 || FOOTER_TEXT_RE.test(el.textContent || '')) return el;
+    }
+    return null;
+  }
+
+  function findDashboardContainer(wrapper, tradePane) {
+    if (!wrapper) return null;
+    const DASH_TAB_RE = /^(?:活动|持仓分析|交易分析|开发者|追踪|我的持仓|订单|activity|holders|traders|dev|track|tracking|positions|orders)$/i;
+    for (const tablist of wrapper.querySelectorAll('[role="tablist"]')) {
+      if (tablist.closest('header, [data-xxdb-footer], [data-xxdb-sb-dock], [data-xxdb-sb], .MuiDrawer-paper, .MuiDialog-paper, .MuiPopover-paper')) continue;
+      if (tradePane && tradePane.contains(tablist)) continue;
+      const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+      const hits = tabs.filter(tab => DASH_TAB_RE.test((tab.textContent || '').trim())).length;
+      if (hits < 2) continue;
+      let cur = tablist.parentElement;
+      let best = tablist.parentElement;
+      while (cur && cur !== wrapper && cur !== document.body && cur !== root) {
+        if (cur.querySelector('iframe[id^="tradingview_"], iframe[src*="tradingview"], [data-xxdb-sb-dock]')) break;
+        if (tradePane && cur.contains(tradePane)) break;
+        best = cur;
+        if (cur.querySelector('table.MuiTable-root')) break;
+        cur = cur.parentElement;
+      }
+      if (best) return best;
+    }
+    const tbl = wrapper.querySelector('table.MuiTable-root');
+    if (tbl && (!tradePane || !tradePane.contains(tbl)) && !tbl.closest('[data-xxdb-sb-dock], [data-xxdb-sb]')) {
+      let cur = tbl.parentElement;
+      let best = cur;
+      while (cur && cur !== wrapper && cur !== document.body && cur !== root) {
+        if (cur.querySelector('iframe[id^="tradingview_"], iframe[src*="tradingview"], [data-xxdb-sb-dock]')) break;
+        if (tradePane && cur.contains(tradePane)) break;
+        best = cur;
+        cur = cur.parentElement;
+      }
+      return best;
+    }
+    return null;
+  }
+
+  function tagStructure() {
+    const wrapper = findPageWrapper();
+    const wantSurface = state.allowed && state.parts.surface === 'xxyy';
+    const wantDashboard = state.allowed && state.parts.dashboard === 'xxyy';
+    const wantPanels = state.allowed && state.parts.panels === 'xxyy';
+
+    const tradePane = findTradePane(wrapper);
+    const footerBar = wantPanels ? findFooterBar(wrapper) : null;
+    const dash = wantDashboard ? findDashboardContainer(wrapper, tradePane) : null;
+    const shouldHideTopStrip = Boolean(
+      state.allowed
+      && state.mode !== 'native'
+      && (state.parts.sidebar === 'xxyy' || !state.opts.quickNav)
+    );
+    let topStripTarget = shouldHideTopStrip ? findSecondaryTopStrip(document) : null;
+    if (topStripTarget && (topStripTarget === tradePane || topStripTarget === dash)) {
+      topStripTarget = null;
+    }
+
+    if (wantPanels) {
+      clearAttrEverywhere('data-xxdb-footer', footerBar);
+      attr(footerBar, 'data-xxdb-footer', 'true');
+      clearAttrEverywhere('data-xxdb-trade-pane', tradePane);
+      attr(tradePane, 'data-xxdb-trade-pane', 'true');
+    } else {
+      clearAttrEverywhere('data-xxdb-footer');
+      clearAttrEverywhere('data-xxdb-trade-pane');
+    }
+
+    if (wantDashboard) {
+      clearAttrEverywhere('data-xxdb-dashboard', dash);
+      attr(dash, 'data-xxdb-dashboard', 'true');
+    } else {
+      clearAttrEverywhere('data-xxdb-dashboard');
+    }
+
+    if (!wantSurface) {
+      clearAttrEverywhere('data-xxdb-token-bar');
+    }
+
+    syncTopStrip(document, shouldHideTopStrip, topStripTarget);
+  }
+
+  function statusTone() {
+    if (state.mode === 'native') return 'off';
+    if (!state.allowed || state.mode === 'mixed') return 'warn';
+    return 'on';
+  }
+
+  function triggerPreset() {
+    root.dataset.xxyyDebotTriggerPreset = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6);
+    setTimeout(syncChartStateUI, 90);
+  }
+
+  function syncChartStateUI() {
+    const f = findChartFrame();
+    const hasChart = Boolean(f && f.dataset.xxdbChart === 'xxyy');
+    const presetActive = f?.dataset.xxdbPresetActive === 'true';
+    if (chartBarRefs) {
+      attr(chartBarRefs.preset, 'aria-pressed', String(presetActive));
+    }
+    if (popoverBox) {
+      const btn = popoverBox.querySelector('[data-action="preset1m"]');
+      if (btn) {
+        if (btn.disabled !== !hasChart) btn.disabled = !hasChart;
+        attr(btn, 'aria-pressed', String(presetActive));
+      }
+    }
+  }
+
+  function ensureTrigger() {
+    let header = null;
+    for (const h of document.querySelectorAll('header.MuiAppBar-root, header')) {
+      if (h === rejectedHeader) continue;
+      const r = h.getBoundingClientRect();
+      if (r.height >= 24 && r.width >= 200) { header = h; break; }
+    }
+    const toolbar = header?.querySelector('.MuiToolbar-root') || header;
+    const lastChild = toolbar?.lastElementChild;
+    const targetParent = toolbar
+      ? (lastChild && String(getComputedStyle(lastChild)?.display || '').includes('flex') ? lastChild : toolbar)
+      : root;
+    const wantFloating = !header;
+
+    if (!triggerHost) {
+      triggerHost = document.createElement('div');
+      triggerHost.setAttribute('data-xxyy-debot-trigger', '');
+      const shadow = triggerHost.attachShadow ? triggerHost.attachShadow({ mode: 'open' }) : triggerHost;
+      const style = document.createElement('style');
+      style.textContent = `
+        :host{display:inline-flex;align-items:center;flex:none;line-height:normal;font-family:"XXYY Inter",system-ui,sans-serif;z-index:2147483640}
+        .pill{display:inline-flex;align-items:center;height:26px;padding:2px;gap:2px;border-radius:7px;background:linear-gradient(180deg,rgba(32,33,40,.84),rgba(19,20,24,.88));backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 4px 14px rgba(0,0,0,.42);user-select:none}
+        .pill[data-floating="true"]{cursor:grab;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 8px 24px rgba(0,0,0,.58);border-color:rgba(255,255,255,.18)}
+        button{appearance:none;border:0;border-radius:5px;height:20px;display:inline-flex;align-items:center;gap:5px;padding:0 7px;background:transparent;color:#fdfbfc;font:600 11px/1 "XXYY Inter",system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+        button:hover{background:rgba(255,255,255,.09)}
+        button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
+        .dot{width:7px;height:7px;border-radius:50%;flex:none;background:#6e7180}
+        .pill[data-tone="on"] .dot{background:#25ad75;box-shadow:0 0 6px rgba(37,173,117,.65)}
+        .pill[data-tone="warn"] .dot{background:#f0b95d}
+        .caret{font-size:9px;color:#8d8f9e;margin-left:1px}
+        .swap{padding:0 6px;color:#a5a7b1;border-left:1px solid rgba(255,255,255,.1);border-radius:0 5px 5px 0;font-size:11px}
+        .swap[data-active="false"]{color:#8d8f9e}
+      `;
+      const pill = document.createElement('div');
+      pill.className = 'pill';
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      const dotEl = document.createElement('i');
+      dotEl.className = 'dot';
+      dotEl.setAttribute('aria-hidden', 'true');
+      const txtEl = document.createElement('span');
+      txtEl.className = 'txt';
+      txtEl.textContent = 'XXYY';
+      const caretEl = document.createElement('span');
+      caretEl.className = 'caret';
+      caretEl.setAttribute('aria-hidden', 'true');
+      caretEl.textContent = '▾';
+      mainBtn.append(dotEl, txtEl, caretEl);
+      const swapBtn = document.createElement('button');
+      swapBtn.type = 'button';
+      swapBtn.className = 'swap';
+      swapBtn.textContent = '⇄';
+      pill.append(mainBtn, swapBtn);
+      shadow.append(style, pill);
+
+      let dragging = false, moved = false, startY = 0, startBottom = floatBottom;
+      pill.addEventListener('pointerdown', e => {
+        if (!floatingMode || e.button !== 0) return;
+        dragging = true; moved = false; startY = e.clientY; startBottom = floatBottom;
+        pill.setPointerCapture?.(e.pointerId);
+      });
+      pill.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        const dy = startY - e.clientY;
+        if (Math.abs(dy) > 4) moved = true;
+        if (moved) {
+          floatBottom = Math.max(12, Math.min(window.innerHeight - 48, startBottom + dy));
+          triggerHost.style.bottom = floatBottom + 'px';
+        }
+      });
+      pill.addEventListener('pointerup', () => { dragging = false; });
+
+      mainBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        if (moved) { moved = false; return; }
+        if (e.isTrusted) togglePopover(triggerHost);
+      });
+      swapBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        if (moved) { moved = false; return; }
+        if (e.isTrusted) globalThis.xxDebotPrefs?.mode(state.mode === 'native' ? 'xxyy' : 'native');
+      });
+
+      triggerRefs = { pill, mainBtn, swapBtn, txt: txtEl };
+    }
+
+    if (floatingMode !== wantFloating || triggerHost.parentElement !== targetParent) {
+      floatingMode = wantFloating;
+      if (wantFloating) {
+        triggerHost.style.cssText = `position:fixed;right:16px;bottom:${floatBottom}px;z-index:2147483646;display:inline-flex`;
+        if (triggerHost.parentElement !== root) root.append(triggerHost);
+      } else {
+        triggerHost.style.cssText = 'position:static;display:inline-flex;align-items:center;flex:none;margin-inline:4px;z-index:auto';
+        if (lastChild && targetParent === lastChild) targetParent.insertBefore(triggerHost, targetParent.firstElementChild);
+        else targetParent.append(triggerHost);
+        const tr = triggerHost.getBoundingClientRect();
+        const vis = getComputedStyle(triggerHost)?.visibility !== 'hidden';
+        if (!vis || tr.width < 36 || tr.height < 16 || (tr.top !== undefined && tr.top < -2) || (tr.right !== undefined && tr.right > (window.innerWidth || 1440) + 8)) {
+          rejectedHeader = header;
+          floatingMode = true;
+          triggerHost.style.cssText = `position:fixed;right:16px;bottom:${floatBottom}px;z-index:2147483646;display:inline-flex`;
+          root.append(triggerHost);
+        }
+      }
+      triggerRefs.pill.dataset.floating = String(floatingMode);
+    }
+
+    const c = t();
+    const tone = statusTone();
+    if (triggerRefs.pill.dataset.tone !== tone) triggerRefs.pill.dataset.tone = tone;
+    setText(triggerRefs.txt, state.mode === 'native' ? c.shortOff : c.shortOn);
+    if (triggerRefs.mainBtn.title !== c.openTip) triggerRefs.mainBtn.title = c.openTip;
+    attr(triggerRefs.mainBtn, 'aria-expanded', String(popoverOpen));
+    if (triggerRefs.swapBtn.title !== c.toggleTip) triggerRefs.swapBtn.title = c.toggleTip;
+    attr(triggerRefs.swapBtn, 'aria-label', c.toggleTip);
+    const activeStr = String(state.mode !== 'native');
+    if (triggerRefs.swapBtn.dataset.active !== activeStr) triggerRefs.swapBtn.dataset.active = activeStr;
+  }
+
+  function ensureChartBar() {
+    const show = Boolean(state.allowed && state.parts.chart === 'xxyy');
+    const f = show ? findChartFrame() : null;
+    const parent = f?.parentElement;
+    const box = (show && f && parent) ? f.getBoundingClientRect() : null;
+    const canMount = Boolean(
+      box && box.width >= 260 && box.height >= 160
+      && getComputedStyle(parent).position !== 'static'
+    );
+
+    if (!canMount) {
+      chartBarHost?.remove();
+      chartWatchMut?.disconnect();
+      chartWatchMut = null;
+      chartFrameRef = null;
+      return;
+    }
+
+    if (!chartBarHost) {
+      chartBarHost = document.createElement('div');
+      chartBarHost.setAttribute('data-xxyy-debot-chart-bar', '');
+      chartBarHost.style.cssText = 'position:absolute;right:58px;top:6px;z-index:6;pointer-events:auto';
+      const shadow = chartBarHost.attachShadow ? chartBarHost.attachShadow({ mode: 'open' }) : chartBarHost;
+      const style = document.createElement('style');
+      style.textContent = `
+        .bar{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:6px;background:rgba(17,17,20,.82);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 4px 12px rgba(0,0,0,.45);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);font-family:"XXYY Inter",system-ui,sans-serif}
+        button{appearance:none;border:0;border-radius:4px;height:20px;padding:0 6px;background:transparent;color:#a5a7b1;font:600 11px/1 "XXYY Inter",system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+        button:hover{background:rgba(255,255,255,.09);color:#fdfbfc}
+        button[aria-pressed=true]{background:#33343c;color:#fdfbfc}
+        button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
+      `;
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      const preset = document.createElement('button');
+      preset.type = 'button';
+      const gear = document.createElement('button');
+      gear.type = 'button';
+      gear.textContent = '⚙';
+      bar.append(preset, gear);
+      shadow.append(style, bar);
+
+      preset.addEventListener('click', e => {
+        e.stopPropagation();
+        if (e.isTrusted) triggerPreset();
+      });
+      gear.addEventListener('click', e => {
+        e.stopPropagation();
+        if (e.isTrusted) togglePopover(chartBarHost);
+      });
+      chartBarRefs = { preset, gear };
+    }
+
+    if (chartBarHost.parentElement !== parent) {
+      parent.append(chartBarHost);
+    }
+
+    if (chartFrameRef !== f) {
+      chartFrameRef = f;
+      chartWatchMut?.disconnect();
+      chartWatchMut = new MutationObserver(syncChartStateUI);
+      chartWatchMut.observe(f, { attributes: true, attributeFilter: ['data-xxdb-chart', 'data-xxdb-preset-active'] });
+    }
+
+    const c = t();
+    setText(chartBarRefs.preset, c.preset1m);
+    if (chartBarRefs.preset.title !== c.presetTip) chartBarRefs.preset.title = c.presetTip;
+    if (chartBarRefs.gear.title !== c.openTip) chartBarRefs.gear.title = c.openTip;
+    syncChartStateUI();
+  }
+
+  function buildPopover() {
+    if (popoverHost) return;
+    popoverHost = document.createElement('div');
+    popoverHost.setAttribute('data-xxyy-debot-popover-host', '');
+    popoverHost.style.cssText = 'position:fixed;inset:0;z-index:2147483645;pointer-events:none;display:none';
+    const shadow = popoverHost.attachShadow ? popoverHost.attachShadow({ mode: 'open' }) : popoverHost;
+    const style = document.createElement('style');
+    style.textContent = `
+      *{box-sizing:border-box}
+      .panel{position:fixed;width:308px;max-height:calc(100vh - 16px);overflow:auto;pointer-events:auto;background:linear-gradient(180deg,rgba(24,25,30,.92),rgba(14,15,18,.95));backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);color:#fdfbfc;border:1px solid rgba(255,255,255,.12);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 18px 44px rgba(0,0,0,.68);padding:12px;font:12px/1.45 "XXYY Inter",system-ui,sans-serif}
+      .head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08)}
+      .brand{display:flex;align-items:center;gap:6px;font-weight:700;font-size:12px;letter-spacing:.04em;color:#fdfbfc}
+      .ver{font-weight:500;color:#8d8f9e;font-size:11px}
+      .head-actions{display:flex;align-items:center;gap:6px}
+      button{appearance:none;border:0;border-radius:5px;font:inherit;cursor:pointer;color:inherit;background:transparent}
+      button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
+      .ghost{border:1px solid #353640;padding:2px 7px;color:#ccced6;font-size:11px;line-height:18px}
+      .ghost:hover{background:#27272b;color:#fff}
+      .warn{margin-top:9px;padding:7px 9px;border-radius:6px;background:rgba(240,185,93,.12);border:1px solid rgba(240,185,93,.42);color:#f5ce82;font-size:11px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:8px}
+      .warn button{flex:none;padding:2px 7px;border:1px solid rgba(240,185,93,.55);border-radius:4px;background:rgba(240,185,93,.18);color:#ffe4a8;font-size:11px;font-weight:600}
+      .warn button:hover{background:rgba(240,185,93,.3)}
+      .diag{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:9px;padding:5px 8px;border-radius:6px;background:#18181a;border:1px solid #27272b;font-size:11px;color:#8d8f9e}
+      .diag-item{display:inline-flex;align-items:center;gap:2px}
+      .diag-item[data-ok="yes"] i{color:#25ad75;font-style:normal;font-weight:700}
+      .diag-item[data-ok="no"] i{color:#8d8f9e;font-style:normal}
+      .master{display:flex;gap:4px;padding:3px;margin-top:10px;border-radius:7px;background:#18181a;border:1px solid #27272b}
+      .master button{flex:1;padding:6px 0;color:#8d8f9e;font-weight:600;border-radius:5px}
+      .master button[aria-pressed=true]{background:#33343c;color:#fff}
+      .rows{margin-top:10px;border-top:1px solid #27272b}
+      .mod{padding:7px 0;border-bottom:1px solid #202026}
+      .mod-main{display:flex;align-items:center;justify-content:space-between;gap:8px}
+      .mod-name{font-size:12px;font-weight:500;color:#fdfbfc}
+      .seg{display:flex;gap:2px;padding:2px;background:#18181a;border:1px solid #27272b;border-radius:5px;width:116px;flex:none}
+      .seg button{flex:1;padding:2px 0;font-size:11px;font-weight:600;color:#8d8f9e;border-radius:3px}
+      .seg button[aria-pressed=true]{background:#33343c;color:#fff}
+      .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+      .chip{padding:2px 7px;border-radius:4px;border:1px solid #2c2d35;background:#18181a;color:#8d8f9e;font-size:11px;line-height:17px}
+      .chip:hover:not(:disabled){border-color:#444654;color:#fdfbfc}
+      .chip[aria-pressed=true]{background:rgba(86,138,250,.18);border-color:#568afa;color:#dce6ff;font-weight:600}
+      .chip:disabled{opacity:.42;cursor:not-allowed}
+      .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#8d8f9e;font-size:11px}
+    `;
+    popoverBox = document.createElement('section');
+    popoverBox.className = 'panel';
+    popoverBox.setAttribute('role', 'dialog');
+    popoverBox.setAttribute('aria-label', 'DeBot · XXYY');
+    shadow.append(style, popoverBox);
+
+    popoverBox.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn || !e.isTrusted) return;
+      const { action, part, val, opt } = btn.dataset;
+      if (action === 'close') closePopover();
+      else if (action === 'lang') globalThis.xxDebotPrefs?.lang(state.language === 'zh' ? 'en' : 'zh');
+      else if (action === 'mode') globalThis.xxDebotPrefs?.mode(val);
+      else if (action === 'part') globalThis.xxDebotPrefs?.part(part, val);
+      else if (action === 'opt') globalThis.xxDebotPrefs?.opt(opt, !state.opts[opt]);
+      else if (action === 'navItem') toggleNavItem(btn.dataset.nav);
+      else if (action === 'addCol') globalThis.xxDebotPrefs?.addCol();
+      else if (action === 'forceDark') globalThis.xxDebotPrefs?.opt('forceDark', true);
+      else if (action === 'preset1m') triggerPreset();
+      else if (action === 'reset') globalThis.xxDebotPrefs?.reset();
+    });
+
+    root.append(popoverHost);
+  }
+
+  function renderPopover() {
+    if (!popoverBox) return false;
+    const c = t();
+    const zh = state.language === 'zh';
+    const showLightWarn = !state.allowed && state.mode !== 'native';
+    const surfaceOn = state.parts.surface === 'xxyy';
+    const chartOn = state.parts.chart === 'xxyy';
+    const sidebarOn = state.parts.sidebar === 'xxyy';
+    const colCount = Array.isArray(state.opts.sidebarCols) ? state.opts.sidebarCols.length : 1;
+    const rawChart = findChartFrame();
+    const diagItems = [
+      [zh ? '底色' : 'Surface', root.hasAttribute('data-xxyy-debot-surface') ? 'yes' : 'no', root.hasAttribute('data-xxyy-debot-surface') ? '✓' : '—'],
+      [zh ? 'K线' : 'Chart', document.querySelector('iframe[data-xxdb-chart="xxyy"]') ? 'yes' : 'no', document.querySelector('iframe[data-xxdb-chart="xxyy"]') ? '✓' : (rawChart ? '…' : '—')],
+      [zh ? '看板' : 'Board', document.querySelector('[data-xxdb-dashboard]') ? 'yes' : 'no', document.querySelector('[data-xxdb-dashboard]') ? '✓' : '—'],
+      [zh ? '面板' : 'Panels', document.querySelector('[data-xxdb-footer],[data-xxdb-trade-pane]') ? 'yes' : 'no', document.querySelector('[data-xxdb-footer],[data-xxdb-trade-pane]') ? '✓' : '—'],
+      [zh ? '边栏' : 'Sidebar', document.querySelector('[data-xxdb-sb-dock]') ? 'yes' : 'no', document.querySelector('[data-xxdb-sb-dock]') ? '✓' : '—']
+    ];
+
+    const segHtml = (k, cur) => `
+      <div class="seg" role="group" aria-label="${c.parts[k]}">
+        <button type="button" data-action="part" data-part="${k}" data-val="xxyy" aria-pressed="${cur === 'xxyy'}">XXYY</button>
+        <button type="button" data-action="part" data-part="${k}" data-val="native" aria-pressed="${cur === 'native'}">DeBot</button>
+      </div>`;
+
+    const chipHtml = (opt, active = true) =>
+      `<button type="button" class="chip" data-action="opt" data-opt="${opt}" aria-pressed="${Boolean(state.opts[opt])}" ${active ? '' : 'disabled'}>${c.opts[opt]}</button>`;
+
+    const nextHtml = `
+      <div class="head">
+        <span class="brand">${c.brand} <span class="ver">v${version}</span></span>
+        <div class="head-actions">
+          <button type="button" class="ghost" data-action="lang">${c.langBtn}</button>
+          <button type="button" class="ghost" data-action="close" aria-label="${c.close}">✕</button>
+        </div>
+      </div>
+      ${showLightWarn ? `<div class="warn" role="alert"><span>${c.lightWarn}</span><button type="button" data-action="forceDark">${c.forceBtn}</button></div>` : ''}
+      <div class="master" role="group" aria-label="${c.brand}">
+        <button type="button" data-action="mode" data-val="xxyy" aria-pressed="${state.mode === 'xxyy'}">${c.xxyy}</button>
+        <button type="button" data-action="mode" data-val="native" aria-pressed="${state.mode === 'native'}">${c.native}</button>
+      </div>
+      <div class="rows">
+        <div class="mod">
+          <div class="mod-main"><span class="mod-name">${c.parts.surface}</span>${segHtml('surface', state.parts.surface)}</div>
+          <div class="chips">${chipHtml('forceDark', surfaceOn)}</div>
+        </div>
+        <div class="mod">
+          <div class="mod-main"><span class="mod-name">${c.parts.chart}</span>${segHtml('chart', state.parts.chart)}</div>
+          <div class="chips">
+            ${chipHtml('chartDensity', chartOn)}
+            <button type="button" class="chip" data-action="preset1m" title="${c.presetTip}" aria-pressed="false">${c.preset1m}</button>
+          </div>
+        </div>
+        <div class="mod"><div class="mod-main"><span class="mod-name">${c.parts.dashboard}</span>${segHtml('dashboard', state.parts.dashboard)}</div></div>
+        <div class="mod"><div class="mod-main"><span class="mod-name">${c.parts.panels}</span>${segHtml('panels', state.parts.panels)}</div></div>
+        <div class="mod">
+          <div class="mod-main"><span class="mod-name">${c.parts.sidebar}</span>${segHtml('sidebar', state.parts.sidebar)}</div>
+          <div class="chips">
+            ${chipHtml('sidebarCollapsed', sidebarOn)}
+            ${chipHtml('sidebarNewTab', sidebarOn)}
+            <button type="button" class="chip" data-action="addCol" ${sidebarOn && colCount < 3 ? '' : 'disabled'}>${c.addCol} (${colCount}/3)</button>
+          </div>
+        </div>
+        <div class="mod">
+          <div class="mod-main"><span class="mod-name">${c.navTitle}</span>${chipHtml('quickNav', state.mode !== 'native' && !sidebarOn)}</div>
+          <div class="chips">
+            ${(globalThis.xxDebotPrefs?.navPool || ['recent', 'hold', 'fav', 'hot', 'track', 'social', 'ai']).map(k => {
+              const curNav = Array.isArray(state.opts.navItems) ? state.opts.navItems : [];
+              const enabled = state.mode !== 'native' && !sidebarOn && Boolean(state.opts.quickNav);
+              return `<button type="button" class="chip" data-action="navItem" data-nav="${k}" aria-pressed="${curNav.includes(k)}" ${enabled ? '' : 'disabled'}>${c.navItems[k] || k}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="diag" aria-label="${c.diagTitle}">
+        <span>${c.diagTitle}:</span>
+        ${diagItems.map(([label, ok, mark]) => `<span class="diag-item" data-ok="${ok}">${label}<i>${mark}</i></span>`).join('')}
+      </div>
+      <div class="foot">
+        <span>${c.hint}</span>
+        <button type="button" class="ghost" data-action="reset">${c.reset}</button>
+      </div>
+    `;
+    const changed = nextHtml !== lastPopoverHtml;
+    if (changed) {
+      lastPopoverHtml = nextHtml;
+      popoverBox.innerHTML = nextHtml;
+    }
+    syncChartStateUI();
+    return changed;
+  }
+
+  function positionPopover(anchor) {
+    if (!popoverBox || !popoverOpen) return;
+    const vw = window.innerWidth, vh = window.innerHeight, margin = 8;
+    const rect = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
+    const pw = 308;
+    const ph = popoverBox.offsetHeight || 340;
+
+    let left = rect ? rect.right - pw : vw - pw - 14;
+    if (left < margin) left = rect ? rect.left : margin;
+    left = Math.max(margin, Math.min(vw - pw - margin, left));
+
+    let top;
+    if (rect) {
+      const belowSpace = vh - rect.bottom - margin;
+      const aboveSpace = rect.top - margin;
+      top = (belowSpace >= ph || belowSpace >= aboveSpace) ? rect.bottom + 6 : rect.top - ph - 6;
+    } else {
+      top = 52;
+    }
+    top = Math.max(margin, Math.min(vh - ph - margin, top));
+
+    popoverBox.style.left = Math.round(left) + 'px';
+    popoverBox.style.top = Math.round(top) + 'px';
+  }
+
+  function openPopover(anchor) {
+    buildPopover();
+    lastAnchor = anchor || triggerHost || null;
+    popoverOpen = true;
+    popoverHost.style.display = 'block';
+    renderPopover();
+    positionPopover(lastAnchor);
+    ensureTrigger();
+  }
+
+  function closePopover() {
+    if (!popoverOpen) return;
+    popoverOpen = false;
+    if (popoverHost) popoverHost.style.display = 'none';
+    ensureTrigger();
+  }
+
+  function togglePopover(anchor) {
+    if (popoverOpen) closePopover();
+    else openPopover(anchor);
+  }
+
+  function stopChartPoll() {
+    if (chartPollTimer) {
+      clearInterval(chartPollTimer);
+      chartPollTimer = 0;
+    }
+  }
+
+  function syncChartPollTimer() {
+    const needed = Boolean(ready && state.allowed && state.parts.chart === 'xxyy' && !isHidden());
+    if (!needed) {
+      stopChartPoll();
+      return;
+    }
+    if (!chartPollTimer) {
+      chartPollTimer = setInterval(() => {
+        if (isHidden()) return;
+        ensureChartBar();
+      }, 1500);
+    }
+  }
+
+  function syncUI() {
+    ensureTrigger();
+    ensureQuickNav();
+    ensureChartBar();
+    if (popoverOpen && renderPopover()) {
+      positionPopover(lastAnchor);
+    }
+    syncChartPollTimer();
+  }
+
+  function watchBody() {
+    if (document.body && observedBody !== document.body) {
+      observedBody = document.body;
+      bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-color-mode'] });
+    }
+  }
+
+  function apply() {
+    if (!ready) return;
+    watchBody();
+    const allowed = isDeBotDarkPage(Boolean(state.opts.forceDark)) && !forced.matches;
+    const on = allowed && state.mode !== 'native';
+    state.allowed = allowed;
+
+    attr(root, 'data-xxyy-debot-mode', on ? 'xxyy' : null);
+    attr(root, 'data-xxyy-debot-lang', state.language);
+    for (const k of globalThis.xxDebotPrefs.parts) {
+      attr(root, 'data-xxyy-debot-' + k, allowed && state.parts[k] === 'xxyy' ? 'xxyy' : null);
+    }
+    attr(root, 'data-xxyy-debot-chart-density', allowed && state.parts.chart === 'xxyy' && state.opts.chartDensity ? 'on' : null);
+    attr(root, 'data-xxyy-debot-sidebar-collapsed', allowed && state.parts.sidebar === 'xxyy' && state.opts.sidebarCollapsed ? 'on' : null);
+
+    tagStructure();
+    globalThis.xxDebotSidebarSync?.(root.hasAttribute('data-xxyy-debot-sidebar'), state.language, state.opts);
+    syncUI();
+  }
+
+  function scheduleScan(delay = 140) {
+    if (scanTimer) {
+      if (delay >= 140) return;
+      clearTimeout(scanTimer);
+    }
+    scanTimer = setTimeout(() => {
+      scanTimer = 0;
+      if (ready) {
+        tagStructure();
+        globalThis.xxDebotSidebarSync?.(root.hasAttribute('data-xxyy-debot-sidebar'), state.language, state.opts);
+        syncUI();
+      }
+    }, delay);
+  }
+
+  const bodyObserver = new MutationObserver(apply);
+  new MutationObserver(apply).observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
+  new MutationObserver(records => {
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      if (!isHidden()) scheduleScan(16);
+      return;
+    }
+    if (isHidden()) return;
+    if (!Array.isArray(records) || records.length === 0 || records.some(r => !isOwnMutRecord(r))) {
+      scheduleScan(root.hasAttribute('data-xxyy-debot-sidebar') && !document.querySelector('[data-xxdb-sb-dock]') ? 16 : 90);
+    }
+  }).observe(root, { subtree: true, childList: true });
+  root.addEventListener?.('xxdb:spa-nav', () => scheduleScan(16));
+
+  document.addEventListener?.('pointerdown', e => {
+    const path = e.composedPath?.() || [];
+    if (quickNavPopHost && !path.includes(quickNavPopHost) && (!quickNavHost || !path.includes(quickNavHost))) {
+      closeQuickNavPop();
+    }
+    if (!popoverOpen) return;
+    if (
+      (popoverHost && path.includes(popoverHost))
+      || (triggerHost && path.includes(triggerHost))
+      || (chartBarHost && path.includes(chartBarHost))
+    ) return;
+    closePopover();
+  }, true);
+
+  document.addEventListener?.('keydown', e => {
+    if (e.key === 'Escape') {
+      if (quickNavPopHost) closeQuickNavPop();
+      if (popoverOpen) closePopover();
+      if (quickNavPopHost || popoverOpen) return;
+    }
+    if (e.code === 'KeyX' && e.altKey && !e.ctrlKey && !e.metaKey) {
+      const editable = (e.composedPath?.() || []).some(n => n?.matches?.('input,textarea,select,[contenteditable=""],[contenteditable="true"]'));
+      if (editable) return;
+      e.preventDefault();
+      if (e.shiftKey) {
+        globalThis.xxDebotPrefs?.mode(state.mode === 'native' ? 'xxyy' : 'native');
+      } else {
+        togglePopover(triggerHost);
+      }
+    }
+  }, true);
+
+  window.addEventListener?.('resize', () => {
+    rejectedHeader = null;
+    if (popoverOpen) positionPopover(lastAnchor);
+    if (quickNavPopHost) positionQuickNavPop(quickNavPopHost, quickNavPopAnchor);
+    ensureTrigger();
+    ensureQuickNav();
+    ensureChartBar();
+  });
+  window.addEventListener?.('popstate', () => { lastHref = location.href; scheduleScan(60); });
+  window.addEventListener?.('hashchange', () => { lastHref = location.href; scheduleScan(60); });
+  document.addEventListener?.('visibilitychange', () => {
+    if (isHidden()) {
+      stopChartPoll();
+      clearTimeout(scanTimer);
+      scanTimer = 0;
+    } else if (ready) {
+      apply();
+    }
+  });
+  window.addEventListener?.('pagehide', () => {
+    stopChartPoll();
+    clearTimeout(scanTimer);
+    scanTimer = 0;
+    chartWatchMut?.disconnect();
+    chartWatchMut = null;
+    chartFrameRef = null;
+  });
+  window.addEventListener?.('pageshow', () => {
+    if (ready && !isHidden()) apply();
+  });
+  forced.addEventListener?.('change', apply);
+
+  globalThis.xxDebotSync = () => apply();
+
+  globalThis.xxDebotPrefs?.watch((m, l, choices, options) => {
+    state.mode = m;
+    state.language = l;
+    state.parts = choices;
+    state.opts = options || { ...globalThis.xxDebotPrefs.defaults };
+    ready = true;
+    apply();
+  });
+})();

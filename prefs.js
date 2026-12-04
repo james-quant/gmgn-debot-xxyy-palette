@@ -1,0 +1,631 @@
+/* Extension-local preferences. No server, GMGN storage or account state. */
+globalThis.xxPrefs = (() => {
+  const parts = ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'];
+  const feeds = ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'];
+  const defaults = {
+    forceDark: false,
+    chartMarks: true,
+    chartDensity: true,
+    chartWatermark: true,
+    walletCompact: false,
+    sidebarCollapsed: false,
+    sidebarNewTab: false
+  };
+  const optKeys = Object.keys(defaults);
+  const keys = ['mode', 'language', ...parts, ...optKeys, 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'];
+  const LS_COLS_KEY = 'xxyy_gmgn_sidebar_cols_v1';
+  const LS_PREFS_KEY = 'xxyy_gmgn_prefs_v1';
+  const cleanMode = v => (v === 'gmgn' ? 'gmgn' : 'xxyy');
+  const defaultLang = () => (/^zh\b/i.test(globalThis.navigator?.language || '') ? 'zh' : 'en');
+  const cleanLang = v => (v === 'zh' ? 'zh' : v === 'en' ? 'en' : defaultLang());
+  const cleanOpt = (k, v) => (typeof v === 'boolean' ? v : defaults[k]);
+
+  const MIN_COL_WIDTH = 200;
+  const MAX_COL_WIDTH = 620;
+  const DEFAULT_COL_WIDTH = 288;
+
+  function cleanWidth(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return DEFAULT_COL_WIDTH;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return DEFAULT_COL_WIDTH;
+    return Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, Math.round(n)));
+  }
+
+  const SORT_PERIODS = ['5m', '1h', '24h'];
+  const SORT_DIRS = ['none', 'desc', 'asc'];
+  const TR_SIDES = ['buy', 'sell', 'transfer_in', 'transfer_out'];
+  const CHAIN_FILTERS = ['auto', 'all', 'sol', 'bsc', 'base', 'eth', 'arb', 'tron', 'sui', 'ton'];
+  const CHAIN_ALIASES = {
+    solana: 'sol',
+    bnb: 'bsc',
+    ethereum: 'eth',
+    arbitrum: 'arb',
+    trx: 'tron'
+  };
+
+  function cleanChainFilter(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return 'auto';
+    const mapped = CHAIN_ALIASES[s] || s;
+    return CHAIN_FILTERS.includes(mapped) ? mapped : 'auto';
+  }
+
+  function cleanTrFilter(raw) {
+    let sides;
+    if (Array.isArray(raw?.sides)) {
+      const set = new Set(raw.sides.filter(s => TR_SIDES.includes(s)));
+      sides = TR_SIDES.filter(s => set.has(s));
+    } else if (raw?.side === 'buy' || raw?.side === 'sell' || raw?.side === 'transfer_in' || raw?.side === 'transfer_out') {
+      sides = [raw.side];
+    } else if (raw?.side === 'transfer') {
+      sides = ['transfer_in', 'transfer_out'];
+    } else {
+      sides = [...TR_SIDES];
+    }
+    const amtRaw = raw?.minAmt != null ? String(raw.minAmt).trim() : '';
+    let minAmt = '';
+    if (amtRaw !== '') {
+      const num = Number(amtRaw);
+      if (Number.isFinite(num) && num >= 0) minAmt = amtRaw;
+    }
+    const amtOn = typeof raw?.amtOn === 'boolean'
+      ? raw.amtOn
+      : Boolean(minAmt !== '' && Number(minAmt) > 0);
+    return { sides, amtOn, minAmt };
+  }
+
+  function cleanTokSort(raw) {
+    const period = SORT_PERIODS.includes(raw?.period) ? raw.period : '24h';
+    const dir = SORT_DIRS.includes(raw?.dir) ? raw.dir : 'none';
+    return { period, dir };
+  }
+
+  function defaultCols() {
+    return [
+      { id: 'c1', tabs: [...feeds], active: 'monitor', collapsed: false, width: DEFAULT_COL_WIDTH, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: cleanTrFilter(null), tokSort: { period: '24h', dir: 'none' } }
+    ];
+  }
+
+  function cleanCols(raw, legacyCollapsed) {
+    if (!Array.isArray(raw) || !raw.length) {
+      const d = defaultCols();
+      if (typeof legacyCollapsed === 'boolean') d[0].collapsed = legacyCollapsed;
+      return d;
+    }
+    return raw.slice(0, 3).map((c, idx) => {
+      const tabs = Array.isArray(c?.tabs) ? c.tabs.filter(t => feeds.includes(t)) : [];
+      const validTabs = tabs.length ? [...new Set(tabs)] : ['monitor'];
+      const active = validTabs.includes(c?.active) ? c.active : validTabs[0];
+      return {
+        id: typeof c?.id === 'string' && c.id ? c.id : 'c' + (idx + 1),
+        tabs: validTabs,
+        active,
+        collapsed: Boolean(c?.collapsed),
+        width: cleanWidth(c?.width),
+        xSub: c?.xSub === 'mine' ? 'mine' : (c?.xSub === 'rec' ? 'rec' : 'all'),
+        cfg: Boolean(c?.cfg),
+        chainFilter: cleanChainFilter(c?.chainFilter),
+        trFilter: cleanTrFilter(c?.trFilter),
+        tokSort: cleanTokSort(c?.tokSort)
+      };
+    });
+  }
+
+  function getLs() {
+    try {
+      const ls = globalThis.localStorage;
+      if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function') return ls;
+    } catch {}
+    return null;
+  }
+
+  function readLsColsMeta() {
+    const ls = getLs();
+    if (!ls) return null;
+    try {
+      const raw = ls.getItem(LS_COLS_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (!data || typeof data !== 'object') return null;
+      const cols = Array.isArray(data) ? data : (Array.isArray(data.cols) ? data.cols : null);
+      if (!cols || !cols.length) return null;
+      const t = Number(data.t) || 0;
+      return { t, cols: cleanCols(cols) };
+    } catch {
+      return null;
+    }
+  }
+
+  function writeLsCols(cols, ts = Date.now()) {
+    const ls = getLs();
+    if (!ls) return;
+    try {
+      ls.setItem(LS_COLS_KEY, JSON.stringify({ v: 1, t: ts, cols }));
+    } catch {}
+  }
+
+  function readLsPrefs() {
+    const ls = getLs();
+    if (!ls) return null;
+    try {
+      const raw = ls.getItem(LS_PREFS_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeLsPrefsPatch(patch) {
+    const ls = getLs();
+    if (!ls || !patch || typeof patch !== 'object') return;
+    try {
+      const cur = readLsPrefs() || {};
+      const next = { ...cur, ...patch };
+      ls.setItem(LS_PREFS_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  function buildEmitPayload(srcState) {
+    const lang = cleanLang(srcState.language);
+    const modes = Object.fromEntries(parts.map(k => [k, cleanMode(srcState[k] ?? srcState.mode)]));
+    const opts = Object.fromEntries(optKeys.map(k => [k, cleanOpt(k, srcState[k])]));
+    opts.sidebarCols = cleanCols(srcState.sidebarCols, srcState.sidebarCollapsed);
+    opts.sidebarCollapsed = opts.sidebarCols.every(c => c.collapsed);
+    const set = new Set(Object.values(modes));
+    const overall = set.size === 1 ? modes[parts[0]] : 'mixed';
+    return { overall, lang, modes, opts };
+  }
+
+  async function watch(fn) {
+    let state = {};
+    let ready = false;
+    let migrationEcho = '';
+    let lastEmitSig = '';
+    function emit(force = false) {
+      const payload = buildEmitPayload(state);
+      const sig = JSON.stringify(payload);
+      if (!force && sig === lastEmitSig) return;
+      lastEmitSig = sig;
+      fn(payload.overall, payload.lang, payload.modes, payload.opts);
+    }
+    function changed(ch, area) {
+      if (area !== 'local') return;
+      let hit = false;
+      const patchForLs = {};
+      if ('sidebarColsVer' in ch) {
+        state.sidebarColsVer = ch.sidebarColsVer.newValue;
+        patchForLs.sidebarColsVer = state.sidebarColsVer;
+      }
+      if ('sidebarColsTs' in ch) {
+        state.sidebarColsTs = ch.sidebarColsTs.newValue;
+        patchForLs.sidebarColsTs = state.sidebarColsTs;
+      }
+      for (const key of keys) {
+        if (key in ch) {
+          const nextVal = ch[key].newValue;
+          if (key === 'sidebarColsVer' || key === 'sidebarColsTs') continue;
+          if (key === 'sidebarCols' && migrationEcho && JSON.stringify(nextVal) === migrationEcho) {
+            migrationEcho = '';
+            state[key] = nextVal;
+            patchForLs[key] = nextVal;
+            continue;
+          }
+          if (key === 'sidebarCols' && Array.isArray(nextVal)) {
+            writeLsCols(cleanCols(nextVal), Number(state.sidebarColsTs) || Date.now());
+          }
+          state[key] = nextVal;
+          patchForLs[key] = nextVal;
+          hit = true;
+        }
+      }
+      if (Object.keys(patchForLs).length) writeLsPrefsPatch(patchForLs);
+      if (ready && hit) emit(true);
+    }
+    chrome.storage.onChanged.addListener(changed);
+
+    const lsPrefs = readLsPrefs();
+    const lsCols = readLsColsMeta();
+    let hadSyncEmit = false;
+    if ((lsPrefs && Object.keys(lsPrefs).length > 0) || lsCols) {
+      if (lsPrefs) state = { ...lsPrefs };
+      if (lsCols) {
+        const stateTs = Number(state.sidebarColsTs) || 0;
+        const hasCols = Array.isArray(state.sidebarCols) && state.sidebarCols.length > 0;
+        if (!hasCols || (lsCols.t > stateTs && lsCols.t > 0)) {
+          state.sidebarCols = lsCols.cols;
+          state.sidebarColsTs = lsCols.t;
+          state.sidebarColsVer = 3;
+        }
+      }
+      ready = true;
+      hadSyncEmit = true;
+      emit(true);
+    }
+
+    const loaded = (await chrome.storage.local.get(keys)) || {};
+    const lsColsAfter = readLsColsMeta();
+    const baseLoaded = { ...(lsPrefs || {}), ...loaded };
+    if (lsColsAfter) {
+      const storeHasCols = Array.isArray(loaded.sidebarCols) && loaded.sidebarCols.length > 0;
+      const storeTs = Number(loaded.sidebarColsTs) || 0;
+      if (!storeHasCols || (lsColsAfter.t > storeTs && lsColsAfter.t > 0)) {
+        baseLoaded.sidebarCols = lsColsAfter.cols;
+        baseLoaded.sidebarColsTs = lsColsAfter.t;
+        baseLoaded.sidebarColsVer = 3;
+      }
+    }
+    // Preserve any newer storage changes or in-session edits that landed while get() was awaiting
+    const mergedState = { ...baseLoaded };
+    if ((Number(state.sidebarColsTs) || 0) > (Number(baseLoaded.sidebarColsTs) || 0)) {
+      mergedState.sidebarCols = state.sidebarCols;
+      mergedState.sidebarColsTs = state.sidebarColsTs;
+      mergedState.sidebarColsVer = state.sidebarColsVer || 3;
+    }
+    state = mergedState;
+    if (state.sidebarColsVer !== 3 && Array.isArray(state.sidebarCols) && state.sidebarCols.length) {
+      const t0 = state.sidebarCols[0]?.tabs;
+      const isLegacy3 = Array.isArray(t0) && t0.length === 3 && t0[0] === 'monitor' && t0[1] === 'track' && t0[2] === 'fav';
+      const isLegacy4 = Array.isArray(t0) && t0.length === 4 && t0[0] === 'monitor' && t0[1] === 'track' && t0[2] === 'fav' && t0[3] === 'trending';
+      if (isLegacy3 || isLegacy4) {
+        const upgraded = state.sidebarCols.map((c, idx) => (idx === 0 ? { ...c, tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'] } : c));
+        const ts = Date.now();
+        state.sidebarCols = upgraded;
+        state.sidebarColsVer = 3;
+        state.sidebarColsTs = ts;
+        migrationEcho = JSON.stringify(upgraded);
+        writeLsCols(upgraded, ts);
+        try {
+          await chrome.storage.local.set({ sidebarCols: upgraded, sidebarColsVer: 3, sidebarColsTs: ts });
+        } catch {}
+      }
+    }
+    writeLsPrefsPatch(state);
+    ready = true;
+    emit(!hadSyncEmit);
+    return () => chrome.storage.onChanged.removeListener(changed);
+  }
+
+  async function setOpt(k, v) {
+    if (!Object.hasOwn(defaults, k)) return;
+    const val = Boolean(v);
+    if (k === 'sidebarCollapsed') {
+      const s = await chrome.storage.local.get(['sidebarCols', 'sidebarCollapsed']);
+      const cols = cleanCols(s.sidebarCols, s.sidebarCollapsed).map(c => ({ ...c, collapsed: val }));
+      const ts = Date.now();
+      const patch = { sidebarCollapsed: val, sidebarCols: cols, sidebarColsTs: ts };
+      writeLsCols(cols, ts);
+      writeLsPrefsPatch(patch);
+      return chrome.storage.local.set(patch);
+    }
+    writeLsPrefsPatch({ [k]: val });
+    return chrome.storage.local.set({ [k]: val });
+  }
+
+  async function setCols(cols) {
+    const cleaned = cleanCols(cols);
+    const ts = Date.now();
+    const patch = {
+      sidebar: 'xxyy',
+      sidebarCollapsed: cleaned.every(c => c.collapsed),
+      sidebarCols: cleaned,
+      sidebarColsVer: 3,
+      sidebarColsTs: ts
+    };
+    writeLsCols(cleaned, ts);
+    writeLsPrefsPatch(patch);
+    return chrome.storage.local.set(patch);
+  }
+
+  async function addCol(preferredFeed) {
+    const s = await chrome.storage.local.get(['sidebarCols', 'sidebarCollapsed']);
+    const cols = cleanCols(s.sidebarCols, s.sidebarCollapsed);
+    if (cols.length >= 3) return;
+    const used = new Set(cols.map(c => c.active));
+    const feed = (preferredFeed && feeds.includes(preferredFeed))
+      ? preferredFeed
+      : (['twitter', 'track', 'monitor', 'fav', 'trending', 'recent'].find(f => !used.has(f)) || 'twitter');
+    cols.push({
+      id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+      tabs: [...feeds],
+      active: feed,
+      collapsed: false,
+      width: cols[0]?.width || DEFAULT_COL_WIDTH,
+      xSub: 'all',
+      cfg: false,
+      chainFilter: 'auto',
+      trFilter: cleanTrFilter(null),
+      tokSort: { period: '24h', dir: 'none' }
+    });
+    const ts = Date.now();
+    const patch = {
+      sidebar: 'xxyy',
+      sidebarCollapsed: false,
+      sidebarCols: cols,
+      sidebarColsVer: 3,
+      sidebarColsTs: ts
+    };
+    writeLsCols(cols, ts);
+    writeLsPrefsPatch(patch);
+    return chrome.storage.local.set(patch);
+  }
+
+  return {
+    watch,
+    parts,
+    feeds,
+    defaults,
+    cleanCols,
+    cleanWidth,
+    TR_SIDES,
+    CHAIN_FILTERS,
+    cleanChainFilter,
+    cleanTrFilter,
+    cleanTokSort,
+    part: (k, v) => {
+      if (!parts.includes(k)) return false;
+      const patch = { [k]: cleanMode(v) };
+      writeLsPrefsPatch(patch);
+      return chrome.storage.local.set(patch);
+    },
+    mode: v => {
+      const patch = Object.fromEntries(['mode', ...parts].map(k => [k, cleanMode(v)]));
+      writeLsPrefsPatch(patch);
+      return chrome.storage.local.set(patch);
+    },
+    opt: setOpt,
+    setCols,
+    addCol,
+    lang: v => {
+      const patch = { language: v === 'zh' ? 'zh' : 'en' };
+      writeLsPrefsPatch(patch);
+      return chrome.storage.local.set(patch);
+    },
+    reset: () => {
+      const cols = defaultCols();
+      const ts = Date.now();
+      const patch = {
+        mode: 'xxyy',
+        language: defaultLang(),
+        ...Object.fromEntries(parts.map(k => [k, 'xxyy'])),
+        ...defaults,
+        sidebarCols: cols,
+        sidebarColsVer: 3,
+        sidebarColsTs: ts
+      };
+      writeLsCols(cols, ts);
+      writeLsPrefsPatch(patch);
+      return chrome.storage.local.set(patch);
+    }
+  };
+})();
+
+/* Read-only GMGN IndexedDB wallet remark hydrator (active only on gmgn.ai). */
+globalThis.xxWalletRemarks = (() => {
+  const map = new Map();
+  const KEY_RE = /^(?:mark_wallet_v1_|go_remark)/i;
+  let inflight = null;
+
+  function isGmgnHost() {
+    return typeof indexedDB !== 'undefined'
+      && typeof location !== 'undefined'
+      && /(?:^|\.)gmgn\.ai$/i.test(location.hostname || '');
+  }
+
+  function extractAddr(input) {
+    if (typeof input !== 'string') return '';
+    const clean = input.split(/[?#]/)[0].trim();
+    if (!clean) return '';
+    const m = clean.match(/\/(?:address|wallet)\/([^/?#]+)/i);
+    if (m && m[1]) return m[1];
+    if (clean.length >= 20 && /^[^/\s?#:]+$/.test(clean)) return clean;
+    return '';
+  }
+
+  function ingestMap(rawObj) {
+    if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return 0;
+    let changed = 0;
+    for (const [rawKey, rawVal] of Object.entries(rawObj)) {
+      const trimmedKey = String(rawKey || '').trim();
+      const addr = extractAddr(trimmedKey) || (/^[^/\s?#:]+$/.test(trimmedKey) ? trimmedKey : '');
+      if (!addr) continue;
+      let mark = '';
+      let color = '';
+      if (typeof rawVal === 'string') {
+        mark = rawVal.trim();
+      } else if (rawVal && typeof rawVal === 'object') {
+        if (typeof rawVal.mark === 'string') mark = rawVal.mark.trim();
+        if (typeof rawVal.color === 'string') color = rawVal.color.trim();
+      }
+      if (!mark) continue;
+      const lower = addr.toLowerCase();
+      const prevExact = map.get(addr);
+      const prevLower = lower !== addr ? map.get(lower) : prevExact;
+      const sameExact = prevExact && prevExact.mark === mark && prevExact.color === color;
+      const sameLower = prevLower && prevLower.mark === mark && prevLower.color === color;
+      if (!sameExact || !sameLower) {
+        const entry = { mark, color };
+        map.set(addr, entry);
+        if (lower !== addr) map.set(lower, entry);
+        changed++;
+      }
+    }
+    return changed;
+  }
+
+  function getEntry(addrOrHref) {
+    const addr = extractAddr(addrOrHref);
+    if (!addr) return null;
+    const hit = map.get(addr) || map.get(addr.toLowerCase());
+    return hit ? { mark: hit.mark, color: hit.color } : null;
+  }
+
+  function get(addrOrHref) {
+    return getEntry(addrOrHref)?.mark || '';
+  }
+
+  function normalizeStoreVal(val, key) {
+    if (typeof val === 'string') {
+      try { val = JSON.parse(val); } catch { return null; }
+    }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      if ((val.key === key || val.id === key || val.name === key) && val.value != null) {
+        return normalizeStoreVal(val.value, key);
+      }
+    }
+    return val;
+  }
+
+  function openExistingGmgnDb() {
+    return new Promise(resolve => {
+      let req;
+      let upgraded = false;
+      try {
+        req = indexedDB.open('gmgn');
+      } catch {
+        resolve(null);
+        return;
+      }
+      req.onupgradeneeded = () => {
+        upgraded = true;
+        try { req.transaction?.abort(); } catch {}
+        try { req.result?.close(); } catch {}
+        resolve(null);
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        if (upgraded) {
+          try { db?.close(); } catch {}
+          resolve(null);
+          return;
+        }
+        resolve(db || null);
+      };
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    });
+  }
+
+  function readMatchingKeys(store) {
+    return new Promise(resolve => {
+      let changed = 0;
+      if (typeof store.getAllKeys === 'function') {
+        let keysReq;
+        try {
+          keysReq = store.getAllKeys();
+        } catch {
+          resolve(0);
+          return;
+        }
+        keysReq.onsuccess = () => {
+          const keys = (keysReq.result || []).filter(k => typeof k === 'string' && KEY_RE.test(k));
+          if (!keys.length) { resolve(0); return; }
+          let pending = keys.length;
+          for (const key of keys) {
+            let getReq;
+            try {
+              getReq = store.get(key);
+            } catch {
+              if (--pending === 0) resolve(changed);
+              continue;
+            }
+            getReq.onsuccess = () => {
+              const parsed = normalizeStoreVal(getReq.result, key);
+              if (parsed) changed += ingestMap(parsed);
+              if (--pending === 0) resolve(changed);
+            };
+            getReq.onerror = () => {
+              if (--pending === 0) resolve(changed);
+            };
+          }
+        };
+        keysReq.onerror = () => resolve(0);
+        return;
+      }
+      if (typeof store.openCursor === 'function') {
+        let curReq;
+        try {
+          curReq = store.openCursor();
+        } catch {
+          resolve(0);
+          return;
+        }
+        curReq.onsuccess = () => {
+          const cur = curReq.result;
+          if (!cur) { resolve(changed); return; }
+          if (typeof cur.key === 'string' && KEY_RE.test(cur.key)) {
+            const parsed = normalizeStoreVal(cur.value, cur.key);
+            if (parsed) changed += ingestMap(parsed);
+          }
+          cur.continue();
+        };
+        curReq.onerror = () => resolve(changed);
+        return;
+      }
+      resolve(0);
+    });
+  }
+
+  function refresh() {
+    if (!isGmgnHost()) return Promise.resolve(0);
+    if (inflight) return inflight;
+    inflight = (async () => {
+      const db = await openExistingGmgnDb();
+      if (!db) return 0;
+      let changed = 0;
+      try {
+        if (!db.objectStoreNames?.contains('app_state')) return 0;
+        const tx = db.transaction('app_state', 'readonly');
+        const store = tx.objectStore('app_state');
+        changed = await readMatchingKeys(store);
+      } catch {
+        return 0;
+      } finally {
+        try { db.close(); } catch {}
+      }
+      if (changed > 0 && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('xxyy:remarks-updated'));
+      }
+      return changed;
+    })().finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  }
+
+  if (isGmgnHost()) {
+    const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+    let refreshTimer = 0;
+    const stopTimer = () => {
+      if (refreshTimer && typeof clearInterval === 'function') {
+        clearInterval(refreshTimer);
+      }
+      refreshTimer = 0;
+    };
+    const startTimer = () => {
+      if (!refreshTimer && !isHidden() && typeof setInterval === 'function') {
+        refreshTimer = setInterval(() => {
+          if (typeof document === 'undefined' || !document.hidden) refresh();
+        }, 15000);
+      }
+    };
+    refresh();
+    startTimer();
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', refresh);
+      window.addEventListener('pagehide', stopTimer);
+      window.addEventListener('pageshow', () => {
+        if (!isHidden()) { refresh(); startTimer(); }
+      });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (isHidden()) stopTimer();
+        else { refresh(); startTimer(); }
+      });
+    }
+  }
+
+  return { refresh, get, getEntry, ingestMap, extractAddr };
+})();

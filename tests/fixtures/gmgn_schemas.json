@@ -1,0 +1,195 @@
+{
+  "track": {
+    "sampleFullItem": {
+      "sample": {
+        "id": "MTM3MzI1NTg1MDAwOTIwMDAwMA==",
+        "chain": "bsc",
+        "transaction_hash": "0xa68c6904937b385797453a8310eb05eaa5d554511c6112db6ad86a1fb5586990",
+        "maker": "0x7942262a7a5637e6eb0eec9b91b55ec232141f87",
+        "base_amount": 428262.03125,
+        "quote_amount": 312.1312561035156,
+        "cost_usd": 312.1312561035156,
+        "buy_cost_usd": 2450.6220703125,
+        "token_amount": 0,
+        "amount_usd": 312.1312561035156,
+        "price": 0.0007288324413821101,
+        "price_usd": 0.0007288324413821101,
+        "timestamp": 1796362363,
+        "side": "sell",
+        "is_open_or_close": 1,
+        "base_address": "0x7ddefb4631ef271665e78cd0d82b84778fcc629f",
+        "quote_address": "0x55d398326f99059ff775485246999027b3197955",
+        "quote_symbol": "",
+        "price_change": 0.06334090800122154,
+        "price_now": 0.00077499735,
+        "launchpad": "",
+        "launchpad_platform": "",
+        "migrated_pool_exchange": "",
+        "base_token": {
+          "symbol": "Cake-LP",
+          "logo": "",
+          "hot_level": 0,
+          "total_supply": "127249641.65648915",
+          "token_create_time": 1796208114,
+          "token_open_time": 1796208114,
+          "creator_fund_from_address": "0x7508f00e03a5996cf4b680a09f5ad05cc5c83225"
+        },
+        "maker_info": {
+          "address": "0x7942262a7a5637e6eb0eec9b91b55ec232141f87",
+          "avatar": "https://gmgn.ai/defi/images/twitter/bc2b8cc1336bfdf1a41c8f3495f4a0b6.jpg",
+          "tag": "",
+          "tags": [
+            "arbitrager",
+            "wash_trader",
+            "fomo",
+            "gmgn_go",
+            "gmgn"
+          ],
+          "tag_rank": {
+            "arbitrager": 0,
+            "fomo": 0,
+            "gmgn": 0,
+            "gmgn_go": 0,
+            "wash_trader": 0
+          },
+          "name": "Leslie",
+          "twitter_username": "Lesliex886",
+          "twitter_name": "Leslie"
+        },
+        "balance_info": {
+          "unrealized_profit": 0,
+          "realized_profit": -2203.7055738175113,
+          "realized_profit_change": 0,
+          "total_trade": 1,
+          "history_avg_cost": 0,
+          "balance": "0",
+          "buy_30d": 0,
+          "sell_30d": 0,
+          "sells": 1,
+          "avg_cost": 0,
+          "holding_percentage": "0"
+        },
+        "quote_is_safe": "yes",
+        "maker_platform": "gmgn",
+        "maker_platform_avatar": "https://gmgn.ai/defi/images/twitter/572ea3c4dc2904a0c7751fd40f5145b7.jpg",
+        "maker_platform_name": "Leslie",
+        "maker_platform_handle": "Lesliex886",
+        "maker_platform_twitter_handle": "Lesliex886",
+        "maker_platform_twitter_name": "Leslie",
+        "maker_platform_twitter_avatar": "https://gmgn.ai/defi/images/twitter/bc2b8cc1336bfdf1a41c8f3495f4a0b6.jpg",
+        "unrealized_profit": 0,
+        "realized_profit": -2203.7055738175113,
+        "realized_profit_change": 0,
+        "total_trade": 1,
+        "history_avg_cost": 0,
+        "balance": "0"
+      }
+    }
+  },
+  "monitor": {
+    "outCards": [
+      {
+        "hits": [
+          {
+            "sample": {
+              "address": "0x7ddefb4631ef271665e78cd0d82b84778fcc629f",
+              "create_timestamp": 1796208114,
+              "open_timestamp": 0,
+              "total_supply": "127249641.65648915",
+              "liquidity": "917.1268637899474",
+              "initial_liquidity": "1.9081205944269692",
+              "quote_symbol": "USDT",
+              "market_cap": "98618.1350722287015537525",
+              "symbol": "Cake-LP",
+              "name": "Pancake LPs",
+              "dexscr_ad": 0,
+              "dexscr_update_link": 0,
+              "cto_flag": 0,
+              "hot_level": 0,
+              "launchpad": "",
+              "launchpad_status": 0,
+              "launchpad_platform": "",
+              "migrate_status": "",
+              "logo": "",
+              "token_links": {},
+              "price": "0.00077499735",
+              "swaps_1h": 14,
+              "swaps": 283,
+              "buys": 114,
+              "sells": 169,
+              "volume": "2309.78817596",
+              "history_price": "0.00078275231",
+              "twitter_change_flag": false,
+              "twitter_rename_count": 0,
+              "holder_count": 2476,
+              "security": {
+                "is_show_alert": true,
+                "is_honeypot": false,
+                "buy_tax": "0",
+                "sell_tax": "0"
+              },
+              "is_og": false,
+              "wallets": [
+                {
+                  "ens": "",
+                  "twitter_username": "Lesliex886",
+                  "twitter_name": "Leslie",
+                  "tags": [
+                    "kol",
+                    "gmgn",
+                    "fomo",
+                    "wash_trader"
+                  ],
+                  "avatar": "https://gmgn.ai/defi/images/twitter/bc2b8cc1336bfdf1a41c8f3495f4a0b6.jpg",
+                  "name": "Leslie",
+                  "balance": "0",
+                  "balance_ts": 1796362363,
+                  "wallet_address": "0x7942262a7a5637e6eb0eec9b91b55ec232141f87",
+                  "net_inflow": "-312.13126",
+                  "net_amount": "428262.03125",
+                  "amount_total": "312.13126",
+                  "buys": 0,
+                  "sells": 1,
+                  "side": "sell",
+                  "is_open_or_close": 1,
+                  "timestamp": 1796362363
+                }
+              ],
+              "priceChangePercent": "-0.00990729749491253497546369425597734741913441303034928124325816425888286423581426415720191231374328362",
+              "netInflow": "-312.13126",
+              "magnification": "0",
+              "walletsAmountTotal": "312.13126"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "favSol": {
+    "sample": {
+      "chain": "sol",
+      "og": true,
+      "address": "EzfgjvkSwthhgHaceR3LnKXUoRkP6NUhfghdaHAj1tUv",
+      "symbol": "FTX Token",
+      "name": "FTT (Wormhole)",
+      "logo": "",
+      "swaps_1h": 2,
+      "price": "0.16702326",
+      "price_change_percent": "-3.08007505780004",
+      "price_change_percent1m": "0",
+      "price_change_percent5m": "0",
+      "price_change_percent1h": "-0.15254208208434",
+      "price_change_percent6h": "-3.65573269215827",
+      "price_change_percent24h": "-3.08007505780004",
+      "swaps": 339,
+      "volume": "5210.93145981",
+      "liquidity": "37317.4907147952",
+      "market_cap": "129847.83829296230988",
+      "open_timestamp": 1631699792,
+      "created_at": 1796111928,
+      "group_ids": [
+        "default"
+      ]
+    }
+  }
+}

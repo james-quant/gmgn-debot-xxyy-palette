@@ -1,0 +1,8275 @@
+/* Multi-column customizable XXYY sidebar: Monitor, Wallet Tracking, Watchlist, X/Twitter Monitor, & Hot Tokens.
+   Warm cache + fast-path main-doc read + per-feed frames + Next.js SPA right-pane routing. */
+(() => {
+  const compact = s => (s || '').replace(/[\ue000-\uf8ff\u200b\ufe0f]/gu, '').replace(/\s+/g, ' ').trim();
+  const txt = n => compact(n && (n.innerText || n.textContent));
+  const leafTxt = n => compact(n && (n.textContent || n.innerText));
+  const splitAge = s => { const m = s.match(/^(.*?)(\d+[smhdw])$/); return m ? [m[1].trim(), m[2]] : [s, '']; };
+  const fmtTime = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const formatTs = ts => (/^\d{10}(?:\d{3})?$/.test(String(ts || '').trim()) ? fmtTime.format(Number(ts) * (String(ts).trim().length === 10 ? 1000 : 1)) : '');
+  const AGE_REFRESH_MS = 15000;
+  const ROLLOVER_FUTURE_TOLERANCE_MS = 12 * 3600 * 1000;
+  const YEAR_PAST_ROLLOVER_MS = 180 * 86400 * 1000;
+
+  function parseUnixTimestampMs(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return null;
+    if (typeof raw === 'number') {
+      if (!Number.isFinite(raw) || raw <= 0) return null;
+      if (raw >= 1e9 && raw < 1e12) return Math.round(raw * 1000);
+      if (raw >= 1e12 && raw < 1e15) return Math.round(raw);
+      return null;
+    }
+    const s = String(raw).trim();
+    if (!/^\d{10}(?:\d{3})?$/.test(s)) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return s.length === 10 ? n * 1000 : n;
+  }
+
+  function parseAbsoluteTsMs(raw, nowMs = Date.now()) {
+    const unixMs = parseUnixTimestampMs(raw);
+    if (unixMs !== null) return unixMs;
+    if (typeof raw !== 'string') return null;
+    const s = raw.trim();
+    if (!s || /^\d{1,2}:\d{2}(?::\d{2})?$/.test(s)) return null;
+
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s) && /\d{4}-\d{2}-\d{2}T/.test(s)) {
+      const isoMs = Date.parse(s);
+      return Number.isFinite(isoMs) ? isoMs : null;
+    }
+
+    const fullM = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$/);
+    if (fullM) {
+      const y = Number(fullM[1]);
+      const mon = Number(fullM[2]);
+      const day = Number(fullM[3]);
+      const hh = Number(fullM[4]);
+      const mm = Number(fullM[5]);
+      const ss = Number(fullM[6] || 0);
+      if (mon < 1 || mon > 12 || day < 1 || day > 31 || hh > 23 || mm > 59 || ss > 59) return null;
+      const d = new Date(y, mon - 1, day, hh, mm, ss);
+      if (d.getFullYear() !== y || d.getMonth() !== mon - 1 || d.getDate() !== day) return null;
+      return d.getTime();
+    }
+
+    const mdM = s.match(/^(\d{1,2})[-/](\d{1,2})[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (mdM) {
+      const mon = Number(mdM[1]);
+      const day = Number(mdM[2]);
+      const hh = Number(mdM[3]);
+      const mm = Number(mdM[4]);
+      const ss = Number(mdM[5] || 0);
+      if (mon < 1 || mon > 12 || day < 1 || day > 31 || hh > 23 || mm > 59 || ss > 59) return null;
+      const curYear = new Date(nowMs).getFullYear();
+      const buildYearMs = y => {
+        const d = new Date(y, mon - 1, day, hh, mm, ss);
+        if (d.getFullYear() !== y || d.getMonth() !== mon - 1 || d.getDate() !== day) return null;
+        return d.getTime();
+      };
+      const curMs = buildYearMs(curYear);
+      const prevMs = buildYearMs(curYear - 1);
+      const nextMs = buildYearMs(curYear + 1);
+      if (curMs !== null) {
+        if (curMs - nowMs > ROLLOVER_FUTURE_TOLERANCE_MS && prevMs !== null) return prevMs;
+        if (nowMs - curMs > YEAR_PAST_ROLLOVER_MS && nextMs !== null && nextMs - nowMs <= ROLLOVER_FUTURE_TOLERANCE_MS) return nextMs;
+        return curMs;
+      }
+      if (prevMs !== null && prevMs - nowMs <= ROLLOVER_FUTURE_TOLERANCE_MS) return prevMs;
+      if (nextMs !== null && nextMs - nowMs <= ROLLOVER_FUTURE_TOLERANCE_MS) return nextMs;
+      return null;
+    }
+
+    if (/\b(?:19|20)\d{2}\b/.test(s)) {
+      const parsed = Date.parse(s);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return null;
+  }
+
+  function formatRelativeAge(tsMs, nowMs = Date.now()) {
+    if (!Number.isFinite(tsMs)) return '';
+    const diffSec = Math.max(0, Math.floor((nowMs - tsMs) / 1000));
+    if (diffSec < 60) return diffSec + 's';
+    if (diffSec < 3600) return Math.floor(diffSec / 60) + 'm';
+    if (diffSec < 86400) return Math.floor(diffSec / 3600) + 'h';
+    return Math.floor(diffSec / 86400) + 'd';
+  }
+
+  function resolveItemTimestampMs(item, nowMs = Date.now()) {
+    if (!item || typeof item !== 'object') return null;
+    for (const cand of [item.ts, item.time, item.timestamp, item.createdAt]) {
+      const ms = parseAbsoluteTsMs(cand, nowMs);
+      if (ms !== null) return ms;
+    }
+    if (typeof item.ago === 'string' && /[-/:]/.test(item.ago)) {
+      const agoMs = parseAbsoluteTsMs(item.ago, nowMs);
+      if (agoMs !== null) return agoMs;
+    }
+    return null;
+  }
+
+  function resolveItemRelativeAge(item, nowMs = Date.now()) {
+    if (!item || typeof item !== 'object') return '';
+    const tsMs = resolveItemTimestampMs(item, nowMs);
+    if (tsMs !== null) return formatRelativeAge(tsMs, nowMs);
+    return item.kind === 'token'
+      ? (item.age || item.ago || '')
+      : (item.ago || item.age || '');
+  }
+  const escapeRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  function matchTokenPath(pathname = location.pathname) {
+    let p = String(pathname || '').trim();
+    if (!p) return null;
+    p = p.replace(/^(?:https?:\/\/[^/?#]+|\/\/[^/?#]+\.[^/?#]+)/i, '').split(/[?#]/)[0];
+    p = p.replace(/^\/(?:zh(?:-(?:cn|tw|hk|hans|hant))?|en(?:-(?:us|gb))?|ja|ko|vi|ru|tr|es|fr|de|pt(?:-(?:br|pt))?|id|th)(?=\/)/i, '');
+    const m = p.match(/^\/([a-z0-9_-]{2,16})\/(?:token|address|wallet)\//i);
+    if (!m) return null;
+    const slug = m[1].toLowerCase();
+    return /^(follow|monitor|watchlists|trend|discover|trade|login|settings|api|auth)$/.test(slug) ? null : slug;
+  }
+
+  const CHAIN_NATIVE_UNITS = {
+    sol: 'SOL', solana: 'SOL',
+    bsc: 'BNB', bnb: 'BNB',
+    eth: 'ETH', ethereum: 'ETH',
+    base: 'ETH', arb: 'ETH', arbitrum: 'ETH',
+    op: 'ETH', optimism: 'ETH', blast: 'ETH',
+    avax: 'AVAX', tron: 'TRX', sui: 'SUI', ton: 'TON',
+    polygon: 'POL', matic: 'POL', sonic: 'S', bera: 'BERA', monad: 'MON',
+    elysium: 'LAVA'
+  };
+  const USD_STABLE_UNIT_RE = /^(?:USD|USDT|USDC|BUSD|DAI|FDUSD|PYUSD|USDE|USD1|EURC|EURT)$/i;
+
+  function clampColWidth(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return 288;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 288;
+    return Math.min(620, Math.max(200, Math.round(n)));
+  }
+
+  function sanitizeCssColor(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^#[0-9a-f]{3,8}$/i.test(s) || /^rgba?\(\s*[\d.,\s%]+\)$/i.test(s) || /^hsla?\(\s*[\d.,\s%deg]+\)$/i.test(s) || /^[a-z]{3,20}$/i.test(s)) {
+      return s;
+    }
+    return '';
+  }
+
+  function extractInlineColor(el) {
+    if (!el) return '';
+    if (el.style?.color) {
+      const c = sanitizeCssColor(el.style.color);
+      if (c) return c;
+    }
+    const rawStyle = el.getAttribute?.('style') || '';
+    const m = rawStyle.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
+    return m ? sanitizeCssColor(m[1]) : '';
+  }
+
+  function normChainSlug(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return '';
+    if (s === 'solana') return 'sol';
+    if (s === 'bnb') return 'bsc';
+    if (s === 'ethereum') return 'eth';
+    if (s === 'arbitrum') return 'arb';
+    if (s === 'optimism') return 'op';
+    if (s === 'matic') return 'polygon';
+    if (s === 'avalanche') return 'avax';
+    if (s === 'trx') return 'tron';
+    return s;
+  }
+
+  const CHAIN_OPTIONS = ['auto', 'all', 'sol', 'bsc', 'base', 'eth', 'arb', 'tron', 'sui', 'ton'];
+  const MULTI_CHAIN_FEEDS = new Set(['track', 'recent']);
+  const CHAIN_LABELS = {
+    sol: 'SOL',
+    bsc: 'BSC',
+    base: 'BASE',
+    eth: 'ETH',
+    arb: 'ARB',
+    tron: 'TRON',
+    sui: 'SUI',
+    ton: 'TON'
+  };
+
+  function cleanColChainFilter(raw) {
+    if (globalThis.xxPrefs?.cleanChainFilter) {
+      return globalThis.xxPrefs.cleanChainFilter(raw);
+    }
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return 'auto';
+    const mapped = normChainSlug(s);
+    return CHAIN_OPTIONS.includes(mapped) ? mapped : 'auto';
+  }
+
+  function filterItemsByChain(items, chainHint = '') {
+    if (!Array.isArray(items) || !items.length) return [];
+    const target = normChainSlug(chainHint);
+    if (!target || target === 'all') return items;
+    return items.filter(it => {
+      if (!it) return false;
+      let itemChain = normChainSlug(it.chain || matchTokenPath(it.href || '') || matchTokenPath(it.makerHref || '') || '');
+      if (!itemChain && it.kind === 'track') {
+        const parsed = parseTrackNativeAmount(it);
+        if (parsed?.unit) {
+          if (parsed.unit === 'SOL') itemChain = 'sol';
+          else if (parsed.unit === 'BNB') itemChain = 'bsc';
+          else if (parsed.unit === 'TRX') itemChain = 'tron';
+          else if (parsed.unit === 'SUI') itemChain = 'sui';
+          else if (parsed.unit === 'TON') itemChain = 'ton';
+          else if (Object.hasOwn(CHAIN_NATIVE_UNITS, target) && parsed.unit !== CHAIN_NATIVE_UNITS[target]) return false;
+        }
+      }
+      return !itemChain || itemChain === target;
+    });
+  }
+
+  function resolveTrackActionKey(itemOrRaw) {
+    if (itemOrRaw && typeof itemOrRaw === 'object') {
+      const textHit = resolveTrackActionKey(itemOrRaw.sideText || itemOrRaw.action || itemOrRaw.side || '');
+      if (textHit) return textHit;
+      const d = compact(itemOrRaw.dir || '').toLowerCase();
+      if (d === 'buy' || d === 'sell' || d === 'transfer_in' || d === 'transfer_out' || d === 'transfer') return d;
+      return '';
+    }
+    const s = compact(String(itemOrRaw || ''));
+    if (!s || s === '—') return '';
+    if (/(?:转入|接收|收款|transfer[\s_-]*in|receive[d]?|deposit)/i.test(s)) return 'transfer_in';
+    if (/(?:转出|发送|transfer[\s_-]*out|\bsend\b|\bsent\b|withdraw)/i.test(s)) return 'transfer_out';
+    if (/(?:转账|\btransfer\b)/i.test(s)) return 'transfer';
+    if (/(?:买入|买单|建仓|加仓|\bbuy\b|\bbought\b)/i.test(s)) return 'buy';
+    if (/(?:卖出|卖单|减仓|清仓|\bsell\b|\bsold\b)/i.test(s)) return 'sell';
+    return '';
+  }
+
+  function parseTrackSide(itemOrRaw) {
+    const k = resolveTrackActionKey(itemOrRaw);
+    if (k === 'transfer_in' || k === 'transfer_out' || k === 'transfer') return 'transfer';
+    return k;
+  }
+
+  function parseTrackNativeAmount(itemOrRaw, expectedUnit = '') {
+    const rawStr = (itemOrRaw && typeof itemOrRaw === 'object')
+      ? (itemOrRaw.amount ?? '')
+      : (itemOrRaw ?? '');
+    const s = compact(String(rawStr));
+    if (!s || s === '—') return null;
+    if (/\$|usd[tc]?|\busd\b|\bdai\b|\bbusd\b|€|£|¥/i.test(s)) return null;
+    const m = s.match(/^[~≈]?\s*([0-9][0-9,]*(?:\.\d+)?|\.\d+)\s*([KMB](?=\s+[A-Za-z]))?\s*([A-Za-z][A-Za-z0-9]{1,9}|S)$/i);
+    if (!m) return null;
+    const unit = m[3].toUpperCase();
+    if (USD_STABLE_UNIT_RE.test(unit) || /^[KMB]$/.test(unit)) return null;
+    let value = Number(m[1].replace(/,/g, ''));
+    if (!Number.isFinite(value) || value < 0) return null;
+    const mult = m[2] ? ({ K: 1e3, M: 1e6, B: 1e9 })[m[2].toUpperCase()] || 1 : 1;
+    value *= mult;
+    if (!Number.isFinite(value)) return null;
+    const expRaw = compact(String(expectedUnit || '')).toUpperCase();
+    if (expRaw) {
+      const mapped = CHAIN_NATIVE_UNITS[expRaw.toLowerCase()] || expRaw;
+      if (expRaw === 'BASE') {
+        if (unit !== 'BASE' && unit !== 'ETH') return null;
+      } else if (unit !== mapped && unit !== expRaw) {
+        return null;
+      }
+    }
+    return { value, unit };
+  }
+
+  function detectChainNativeUnit(
+    pathname = (typeof location !== 'undefined' ? location.pathname : ''),
+    search = (typeof location !== 'undefined' ? location.search : ''),
+    doc = (typeof document !== 'undefined' ? document : null),
+    trackItems = null
+  ) {
+    const p = String(pathname || '');
+    const slug = matchTokenPath(p);
+    if (slug && Object.hasOwn(CHAIN_NATIVE_UNITS, slug)) return CHAIN_NATIVE_UNITS[slug];
+    for (const seg of p.split('/')) {
+      const low = seg.trim().toLowerCase();
+      if (low && Object.hasOwn(CHAIN_NATIVE_UNITS, low)) return CHAIN_NATIVE_UNITS[low];
+    }
+    if (search && typeof URLSearchParams === 'function') {
+      try {
+        const ch = (new URLSearchParams(search).get('chain') || '').trim().toLowerCase();
+        if (ch && Object.hasOwn(CHAIN_NATIVE_UNITS, ch)) return CHAIN_NATIVE_UNITS[ch];
+      } catch {}
+    }
+    if (doc?.querySelectorAll) {
+      const iconMap = {
+        IconSolBall: 'SOL',
+        IconBnbBall: 'BNB',
+        IconEthBall: 'ETH',
+        IconBaseBall: 'ETH',
+        IconSuiBall: 'SUI',
+        IconTronBall: 'TRX',
+        IconTonBall: 'TON'
+      };
+      for (const amtEl of doc.querySelectorAll('[data-testid="follow-tracking-row-amount"]') || []) {
+        const comp = amtEl.querySelector?.('[data-sentry-component]')?.dataset?.sentryComponent || '';
+        if (comp && iconMap[comp]) return iconMap[comp];
+        const parsed = parseTrackNativeAmount(leafTxt(amtEl));
+        if (parsed?.unit) return parsed.unit;
+      }
+    }
+    if (Array.isArray(trackItems)) {
+      for (const it of trackItems) {
+        const parsed = parseTrackNativeAmount(it);
+        if (parsed?.unit) return parsed.unit;
+        const itemSlug = matchTokenPath(it?.href || '');
+        if (itemSlug && Object.hasOwn(CHAIN_NATIVE_UNITS, itemSlug)) return CHAIN_NATIVE_UNITS[itemSlug];
+      }
+    }
+    return '';
+  }
+
+  const TR_SIDES = ['buy', 'sell', 'transfer_in', 'transfer_out'];
+
+  function filterTrackItems(items, trFilter, expectedUnit = '') {
+    if (!Array.isArray(items) || !items.length) return [];
+    let sidesSet;
+    let allSidesSelected = false;
+    if (Array.isArray(trFilter?.sides)) {
+      sidesSet = new Set(trFilter.sides.filter(s => TR_SIDES.includes(s)));
+      if (sidesSet.size === 0) return [];
+      allSidesSelected = sidesSet.size === TR_SIDES.length;
+    } else {
+      const side = trFilter?.side === 'buy' || trFilter?.side === 'sell'
+        ? trFilter.side
+        : (trFilter?.side === 'transfer_in' || trFilter?.side === 'transfer_out' || trFilter?.side === 'transfer' ? trFilter.side : 'all');
+      if (side === 'all') {
+        allSidesSelected = true;
+        sidesSet = new Set(TR_SIDES);
+      } else if (side === 'transfer') {
+        sidesSet = new Set(['transfer_in', 'transfer_out']);
+      } else {
+        sidesSet = new Set([side]);
+      }
+    }
+    const amtActive = typeof trFilter?.amtOn === 'boolean' ? trFilter.amtOn : true;
+    const minRaw = trFilter?.minAmt != null ? String(trFilter.minAmt).trim() : '';
+    const minNum = minRaw === '' ? NaN : Number(minRaw);
+    const hasMin = amtActive && Number.isFinite(minNum) && minNum > 0;
+    if (allSidesSelected && !hasMin) return items;
+    return items.filter(it => {
+      if (!it) return false;
+      if (!allSidesSelected) {
+        const actKey = resolveTrackActionKey(it);
+        if (actKey === 'transfer') {
+          if (!sidesSet.has('transfer_in') && !sidesSet.has('transfer_out')) return false;
+        } else if (!actKey || !sidesSet.has(actKey)) {
+          return false;
+        }
+      }
+      if (hasMin) {
+        const parsed = parseTrackNativeAmount(it, expectedUnit);
+        if (!parsed || parsed.value < minNum) return false;
+      }
+      return true;
+    });
+  }
+
+  function isTruncatedAddr(s) {
+    if (!s) return false;
+    return /^(?:0x[0-9a-f]{2,12}|[1-9A-HJ-NP-Za-km-z]{3,12})(?:\.{2,3}|…)[A-Za-z0-9]{2,12}$/i.test(s)
+      || /^0x[0-9a-f]{16,}$/i.test(s)
+      || /^[1-9A-HJ-NP-Za-km-z]{28,44}$/.test(s);
+  }
+
+  function stripGluedAddr(raw, href = '') {
+    let s = compact(raw);
+    if (!s) return '';
+    // Remove glued EVM truncated or full hex addresses (e.g. "VERD0x8a...dd4d" -> "VERD")
+    s = s.replace(/^(.+?)0x[0-9a-f]{2,10}(?:\.{2,3}|…)[0-9a-f]{2,10}.*$/i, '$1').trim();
+    s = s.replace(/^(.+?)0x[0-9a-f]{16,}.*$/i, '$1').trim();
+    const ca = (href || '').match(/\/token\/([A-Za-z0-9]{20,64})/i)?.[1] || '';
+    if (ca.length >= 16) {
+      const head = escapeRe(ca.slice(0, 3));
+      const tail = escapeRe(ca.slice(-3));
+      const re = new RegExp('^(.+?)' + head + '[A-Za-z0-9]{0,7}(?:\\.{2,3}|…)[A-Za-z0-9]{0,7}' + tail + '.*$', 'i');
+      s = s.replace(re, '$1').trim();
+    }
+    return isTruncatedAddr(s) ? '' : s;
+  }
+
+  function leafStrings(node) {
+    if (!node) return [];
+    const out = [];
+    const walk = n => {
+      if (!n) return;
+      if (n.nodeType === 3) {
+        const t = compact(n.nodeValue);
+        if (t) out.push(t);
+        return;
+      }
+      if (n.childNodes && n.childNodes.length) {
+        for (const c of n.childNodes) walk(c);
+        return;
+      }
+      if (typeof n.textContent === 'string' || typeof n.innerText === 'string') {
+        const t = compact(n.textContent || n.innerText);
+        if (t) out.push(t);
+      }
+    };
+    walk(node);
+    return out;
+  }
+
+  function isNoiseToken(s) {
+    return !s || isTruncatedAddr(s) || /^\d+[smhdw]$/i.test(s) || /^Tax$/i.test(s)
+      || /^[+-]?[\d.,]+%$/.test(s) || /^[$¥€+-]?[\d.,]+[KMBT万亿]?$/i.test(s);
+  }
+
+  function extractTokenSymbol(link, fallbackText = '', href = '') {
+    const targetHref = href || link?.getAttribute?.('href') || '';
+    for (const part of leafStrings(link)) {
+      if (isNoiseToken(part)) continue;
+      const cleaned = stripGluedAddr(part, targetHref);
+      if (cleaned && !isNoiseToken(cleaned)) return cleaned.slice(0, 64);
+    }
+    const fb = stripGluedAddr((fallbackText.split(/\sTax\s/)[0] || fallbackText).split(/\s+/)[0] || '', targetHref);
+    if (fb && !isNoiseToken(fb)) return fb.slice(0, 64);
+    const ca = targetHref.match(/\/token\/([A-Za-z0-9]{10,64})/i)?.[1];
+    return ca ? ca.slice(0, 6) + '…' + ca.slice(-4) : '';
+  }
+
+  function isNodeVisible(el) {
+    if (!el) return false;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (cur.hidden === true || cur.hasAttribute?.('hidden') || cur.getAttribute?.('hidden') != null) return false;
+      if (cur.getAttribute?.('aria-hidden') === 'true') return false;
+      if (cur.getAttribute?.('data-state') === 'inactive' && cur.getAttribute?.('role') !== 'tab') return false;
+      const cl = cur.classList;
+      if (cl?.contains?.('hidden') || cl?.contains?.('pi-tabs-tabpane-hidden') || cl?.contains?.('ant-tabs-tabpane-hidden')) return false;
+      if (cur.style?.display === 'none' || cur.style?.visibility === 'hidden' || cur.style?.opacity === '0') return false;
+      const win = cur.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+      if (typeof win?.getComputedStyle === 'function') {
+        try {
+          const cs = win.getComputedStyle(cur);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) return false;
+        } catch {}
+      }
+      cur = cur.parentElement;
+    }
+    if (typeof el.getBoundingClientRect === 'function') {
+      try {
+        const r = el.getBoundingClientRect();
+        if (r && (r.width === 0 || r.height === 0)) return false;
+      } catch {}
+    }
+    return true;
+  }
+
+  function unwrapImgUrl(raw, baseOrigin = 'https://gmgn.ai') {
+    const cleanRaw = String(raw || '').trim();
+    if (!cleanRaw || /^(?:data|blob):/i.test(cleanRaw)) return null;
+    try {
+      const parsed = new URL(cleanRaw, baseOrigin);
+      const src = parsed.href;
+      if (/^(?:data|blob):/i.test(src)) return null;
+      let rawTarget = src;
+      if (parsed.pathname.includes('/_next/image')) {
+        const inner = parsed.searchParams.get('url');
+        if (inner) {
+          try { rawTarget = new URL(inner, baseOrigin).href; } catch { rawTarget = inner; }
+          if (/^(?:data|blob):/i.test(rawTarget)) return null;
+        }
+      }
+      return { src, rawTarget };
+    } catch {
+      return null;
+    }
+  }
+
+  function resolveImgInfo(img, baseOrigin = 'https://gmgn.ai') {
+    if (!img) return null;
+    if (img.getAttribute?.('data-icon') || img.dataset?.icon) return null;
+    const candidates = [
+      img.currentSrc,
+      img.getAttribute?.('src'),
+      img.src,
+      img.dataset?.src,
+      img.getAttribute?.('data-src')
+    ];
+    for (const cand of candidates) {
+      const info = unwrapImgUrl(cand, baseOrigin);
+      if (info) return info;
+    }
+    return null;
+  }
+
+  function pickAvatarUrl(container, skipChainIcon = true, skipSelector = '') {
+    if (!container) return '';
+    const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://gmgn.ai';
+    for (const img of container.querySelectorAll?.('img') || []) {
+      if (skipSelector && img.closest?.(skipSelector)) continue;
+      const info = resolveImgInfo(img, baseOrigin);
+      if (!info) continue;
+      if (/\/emoji\//i.test(info.rawTarget)) continue;
+      const w = img.naturalWidth || img.width || parseFloat(img.getAttribute?.('width') || '0');
+      if (skipChainIcon && ((w > 0 && w <= 15) || /\/(?:chain|chains|network)s?\b|icon[-_](?:sol|bsc|eth|base|arb|tron|sui|ton|avax)/i.test(info.rawTarget))) continue;
+      return info.src;
+    }
+    return '';
+  }
+
+  const X_MINE_RE = /^(?:我的关注|我的订阅|我的监控|我的推特|我的|关注|Mine|Following|My\s*Follow(?:ing)?)(?:\s*[\(（]?\d+[\)）]?)?$/i;
+  const X_MINE_STRICT_RE = /^(?:我的关注|我的订阅|我的监控|我的推特|我的|Mine|My\s*Follow(?:ing)?)(?:\s*[\(（]?\d+[\)）]?)?$/i;
+  const X_ALL_STRICT_RE = /^(?:全部动态|全部|All)(?:\s*[\(（]?\d+[\)）]?)?$/i;
+  const X_REC_RE = /^(?:推荐|推荐动态|Recommended)(?:\s*[\(（]?\d+[\)）]?)?$/i;
+  const X_ALL_RE = /^(?:全部动态|全部|精选|推荐|热门|广场|大V|KOLs?|All|Top(?:\s*Subscriptions?)?|Featured|Recommended|Curated)(?:\s*[\(（]?\d+[\)）]?)?$/i;
+  const X_PAGE_NAV_RE = /^(?:追踪|钱包追踪|钱包监控|活动|推特监控|推特刮刀|监控广场|持仓|新币|战壕|Tracking|Wallet\s*Track(?:ing)?|X\s*Tracker|Holding|Trenches)(?:\s*[\(（]?\d+[\)）]?)?$/i;
+  const X_EXCLUDE_ANCESTOR_SEL = 'header, nav, footer, [role="dialog"], [aria-modal="true"], [data-sentry-component="WalletTrack"], [data-sentry-component="XItemCard"], [data-sentry-component="XItemCardComponent"], [data-recycler-key], article, [role="article"], a[href*="/token/"], a[href*="x.com/"], a[href*="twitter.com/"]';
+
+  function getXRoot(doc) {
+    if (!doc) return null;
+    if (doc.matches?.('[data-testid="x-tracker-root"], [data-sentry-component="XTrack"], [data-sentry-component="XSniperView"]')) {
+      return doc;
+    }
+    return doc.querySelector?.('[data-testid="x-tracker-root"], [data-sentry-component="XTrack"], [data-sentry-component="XSniperView"]') || null;
+  }
+
+  function activateElementInDoc(el, doc) {
+    if (!el) return;
+    const target = el.closest?.('[role="tab"], button, a, .pi-tabs-tab, [tabindex]') || el;
+    const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null);
+    const evOpts = { bubbles: true, cancelable: true, button: 0, buttons: 1, detail: 1 };
+    if (win) evOpts.view = win;
+    const dispatch = (CtorName, type, extra = {}) => {
+      const Ctor = win?.[CtorName] || (typeof globalThis !== 'undefined' ? globalThis[CtorName] : null);
+      if (typeof Ctor === 'function') {
+        try { target.dispatchEvent?.(new Ctor(type, { ...evOpts, ...extra })); } catch {}
+      }
+    };
+    dispatch('PointerEvent', 'pointerdown', { isPrimary: true, pointerType: 'mouse' });
+    dispatch('MouseEvent', 'mousedown');
+    dispatch('PointerEvent', 'pointerup', { isPrimary: true, pointerType: 'mouse', buttons: 0 });
+    dispatch('MouseEvent', 'mouseup', { buttons: 0 });
+    try { target.focus?.({ preventScroll: true }); } catch {}
+    if (typeof target.click === 'function') target.click();
+    else dispatch('MouseEvent', 'click', { buttons: 0 });
+  }
+
+  function dismissFramePopups(doc) {
+    if (!doc?.querySelectorAll) return;
+    const popups = doc.querySelectorAll('[role="dialog"], [aria-modal="true"], .ant-modal, .ant-popover, [data-radix-popper-content-wrapper]') || [];
+    for (const pop of popups) {
+      if (!isNodeVisible(pop)) continue;
+      for (const btn of pop.querySelectorAll?.('button, [role="button"]') || []) {
+        const label = compact(btn.innerText || btn.textContent);
+        if (/^(?:Next|Complete|Done|Got\s*it|Skip|下一步|完成|我知道了|知道了|跳过)$/i.test(label) && isNodeVisible(btn)) {
+          activateElementInDoc(btn, doc);
+        }
+      }
+    }
+  }
+
+  function isExcludedXNavEl(el) {
+    if (!el) return true;
+    if (el.closest?.(X_EXCLUDE_ANCESTOR_SEL)) return true;
+    const link = el.matches?.('a') ? el : el.closest?.('a');
+    if (link) {
+      const href = link.getAttribute?.('href') || '';
+      if (href && !href.startsWith('#') && !/xTracker/i.test(href)) return true;
+    }
+    return false;
+  }
+
+  function findXTrackerControl(doc) {
+    const empty = { pairs: [], mineScope: null, allScope: null, recTab: null };
+    if (!doc?.querySelectorAll) return empty;
+    const xRoot = getXRoot(doc);
+    if (!xRoot && doc.querySelector?.('[data-sentry-component="WalletTrack"], [data-testid="follow-tracking-row-maker"]')) {
+      return empty;
+    }
+    const root = xRoot || doc.querySelector?.('main') || doc.body || doc;
+
+    const headerTab = root.querySelector?.('[data-sentry-component="XSniperHeaderTab"]') || root;
+    const tabEls = [...(headerTab.querySelectorAll?.('[role="tab"], button') || [])]
+      .filter(el => !isExcludedXNavEl(el) && isNodeVisible(el));
+    const pickBySuffix = suffix => {
+      const direct = [...(headerTab.querySelectorAll?.(`[role="tab"][id$="${suffix}"], [id$="${suffix}"]`) || [])]
+        .find(el => !isExcludedXNavEl(el) && isNodeVisible(el));
+      return direct || tabEls.find(el => String(el.id || el.getAttribute?.('id') || '').endsWith(suffix)) || null;
+    };
+    const idMine = pickBySuffix('-tab-user');
+    const idAll = pickBySuffix('-tab-featured');
+    const idRec = pickBySuffix('-tab-recommended');
+    if (idMine || idAll || idRec) {
+      const anchor = idAll || idRec || idMine;
+      const bar = anchor.closest?.('[role="tablist"], [data-sentry-component="XSniperHeaderTab"]') || anchor.parentElement;
+      return {
+        pairs: [{ bar, mineTab: idMine, allTab: idAll, recTab: idRec, priority: 10 }],
+        mineScope: null,
+        allScope: null,
+        recTab: idRec
+      };
+    }
+
+    const rawMine = [];
+    const seenTab = new Set();
+
+    for (const el of root.querySelectorAll?.('[role="tab"], button, a, .pi-tabs-tab-btn, .pi-tabs-tab, span, div') || []) {
+      if (isExcludedXNavEl(el) || !isNodeVisible(el)) continue;
+      const label = compact(el.innerText || el.textContent);
+      if (!label || label.length > 28 || !X_MINE_RE.test(label)) continue;
+      const tabEl = el.closest?.('[role="tab"], button, a, .pi-tabs-tab') || el;
+      if (isExcludedXNavEl(tabEl) || !isNodeVisible(tabEl)) continue;
+      const tabLabel = compact(tabEl.innerText || tabEl.textContent);
+      if (!tabLabel || tabLabel.length > 36 || !X_MINE_RE.test(tabLabel)) continue;
+      if (!seenTab.has(tabEl)) {
+        seenTab.add(tabEl);
+        rawMine.push(tabEl);
+      }
+    }
+
+    const pairs = [];
+    const pairedBars = new Set();
+
+    for (const mineTab of rawMine) {
+      let anc = mineTab.parentElement;
+      for (let depth = 0; depth < 4 && anc && anc !== root && !anc.matches?.('body, html'); depth++) {
+        if (pairedBars.has(anc)) break;
+        if (anc.matches?.(X_EXCLUDE_ANCESTOR_SEL) || anc.querySelector?.('[data-sentry-component="XItemCard"], [data-sentry-component="XItemCardComponent"], [data-recycler-key], article, [role="article"]')) break;
+        if (typeof anc.getBoundingClientRect === 'function') {
+          try {
+            const r = anc.getBoundingClientRect();
+            if (r && r.height > 120) break;
+          } catch {}
+        }
+
+        const barBtns = [...(anc.querySelectorAll?.('[role="tab"], button, a, .pi-tabs-tab-btn, .pi-tabs-tab, span, div') || [])];
+        let hasPageNav = false;
+        const allCands = [];
+        const recCands = [];
+        for (const candidate of barBtns) {
+          if (isExcludedXNavEl(candidate) || !isNodeVisible(candidate)) continue;
+          const cl = compact(candidate.innerText || candidate.textContent);
+          if (!cl || cl.length > 28) continue;
+          if (X_PAGE_NAV_RE.test(cl)) { hasPageNav = true; break; }
+          if (!X_ALL_RE.test(cl)) continue;
+          const tab = candidate.closest?.('[role="tab"], button, a, .pi-tabs-tab') || candidate;
+          if (tab === mineTab || tab.contains?.(mineTab) || mineTab.contains?.(tab)) continue;
+          const tl = compact(tab.innerText || tab.textContent);
+          if (!tl || tl.length > 36 || !X_ALL_RE.test(tl)) continue;
+          if (!allCands.includes(tab)) allCands.push(tab);
+          if (X_REC_RE.test(tl) && !recCands.includes(tab)) recCands.push(tab);
+        }
+
+        if (hasPageNav) break;
+        if (allCands.length) {
+          const strictAll = allCands.find(t => X_ALL_STRICT_RE.test(compact(t.innerText || t.textContent)));
+          const allTab = strictAll || allCands[0];
+          const recTab = recCands.find(t => t !== allTab) || null;
+          const ml = compact(mineTab.innerText || mineTab.textContent);
+          const prio = (mineTab.getAttribute?.('role') === 'tab' ? 4 : 0)
+            + (X_MINE_STRICT_RE.test(ml) ? 2 : 0)
+            + (strictAll ? 1 : 0);
+          pairedBars.add(anc);
+          pairs.push({ bar: anc, mineTab, allTab, recTab, priority: prio });
+          break;
+        }
+        anc = anc.parentElement;
+      }
+    }
+
+    pairs.sort((a, b) => b.priority - a.priority);
+
+    let mineScope = null;
+    let allScope = null;
+    if (!pairs.length) {
+      for (const el of root.querySelectorAll?.('h1, h2, h3, h4, span, div, button') || []) {
+        if (isExcludedXNavEl(el) || !isNodeVisible(el)) continue;
+        const label = compact(el.innerText || el.textContent);
+        if (!label || label.length > 24) continue;
+        const isMineHead = X_MINE_STRICT_RE.test(label);
+        const isAllHead = X_ALL_RE.test(label);
+        if (!isMineHead && !isAllHead) continue;
+        let col = el.parentElement;
+        while (col && col !== root && !col.matches?.('body, html')) {
+          const ct = compact(col.innerText || col.textContent);
+          const hasFeed = Boolean(col.querySelector?.('[data-sentry-component="XItemCard"], [data-sentry-component="XItemCardComponent"], [data-recycler-key], article, [role="article"]')) || /暂无|No\s*data|Empty/i.test(ct);
+          const mixed = isMineHead ? X_ALL_RE.test(ct.slice(0, 80)) : X_MINE_STRICT_RE.test(ct.slice(0, 80));
+          if (hasFeed && !mixed && col !== root) {
+            if (isMineHead && !mineScope) mineScope = col;
+            if (isAllHead && !allScope) allScope = col;
+            break;
+          }
+          col = col.parentElement;
+        }
+      }
+
+      if (!mineScope) {
+        const strictBtn = rawMine.find(t => {
+          if (!X_MINE_STRICT_RE.test(compact(t.innerText || t.textContent))) return false;
+          const pText = compact(t.parentElement?.innerText || t.parentElement?.textContent || '');
+          return !X_PAGE_NAV_RE.test(pText) && pText.length < 160;
+        });
+        if (strictBtn) pairs.push({ bar: strictBtn.parentElement, mineTab: strictBtn, allTab: null, recTab: null, priority: 1 });
+      }
+    }
+
+    return { pairs, mineScope, allScope, recTab: pairs[0]?.recTab || null };
+  }
+
+  function isXTabActive(targetTab, otherTab, win = null) {
+    if (!targetTab) return null;
+    const others = (Array.isArray(otherTab) ? otherTab : [otherTab]).filter(t => t && t !== targetTab);
+    const inspectNodes = el => [
+      el,
+      el?.closest?.('[role="tab"], .pi-tabs-tab, button'),
+      el?.querySelector?.('[role="tab"], button')
+    ].filter(Boolean);
+
+    const hasExplicitActive = el => {
+      for (const n of inspectNodes(el)) {
+        if (n.getAttribute?.('aria-selected') === 'true') return true;
+        if (n.getAttribute?.('aria-pressed') === 'true') return true;
+        const ac = n.getAttribute?.('aria-current');
+        if (ac === 'true' || ac === 'page') return true;
+        if (n.getAttribute?.('data-state') === 'active') return true;
+        const cl = n.classList;
+        if (cl?.contains?.('pi-tabs-tab-active') || cl?.contains?.('active') || cl?.contains?.('is-active') || cl?.contains?.('selected')) return true;
+      }
+      return false;
+    };
+
+    const hasExplicitInactive = el => {
+      for (const n of inspectNodes(el)) {
+        if (n.getAttribute?.('aria-selected') === 'false') return true;
+        if (n.getAttribute?.('aria-pressed') === 'false') return true;
+        if (n.getAttribute?.('data-state') === 'inactive') return true;
+      }
+      return false;
+    };
+
+    const tAct = hasExplicitActive(targetTab);
+    const oAct = others.some(hasExplicitActive);
+    if (tAct && !oAct) return true;
+    if (!tAct && oAct) return false;
+    if (hasExplicitInactive(targetTab)) return false;
+
+    const twActive = n => /(?:^|\s)(?:text-text-100|text-white|bg-card-\d+|bg-bg-200|bg-hover-100|font-semibold|font-bold)(?=\s|$)/.test(String(n?.className || ''));
+    const tTw = inspectNodes(targetTab).some(twActive);
+    const oTw = others.some(t => inspectNodes(t).some(twActive));
+    if (tTw && !oTw) return true;
+    if (!tTw && oTw) return false;
+
+    const refOther = others.find(hasExplicitActive) || others[0] || null;
+    const w = win || targetTab.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+    if (refOther && typeof w?.getComputedStyle === 'function') {
+      try {
+        const parseRgba = s => {
+          const m = String(s || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+          return m ? { luma: (+m[1] + +m[2] + +m[3]) / 3, a: m[4] === undefined ? 1 : +m[4] } : null;
+        };
+        const tcs = w.getComputedStyle(targetTab);
+        const ocs = w.getComputedStyle(refOther);
+        const tBg = parseRgba(tcs?.backgroundColor);
+        const oBg = parseRgba(ocs?.backgroundColor);
+        if (tBg && oBg) {
+          if (tBg.a > 0.05 && oBg.a <= 0.02) return true;
+          if (oBg.a > 0.05 && tBg.a <= 0.02) return false;
+        }
+        const tFg = parseRgba(tcs?.color);
+        const oFg = parseRgba(ocs?.color);
+        if (tFg && oFg) {
+          if (tFg.luma > oFg.luma + 25) return true;
+          if (oFg.luma > tFg.luma + 25) return false;
+        }
+      } catch {}
+    }
+
+    return null;
+  }
+
+  function extractWalletAddrCandidate(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const rm = globalThis.xxWalletRemarks;
+    if (rm?.extractAddr) {
+      const hit = rm.extractAddr(s);
+      if (hit) return hit;
+    }
+    const mPath = s.match(/\/(?:address|wallet)\/([^/?#]+)/i);
+    if (mPath?.[1]) return mPath[1];
+    const mEvm = s.match(/\b(0x[0-9a-f]{40})\b/i);
+    if (mEvm?.[1]) return mEvm[1];
+    const mSol = s.match(/\b([1-9A-HJ-NP-Za-km-z]{32,44})\b/);
+    if (mSol?.[1]) return mSol[1];
+    return '';
+  }
+
+  function lookupWalletRemarkEntry(candidates) {
+    const rm = globalThis.xxWalletRemarks;
+    if (!rm) return null;
+    const list = Array.isArray(candidates) ? candidates : [candidates];
+    for (const cand of list) {
+      const raw = String(cand || '').trim();
+      if (!raw) continue;
+      const hit = rm.getEntry?.(raw);
+      if (hit?.mark) return { mark: hit.mark, color: sanitizeCssColor(hit.color || '') };
+      const mark = rm.get?.(raw);
+      if (mark) return { mark, color: '' };
+      const extracted = extractWalletAddrCandidate(raw);
+      if (extracted && extracted !== raw) {
+        const hit2 = rm.getEntry?.(extracted);
+        if (hit2?.mark) return { mark: hit2.mark, color: sanitizeCssColor(hit2.color || '') };
+        const mark2 = rm.get?.(extracted);
+        if (mark2) return { mark: mark2, color: '' };
+      }
+    }
+    return null;
+  }
+
+  function applyWalletRemarksToItems(items) {
+    if (!Array.isArray(items) || !items.length || !globalThis.xxWalletRemarks) return false;
+    let changed = false;
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.kind === 'track') {
+        const entry = lookupWalletRemarkEntry([item.makerHref, item.maker]);
+        if (entry?.mark && entry.mark !== item.maker) {
+          item.maker = entry.mark;
+          changed = true;
+        }
+      } else if (Array.isArray(item.wallets) && item.wallets.length) {
+        for (const w of item.wallets) {
+          if (!w || typeof w !== 'object') continue;
+          const entry = lookupWalletRemarkEntry([w.href, w.addr, w.remark]);
+          if (!entry) continue;
+          if (entry.mark && entry.mark !== w.remark) {
+            w.remark = entry.mark;
+            changed = true;
+          }
+          if (entry.color && entry.color !== w.color) {
+            w.color = entry.color;
+            changed = true;
+          }
+        }
+      }
+    }
+    return changed;
+  }
+
+  function parseMonitorWallets(card) {
+    if (!card) return [];
+    const walletsBox = card.querySelector?.('[data-sentry-component="MonitorTokenWallets"]') || null;
+    let rows = [];
+    if (walletsBox) {
+      rows = [...(walletsBox.querySelectorAll?.('table.MonitorTokenWallets_table__qd6Hk > tbody > tr') || [])];
+      if (!rows.length) rows = [...(walletsBox.querySelectorAll?.('tbody tr') || [])];
+      if (!rows.length) rows = [...(walletsBox.querySelectorAll?.('tr') || [])];
+    }
+    if (!rows.length) {
+      rows = [...(card.querySelectorAll?.('[data-sentry-component="MonitorTokenWallets"] tbody tr') || [])];
+    }
+    const out = [];
+    for (const tr of rows) {
+      const tds = [...(tr.querySelectorAll?.(':scope > td') || [])];
+      const cells = tds.length ? tds : [...(tr.querySelectorAll?.('td') || [])];
+      if (!cells.length) continue;
+      const td1 = cells[0] || null;
+      const td2 = cells[1] || null;
+      const td3 = cells[2] || null;
+      const td4 = cells[3] || null;
+      const td5 = cells[4] || null;
+
+      const avBox = td1?.querySelector?.('[data-sentry-component="UserAvatar"]') || null;
+      const avatar = pickAvatarUrl(avBox, true) || pickAvatarUrl(td1, true);
+      const walletLink = td1?.querySelector?.('a[href*="/address/"], a[href*="/wallet/"]')
+        || tr.querySelector?.('a[href*="/address/"], a[href*="/wallet/"]')
+        || null;
+      const wHref = walletLink?.getAttribute?.('href') || '';
+      const pSpan = td1?.querySelector?.('p span') || null;
+      const pEl = td1?.querySelector?.('p') || null;
+      const nonAvSpan = [...(td1?.querySelectorAll?.('span') || [])]
+        .find(sp => !sp.closest?.('[data-sentry-component="UserAvatar"]')) || null;
+      const remarkNode = pSpan || pEl || nonAvSpan || walletLink;
+      const domRemark = leafTxt(remarkNode) || leafTxt(td1);
+      const dataAttrEl = td1?.querySelector?.('[data-address], [data-wallet], [data-clipboard-text]') || null;
+      const candidates = [
+        wHref,
+        tr.getAttribute?.('data-address'),
+        tr.getAttribute?.('data-wallet'),
+        tr.getAttribute?.('data-row-key'),
+        td1?.getAttribute?.('data-address'),
+        td1?.getAttribute?.('data-wallet'),
+        dataAttrEl?.getAttribute?.('data-address'),
+        dataAttrEl?.getAttribute?.('data-wallet'),
+        dataAttrEl?.getAttribute?.('data-clipboard-text'),
+        walletLink?.getAttribute?.('title'),
+        remarkNode?.getAttribute?.('title'),
+        pEl?.getAttribute?.('title'),
+        td1?.getAttribute?.('title'),
+        domRemark
+      ];
+      const entry = lookupWalletRemarkEntry(candidates);
+      const remark = entry?.mark || domRemark;
+      const color = (entry?.color ? sanitizeCssColor(entry.color) : '')
+        || extractInlineColor(remarkNode)
+        || extractInlineColor(pEl);
+
+      const balance = leafTxt(td2);
+      const bsEl = td3?.querySelector?.('[data-sentry-component="ColumnBuySell"]') || td3;
+      const buySell = leafTxt(bsEl);
+      const inflowEl = td4?.querySelector?.('[data-sentry-component="MonitorInflowText"]') || td4;
+      const inflow = leafTxt(inflowEl);
+      const inflowDown = Boolean(inflow && inflow.includes('-'));
+
+      const td5Parts = leafStrings(td5);
+      let wTime = '';
+      let wAction = '';
+      for (const partStr of td5Parts) {
+        if (!wTime && /^(?:\d+\s*[smhdw](?:前|\s*ago)?|刚刚|now)$/i.test(partStr)) {
+          wTime = partStr;
+        } else if (partStr) {
+          wAction = wAction ? (wAction + ' ' + partStr) : partStr;
+        }
+      }
+      if (!wTime && wAction) {
+        const m = wAction.match(/^(\d+\s*[smhdw](?:前|\s*ago)?|刚刚|now)\s+(.+)$/i)
+          || wAction.match(/^(.+?)\s+(\d+\s*[smhdw](?:前|\s*ago)?|刚刚|now)$/i);
+        if (m) {
+          if (/^\d|刚刚|now/i.test(m[1])) { wTime = m[1]; wAction = m[2]; }
+          else { wAction = m[1]; wTime = m[2]; }
+        }
+      }
+      const side = parseTrackSide(wAction);
+      if (!remark && !balance && !buySell && !inflow && !wAction) continue;
+      const walletObj = {
+        remark,
+        color,
+        avatar,
+        balance,
+        buySell,
+        inflow,
+        inflowDown,
+        time: wTime,
+        action: wAction,
+        side,
+        href: wHref
+      };
+      if (!wHref) {
+        for (const cand of candidates) {
+          const rawAddr = extractWalletAddrCandidate(cand);
+          if (rawAddr) { walletObj.addr = rawAddr; break; }
+        }
+      }
+      out.push(walletObj);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  function extractMonitorHeaderText(card, walletsBox) {
+    if (!walletsBox || !card?.childNodes?.length) return txt(card);
+    const pieces = [];
+    const walk = n => {
+      if (!n || n === walletsBox) return;
+      if (n.nodeType === 3) {
+        const s = compact(n.nodeValue);
+        if (s) pieces.push(s);
+        return;
+      }
+      if (n.childNodes && n.childNodes.length) {
+        for (const c of n.childNodes) walk(c);
+      } else if (typeof n.innerText === 'string' || typeof n.textContent === 'string') {
+        const s = compact(n.innerText || n.textContent);
+        if (s) pieces.push(s);
+      }
+    };
+    walk(card);
+    return compact(pieces.join(' ')) || txt(card);
+  }
+
+  const SORT_PERIODS = ['5m', '1h', '24h'];
+  const TOKEN_FEEDS = new Set(['monitor', 'fav', 'trending', 'recent']);
+  const TOK_METRICS_KEY = 'xxsb_tok_metrics_v1';
+  let cachedSessionMetricsRaw = '';
+  let cachedSessionMetricsObj = {};
+  let cachedAtomRaw = '';
+  let cachedAtomMaps = { byKey: new Map(), byAddr: new Map() };
+
+  function formatCompactUsd(val) {
+    if (typeof val === 'string' && /^\$/.test(val.trim())) return val.trim();
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const trim = s => s.replace(/(\.\d*[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    if (n >= 1e9) return '$' + trim((n / 1e9).toFixed(2)) + 'B';
+    if (n >= 1e6) return '$' + trim((n / 1e6).toFixed(2)) + 'M';
+    if (n >= 1e3) return '$' + (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
+    if (n >= 1) return '$' + trim(n.toFixed(2));
+    return '$' + n.toPrecision(3);
+  }
+
+  function parseFiniteNum(v) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return NaN;
+    const n = Number(String(v).replace(/,/g, '').replace(/^−/, '-').trim());
+    return Number.isFinite(n) ? n : NaN;
+  }
+
+  function parsePctCandidate(cand) {
+    if (cand === null || cand === undefined || cand === '' || typeof cand === 'boolean') return NaN;
+    if (typeof cand === 'number') return Number.isFinite(cand) ? cand : NaN;
+    if (typeof cand === 'string') {
+      const s = cand.replace(/,/g, '').replace(/^−/, '-').trim();
+      if (!s) return NaN;
+      const raw = s.endsWith('%') ? s.slice(0, -1).trim() : s;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : NaN;
+    }
+    if (typeof cand === 'object') {
+      if ('pct' in cand) return parsePctCandidate(cand.pct);
+      if ('value' in cand) return parsePctCandidate(cand.value);
+    }
+    return NaN;
+  }
+
+  function formatSignedPct(pctNum) {
+    if (!Number.isFinite(pctNum)) return '';
+    if (Math.abs(pctNum) < 0.005) return '0.0%';
+    const abs = Math.abs(pctNum);
+    const digits = abs >= 100 ? 1 : 2;
+    const formatted = abs.toFixed(digits).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
+    return (pctNum >= 0 ? '+' : '-') + formatted + '%';
+  }
+
+  function parseTokenHrefInfo(href, chainHint = '') {
+    const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/([A-Za-z0-9]+)/i);
+    if (m && !/^(?:follow|monitor|watchlists|login|settings|trend)$/i.test(m[1])) {
+      const chain = m[1].toLowerCase();
+      const addr = m[2];
+      const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+      return { chain, addr, normAddr, key: chain + ':' + normAddr };
+    }
+    const ch = String(chainHint || '').toLowerCase();
+    return { chain: ch, addr: '', normAddr: '', key: '' };
+  }
+
+  function extractMultiWindowFromMeta(meta) {
+    const pcts = {};
+    const pctNums = {};
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return { pcts, pctNums, mc: '' };
+
+    const putPct = (period, numVal, rawStr = '') => {
+      if (!Number.isFinite(numVal)) return;
+      const rounded = Math.round(numVal * 10000) / 10000;
+      pctNums[period] = rounded;
+      pcts[period] = (typeof rawStr === 'string' && rawStr.trim().endsWith('%') && /^[+-]/.test(rawStr.trim()))
+        ? rawStr.trim()
+        : formatSignedPct(rounded);
+    };
+
+    const price = parseFiniteNum(meta.price ?? meta.usd_price);
+    const mNested = meta.metrics && typeof meta.metrics === 'object' ? meta.metrics : null;
+    const pctFromPast = pastRaw => {
+      const past = parseFiniteNum(pastRaw);
+      return (Number.isFinite(price) && Number.isFinite(past) && price > 0 && past > 0)
+        ? ((price - past) / past) * 100
+        : NaN;
+    };
+
+    const resolveWindow = (pastField, cands, allowAmbiguousField = null) => {
+      const fromPrice = pctFromPast(meta[pastField]);
+      if (Number.isFinite(fromPrice)) return { num: fromPrice, str: '' };
+      for (const cand of cands) {
+        if (cand === null || cand === undefined || cand === '' || typeof cand === 'boolean') continue;
+        if (allowAmbiguousField !== null && cand === allowAmbiguousField && !(typeof cand === 'string' && cand.trim().endsWith('%'))) continue;
+        const n = parsePctCandidate(cand);
+        if (Number.isFinite(n)) return { num: n, str: typeof cand === 'string' ? cand : '' };
+      }
+      return null;
+    };
+
+    const w5 = resolveWindow('price_5m', [
+      meta['5m'], mNested?.['5m'], meta.price_change_percent5m, meta.price_change_5m_percent,
+      meta.change_5m, meta.pct_5m, meta.price_5m_change
+    ]);
+    if (w5) putPct('5m', w5.num, w5.str);
+
+    const w1 = resolveWindow('price_1h', [
+      meta['1h'], mNested?.['1h'], meta.price_change_percent1h, meta.price_change_1h_percent,
+      meta.change_1h, meta.pct_1h, meta.price_1h_change
+    ]);
+    if (w1) putPct('1h', w1.num, w1.str);
+
+    const w24 = resolveWindow('price_24h', [
+      meta['24h'], mNested?.['24h'], meta.price_change_percent24h, meta.price_change_24h_percent,
+      meta.price_change_percent, meta.change_24h, meta.pct_24h, meta.price_24h_change, meta.price_change_24h
+    ], meta.price_change_24h);
+    if (w24) putPct('24h', w24.num, w24.str);
+
+    let mc = '';
+    for (const mcCand of [meta.mcp, meta.market_cap, meta.usd_market_cap, meta.mkt_cap]) {
+      if (mcCand != null && mcCand !== '') {
+        const formatted = formatCompactUsd(mcCand);
+        if (formatted) { mc = formatted; break; }
+      }
+    }
+    return { pcts, pctNums, mc };
+  }
+
+  function readSessionMetricsMap(doc) {
+    try {
+      const ss = (typeof sessionStorage !== 'undefined' ? sessionStorage : null) || doc?.defaultView?.sessionStorage || null;
+      const raw = ss?.getItem?.(TOK_METRICS_KEY) || '';
+      if (raw === cachedSessionMetricsRaw) return cachedSessionMetricsObj;
+      cachedSessionMetricsRaw = raw;
+      const parsed = raw ? JSON.parse(raw) : null;
+      cachedSessionMetricsObj = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch {
+      cachedSessionMetricsObj = {};
+    }
+    return cachedSessionMetricsObj;
+  }
+
+  function readSearchAtomMaps(doc) {
+    let ls = null;
+    try {
+      ls = doc?.defaultView?.localStorage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    } catch { ls = null; }
+    if (!ls || typeof ls.getItem !== 'function') return { byKey: new Map(), byAddr: new Map() };
+    try {
+      const raw = ls.getItem('search_cache_atom') || '';
+      if (raw === cachedAtomRaw) return cachedAtomMaps;
+      cachedAtomRaw = raw;
+      const byKey = new Map();
+      const byAddr = new Map();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.value) ? parsed.value : []);
+        for (const entry of arr) {
+          const tok = entry?.token || entry;
+          const addr = String(tok?.address || '').trim();
+          if (!addr) continue;
+          const ch = String(tok?.chain || '').toLowerCase();
+          const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+          if (ch && !byKey.has(ch + ':' + normAddr)) byKey.set(ch + ':' + normAddr, tok);
+          if (!byAddr.has(normAddr)) byAddr.set(normAddr, tok);
+        }
+      }
+      cachedAtomMaps = { byKey, byAddr };
+    } catch {
+      cachedAtomMaps = { byKey: new Map(), byAddr: new Map() };
+    }
+    return cachedAtomMaps;
+  }
+
+  function classifyPctHeaderLabel(labelRaw, attrRaw = '') {
+    const attr = String(attrRaw || '').toLowerCase();
+    const label = compact(labelRaw).replace(/[↑↓▲▼▾▴]/g, '').trim();
+    if (/(?:^|[_.\-\s])(5m|5min)(?:$|[_.\-\s])/i.test(attr) || /^(?:5m|5分钟|5\s*min)(?:\s*(?:%|涨跌|涨跌幅|change))?$/i.test(label)) return '5m';
+    if (/(?:^|[_.\-\s])(1h|60m|1hr)(?:$|[_.\-\s])/i.test(attr) || /^(?:1h|1小时|1\s*hr?)(?:\s*(?:%|涨跌|涨跌幅|change))?$/i.test(label)) return '1h';
+    if (/(?:^|[_.\-\s])(24h|1d)(?:$|[_.\-\s])/i.test(attr) || /^(?:24h|24小时|1d)(?:\s*(?:%|涨跌|涨跌幅|change))?$/i.test(label)) return '24h';
+    return '';
+  }
+
+  function buildTablePctColumns(doc, container = null) {
+    const colMap = {};
+    const scopes = [container, container?.parentElement, doc].filter(Boolean);
+    for (const scope of scopes) {
+      if (!scope?.querySelectorAll) continue;
+      const headerRows = [
+        ...(scope.querySelectorAll('thead tr') || []),
+        ...[...(scope.querySelectorAll('[role="row"]') || [])].filter(r => r.querySelector?.('[role="columnheader"]')),
+        ...(scope.querySelectorAll('.g-table-thead, [data-testid*="table-header"], [class*="TableHeader"]') || [])
+      ];
+      for (const hRow of headerRows) {
+        const cells = [...(hRow.querySelectorAll?.(':scope > th, :scope > td, :scope > [role="columnheader"]') || [])];
+        const list = cells.length ? cells : [...(hRow.children || [])];
+        if (list.length < 3) continue;
+        const found = {};
+        for (let i = 0; i < list.length; i++) {
+          const c = list[i];
+          const attr = [c.getAttribute?.('data-column'), c.getAttribute?.('data-col-key'), c.getAttribute?.('data-testid')].filter(Boolean).join(' ');
+          const period = classifyPctHeaderLabel(txt(c), attr);
+          if (period && !(period in found)) found[period] = i;
+        }
+        if (Object.keys(found).length > 0) {
+          Object.assign(colMap, found);
+          return colMap;
+        }
+      }
+    }
+    return colMap;
+  }
+
+  function extractCellPctValue(cell) {
+    if (!cell) return null;
+    const raw = txt(cell);
+    if (!raw || /^Tax\b/i.test(raw)) return null;
+    const cleaned = raw.replace(/\bTax\s*[\d.,]+%/gi, '');
+    const m = cleaned.match(/([+-−]?(?:\d[\d,]*\.?\d*|\.\d+))\s*%/);
+    if (!m) return null;
+    let num = parseFiniteNum(m[1]);
+    if (!Number.isFinite(num)) return null;
+    const hasExplicitSign = /^[+-−]/.test(m[1]);
+    if (!hasExplicitSign && num > 0) {
+      const cls = String(cell.className || '') + ' ' + String(cell.querySelector?.('[class]')?.className || '');
+      if (/\b(?:down|decrease|red|error|fall|neg)\b/i.test(cls)) num = -num;
+    }
+    return { num, text: hasExplicitSign ? (m[1].replace(/^−/, '-') + '%') : formatSignedPct(num) };
+  }
+
+  function extractRowTablePcts(row, colMap = {}) {
+    const pcts = {};
+    const pctNums = {};
+    if (!row?.querySelectorAll) return { pcts, pctNums };
+
+    for (const el of row.querySelectorAll('[data-column], [data-col-key], [data-testid]') || []) {
+      const attr = [el.getAttribute?.('data-column'), el.getAttribute?.('data-col-key'), el.getAttribute?.('data-testid')].filter(Boolean).join(' ');
+      const period = classifyPctHeaderLabel('', attr);
+      if (!period || (period in pcts)) continue;
+      const parsed = extractCellPctValue(el);
+      if (parsed) {
+        pcts[period] = parsed.text;
+        pctNums[period] = parsed.num;
+      }
+    }
+
+    if (colMap && Object.keys(colMap).length > 0) {
+      const directCells = [...(row.querySelectorAll(':scope > td, :scope > [role="gridcell"], :scope > [role="cell"]') || [])];
+      const cells = directCells.length ? directCells : [...(row.children || [])];
+      for (const [period, idx] of Object.entries(colMap)) {
+        if (period in pcts) continue;
+        const parsed = extractCellPctValue(cells[idx]);
+        if (parsed) {
+          pcts[period] = parsed.text;
+          pctNums[period] = parsed.num;
+        }
+      }
+    }
+    return { pcts, pctNums };
+  }
+
+  function readTokenMultiMetrics(doc, row, link, href, chainHint = '', colMap = null) {
+    const pcts = {};
+    const pctNums = {};
+    let mc = '';
+
+    const mergeFrom = res => {
+      if (!res) return;
+      for (const p of SORT_PERIODS) {
+        if (!(p in pcts) && res.pcts?.[p] && Number.isFinite(res.pctNums?.[p])) {
+          pcts[p] = res.pcts[p];
+          pctNums[p] = res.pctNums[p];
+        }
+      }
+      if (!mc && res.mc) mc = res.mc;
+    };
+
+    for (const el of [link, row, link?.closest?.('[data-xx-metrics]')].filter(Boolean)) {
+      const raw = el.getAttribute?.('data-xx-metrics') || el.dataset?.xxMetrics || '';
+      if (!raw) continue;
+      try {
+        mergeFrom(extractMultiWindowFromMeta(JSON.parse(raw)));
+      } catch {}
+    }
+
+    if (row && (colMap || row.querySelectorAll)) {
+      mergeFrom(extractRowTablePcts(row, colMap || {}));
+    }
+
+    const { key, normAddr } = parseTokenHrefInfo(href, chainHint);
+    if (key || normAddr) {
+      const ssMap = readSessionMetricsMap(doc);
+      const ssHit = (key && ssMap[key]) || (normAddr
+        ? Object.entries(ssMap).find(([k]) => k.endsWith(':' + normAddr))?.[1]
+        : null);
+      if (ssHit) mergeFrom(extractMultiWindowFromMeta(ssHit));
+
+      const atomMaps = readSearchAtomMaps(doc);
+      const atomHit = (key && atomMaps.byKey.get(key)) || (normAddr && atomMaps.byAddr.get(normAddr)) || null;
+      if (atomHit) mergeFrom(extractMultiWindowFromMeta(atomHit));
+    }
+
+    return { pcts, pctNums, mc, hasMulti: Object.keys(pcts).length > 0 };
+  }
+
+  function detectMonitorActivePeriod(doc) {
+    if (!doc?.querySelector) return '';
+    for (const p of SORT_PERIODS) {
+      const el = doc.querySelector(`[data-testid="filter-tag-${p}"]`);
+      if (!el) continue;
+      if (
+        el.getAttribute?.('aria-selected') === 'true'
+        || el.getAttribute?.('aria-pressed') === 'true'
+        || el.getAttribute?.('data-state') === 'active'
+        || /(?:^|\s)(?:active|is-active|selected|bg-card-\d+|bg-bg-200|text-text-100)(?=\s|$)/.test(String(el.className || ''))
+      ) {
+        return p;
+      }
+    }
+    return '';
+  }
+
+  function attachItemMultiMetrics(item, multi, fallbackDomPct = '', fallbackPeriod = '24h') {
+    if (!item || !multi?.hasMulti) return item;
+    const pcts = { ...multi.pcts };
+    const pctNums = { ...multi.pctNums };
+    const fp = SORT_PERIODS.includes(fallbackPeriod) ? fallbackPeriod : '24h';
+    if (fallbackDomPct && !(fp in pcts)) {
+      const n = parsePctCandidate(fallbackDomPct);
+      if (Number.isFinite(n)) {
+        pcts[fp] = fallbackDomPct;
+        pctNums[fp] = n;
+      }
+    }
+    if (Object.keys(pcts).length > 0) {
+      item.pcts = pcts;
+      item.pctNums = pctNums;
+    }
+    if (!item.mc && multi.mc) item.mc = multi.mc;
+    return item;
+  }
+
+  function resolveTokenDisplayPct(item, period = '24h') {
+    const p = SORT_PERIODS.includes(period) ? period : '24h';
+    if (!item || typeof item !== 'object') {
+      return { text: '', num: NaN, down: false, missing: true, period: p };
+    }
+    const hasMap = Boolean(
+      (item.pcts && typeof item.pcts === 'object' && Object.keys(item.pcts).length > 0)
+      || (item.pctNums && typeof item.pctNums === 'object' && Object.keys(item.pctNums).length > 0)
+      || (item.metrics && typeof item.metrics === 'object' && Object.keys(item.metrics).length > 0)
+    );
+    const rawNum = item.pctNums?.[p];
+    const rawStr = item.pcts?.[p] ?? item.metrics?.[p];
+    if (Number.isFinite(rawNum)) {
+      const text = (typeof rawStr === 'string' && rawStr.trim().endsWith('%'))
+        ? rawStr.trim()
+        : formatSignedPct(rawNum);
+      return { text, num: rawNum, down: rawNum < 0 || text.startsWith('-'), missing: false, period: p };
+    }
+    if (rawStr !== undefined && rawStr !== null && rawStr !== '') {
+      const parsed = parsePctCandidate(rawStr);
+      if (Number.isFinite(parsed)) {
+        const text = (typeof rawStr === 'string' && rawStr.trim().endsWith('%'))
+          ? rawStr.trim()
+          : formatSignedPct(parsed);
+        return { text, num: parsed, down: parsed < 0 || text.startsWith('-'), missing: false, period: p };
+      }
+    }
+    if (!hasMap) {
+      const nativePeriod = SORT_PERIODS.includes(item.pctPeriod) ? item.pctPeriod : '24h';
+      if (p === nativePeriod) {
+        const fbRaw = (typeof item.pct === 'string' && item.pct.trim().endsWith('%'))
+          ? item.pct.trim()
+          : ((typeof item.value === 'string' && item.value.trim().endsWith('%')) ? item.value.trim() : '');
+        if (fbRaw) {
+          const fbNum = parsePctCandidate(fbRaw);
+          if (Number.isFinite(fbNum)) {
+            return { text: fbRaw, num: fbNum, down: fbNum < 0 || fbRaw.startsWith('-'), missing: false, period: p };
+          }
+        }
+      }
+    }
+    return { text: '', num: NaN, down: false, missing: true, period: p };
+  }
+
+  function sortTokenItems(items, tokSort) {
+    if (!Array.isArray(items)) return [];
+    const len = items.length;
+    if (len <= 1) return items.slice();
+    const dir = tokSort?.dir === 'desc' || tokSort?.dir === 'asc' ? tokSort.dir : 'none';
+    if (dir === 'none') return items.slice();
+    const period = SORT_PERIODS.includes(tokSort?.period) ? tokSort.period : '24h';
+    const keys = new Float64Array(len);
+    const order = new Array(len);
+    for (let i = 0; i < len; i++) {
+      order[i] = i;
+      const res = resolveTokenDisplayPct(items[i], period);
+      keys[i] = (!res.missing && Number.isFinite(res.num)) ? res.num : NaN;
+    }
+    const desc = dir === 'desc';
+    order.sort((a, b) => {
+      const ka = keys[a];
+      const kb = keys[b];
+      const ma = Number.isNaN(ka);
+      const mb = Number.isNaN(kb);
+      if (ma && mb) return a - b;
+      if (ma) return 1;
+      if (mb) return -1;
+      if (ka !== kb) return desc ? (kb - ka) : (ka - kb);
+      return a - b;
+    });
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) out[i] = items[order[i]];
+    return out;
+  }
+
+  function readMonitorRaw(doc, chainHint = '', maxScan = 160) {
+    if (!doc?.querySelectorAll) return [];
+    let cards = [...(doc.querySelectorAll('[data-sentry-component=MonitorTokenCard]') || [])];
+    if (!cards.length) {
+      const seen = new Set();
+      for (const a of doc.querySelectorAll('a[href*="/token/"]') || []) {
+        const card = a.closest?.('[data-recycler-key], tr') || a.parentElement;
+        if (card && !seen.has(card)) { seen.add(card); cards.push(card); }
+      }
+    }
+    const colMap = buildTablePctColumns(doc);
+    const activeMonPeriod = detectMonitorActivePeriod(doc);
+    const scanCap = Math.max(80, Number(maxScan) || 160);
+    return cards.slice(0, scanCap).map(card => {
+      const wallets = parseMonitorWallets(card);
+      const walletsBox = wallets.length ? (card.querySelector?.('[data-sentry-component="MonitorTokenWallets"]') || null) : null;
+      const line = txt(card);
+      const headerLine = walletsBox ? extractMonitorHeaderText(card, walletsBox) : line;
+      const link = card.querySelector('a[href*="/token/"]') || (card.matches?.('a[href*="/token/"]') ? card : null);
+      const href = link ? link.getAttribute('href') : '';
+      const head = headerLine.match(/(?:(?:5m|1h|6h|24h)\s*追踪净流入|(?:5m|1h|6h|24h)\s*Net\s*Inflow)\s*(\S+?)\s*(\d+[smhdw])?(?:\s|$)/i);
+      const flow = headerLine.match(/[+-]\s*\$[\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?|\$[+-][\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?/i)
+        || (walletsBox ? line.match(/[+-]\s*\$[\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?|\$[+-][\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?/i) : null);
+      const pctMatch = headerLine.match(/[+-][\d.]+%/);
+      const mcMatch = headerLine.match(/(?:\bMC|市值|Market cap)\s*[:：]?\s*([\$¥€]?[\d.,]+(?:\s*(?:[KMBT](?![a-zA-Z])|[万亿]))?)/i);
+      const ageMatch = headerLine.match(/\b(\d+[smhdw])\b/);
+      const title = head ? stripGluedAddr(head[1], href) || extractTokenSymbol(link, headerLine, href) : extractTokenSymbol(link, headerLine, href);
+      const value = flow ? flow[0] : (pctMatch ? pctMatch[0] : '');
+      const pct = flow && pctMatch ? pctMatch[0] : '';
+      const item = {
+        kind: 'token',
+        title,
+        avatar: pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(card, true, '[data-sentry-component="MonitorTokenWallets"]'),
+        age: (head && head[2]) || (ageMatch ? ageMatch[1] : ''),
+        mc: mcMatch ? mcMatch[1] : '',
+        value,
+        pct,
+        down: Boolean(value && value.includes('-')),
+        pctDown: Boolean(pct && pct.startsWith('-')),
+        href
+      };
+      if (wallets.length > 0) item.wallets = wallets;
+      const domPct = pct || (value && value.endsWith('%') ? value : '');
+      const multi = readTokenMultiMetrics(doc, card, link, href, chainHint, colMap);
+      if (activeMonPeriod && domPct && !(activeMonPeriod in multi.pcts)) {
+        const n = parsePctCandidate(domPct);
+        if (Number.isFinite(n)) {
+          multi.pcts[activeMonPeriod] = domPct;
+          multi.pctNums[activeMonPeriod] = n;
+          multi.hasMulti = true;
+        }
+      }
+      return attachItemMultiMetrics(item, multi, domPct, activeMonPeriod || '24h');
+    }).filter(x => x.title);
+  }
+
+  function readMonitor(doc, chainHint = '', maxItems = 48) {
+    const cap = Math.max(1, Number(maxItems) || 48);
+    const items = readMonitorRaw(doc, chainHint, Math.max(160, cap * 2));
+    return filterItemsByChain(items, chainHint).slice(0, cap);
+  }
+
+  function readTrack(doc, chainHint = '', maxItems = 300) {
+    if (!doc?.querySelectorAll) return [];
+    const cap = Math.max(1, Number(maxItems) || 300);
+    const rows = [...(doc.querySelectorAll('a[data-sentry-component=TrackerListItem], a:has([data-testid="follow-tracking-row-maker"])') || [])];
+    const items = rows.slice(0, Math.max(300, cap * 2)).map(row => {
+      const makerBox = row.querySelector('[data-testid="follow-tracking-row-maker"]');
+      const makerLink = makerBox?.querySelector('a[href*="/address/"], a[href*="/wallet/"]');
+      const makerHref = makerLink?.getAttribute?.('href') || '';
+      const fullRemark = lookupWalletRemarkEntry([makerHref, makerLink?.getAttribute?.('title'), leafTxt(makerLink)])?.mark
+        || globalThis.xxWalletRemarks?.get?.(makerHref)
+        || '';
+      const maker = fullRemark || makerLink?.getAttribute?.('title') || leafTxt(makerLink) || row.dataset?.gdhTrackNick || leafTxt(makerBox);
+      if (!maker) return null;
+
+      const tsRaw = row.getAttribute?.('data-gdh-track-ts') || row.dataset?.gdhTrackTs || '';
+      const tsMs = parseUnixTimestampMs(tsRaw);
+      const timeBox = row.querySelector(':scope > div:has([data-testid="follow-tracking-row-maker"]) > :last-child')
+        || row.querySelector('[data-testid="follow-tracking-row-time"]');
+      const timeText = leafTxt(timeBox);
+      const time = tsMs !== null ? formatTs(tsRaw) : (parseAbsoluteTsMs(timeText) !== null ? timeText : '');
+      const ago = /^(?:\d+[smhdw]|\d+\s*(?:秒|分|小时|天|分钟)(?:前)?|刚刚|now)(?:\s*(?:前|ago))?$/i.test(timeText)
+        ? timeText
+        : (!time && timeText.length < 14 ? timeText : '');
+
+      const pnlRaw = leafTxt(row.querySelector('[data-testid="follow-tracking-row-pnl"]'));
+      const pnl = /^[+−-]?[\d.,]+%$/.test(pnlRaw) ? pnlRaw : '';
+      const sideRaw = leafTxt(row.querySelector('[data-testid="follow-tracking-row-side"]'));
+      const textSideKey = resolveTrackActionKey(sideRaw);
+      const dir = (textSideKey === 'transfer_in' || textSideKey === 'transfer_out' || textSideKey === 'transfer')
+        ? 'transfer'
+        : (textSideKey === 'buy' || row.classList?.contains('bg-green-400')
+          ? 'buy'
+          : (textSideKey === 'sell' || row.classList?.contains('bg-red-400')
+            ? 'sell'
+            : (row.dataset?.xxyyDirection || '')));
+      const sideText = /^(建仓|加仓)$/.test(sideRaw)
+        ? '买入 (' + sideRaw + ')'
+        : /^(减仓|清仓)$/.test(sideRaw)
+          ? '卖出 (' + sideRaw + ')'
+          : (sideRaw || (textSideKey === 'transfer_in' ? '转入' : textSideKey === 'transfer_out' ? '转出' : textSideKey === 'transfer' ? '转账' : '—'));
+
+      const amtBox = row.querySelector('[data-testid="follow-tracking-row-amount"]');
+      let amount = leafTxt(amtBox);
+      const u = amtBox?.querySelector('[data-sentry-component]')?.dataset?.sentryComponent;
+      let unit = ({ IconBnbBall: 'BNB', IconSolBall: 'SOL', IconEthBall: 'ETH', IconBaseBall: 'ETH', IconSuiBall: 'SUI', IconTronBall: 'TRX', IconTonBall: 'TON' })[u];
+      if (!unit && amtBox && amount && !/[a-z]{2,}|\$/i.test(amount)) {
+        const iconNode = amtBox.querySelector?.('svg, img');
+        const hint = [
+          iconNode?.getAttribute?.('data-icon'),
+          iconNode?.getAttribute?.('alt'),
+          iconNode?.getAttribute?.('src'),
+          iconNode?.currentSrc
+        ].filter(Boolean).join(' ');
+        if (/\bsol/i.test(hint)) unit = 'SOL';
+        else if (/\bbnb|bsc/i.test(hint)) unit = 'BNB';
+        else if (/\beth|base/i.test(hint)) unit = 'ETH';
+        else if (/\bsui/i.test(hint)) unit = 'SUI';
+        else if (/\btrx|tron/i.test(hint)) unit = 'TRX';
+        else if (iconNode) {
+          const rowHref = row.getAttribute?.('href') || row.querySelector?.('a[href*="/token/"]')?.getAttribute?.('href') || '';
+          const rowSlug = matchTokenPath(rowHref);
+          if (rowSlug && Object.hasOwn(CHAIN_NATIVE_UNITS, rowSlug)) unit = CHAIN_NATIVE_UNITS[rowSlug];
+        }
+      }
+      if (unit && amount && !/[a-z]{2,}|\$/i.test(amount)) amount += ' ' + unit;
+
+      const symBox = row.querySelector('[data-testid="follow-tracking-row-symbol"]');
+      const symSpan = symBox?.querySelector(':scope > span.whitespace-nowrap') || symBox?.querySelector('span.whitespace-nowrap');
+      const [symParsed] = splitAge(leafTxt(symBox));
+      const symbol = leafTxt(symSpan) || row.dataset?.gdhTrackSymbol || symParsed || '—';
+
+      const mcBox = row.querySelector(':scope > div:has([data-testid="follow-tracking-row-symbol"]) > :last-child')
+        || row.querySelector('[data-testid="follow-tracking-row-mc"]');
+      const mcMatch = leafTxt(mcBox).match(/(?:\bMC|市值|Market cap)\s*[:：]?\s*([\$¥€]?[\d.,]+(?:\s*(?:[KMBT](?![a-zA-Z])|[万亿]))?)/i);
+
+      const itemHref = row.getAttribute?.('href') || row.querySelector('a[href*="/token/"]')?.getAttribute?.('href') || '';
+      const unitToChain = unit === 'SOL' ? 'sol'
+        : (unit === 'BNB' ? 'bsc'
+          : (unit === 'TRX' ? 'tron'
+            : (unit === 'SUI' ? 'sui'
+              : (unit === 'TON' ? 'ton' : ''))));
+      const iconChain = u === 'IconBaseBall' ? 'base' : (u === 'IconEthBall' ? 'eth' : '');
+      const itemChain = matchTokenPath(itemHref) || matchTokenPath(makerHref) || unitToChain || iconChain || '';
+
+      const itemObj = {
+        kind: 'track',
+        chain: itemChain,
+        time,
+        ago,
+        maker,
+        makerHref,
+        walletAvatar: pickAvatarUrl(makerBox, true),
+        pnl,
+        pnlDown: pnl.startsWith('-') || pnl.startsWith('−'),
+        dir,
+        sideText,
+        amount: amount || '—',
+        symbol,
+        tokenAvatar: pickAvatarUrl(symBox, true),
+        mc: mcMatch?.[1] || '—',
+        href: itemHref
+      };
+      if (tsMs !== null) itemObj.ts = tsMs;
+      return itemObj;
+    }).filter(Boolean);
+    return filterItemsByChain(items, chainHint).slice(0, cap);
+  }
+
+  function extractDomMarketCap(line, fallbackMc = '') {
+    const s = String(line || '');
+    const mcExplicit = s.match(/(?:\bMC|市值)\s*[:：]?\s*(\$[\d.,]+(?:\s*(?:[KMBT](?![a-zA-Z])|[万亿]))?)/i);
+    if (mcExplicit?.[1]) return mcExplicit[1];
+    const mcSuffixed = s.match(/\$[\d.,]+\s*(?:[KMBT](?![a-zA-Z])|[万亿])/i);
+    if (mcSuffixed?.[0]) return mcSuffixed[0];
+    if (fallbackMc) return fallbackMc;
+    const mcPlain = s.match(/\$[\d.,]+/);
+    return mcPlain ? mcPlain[0] : '';
+  }
+
+  function readWatch(doc, chainHint = '', maxItems = 60) {
+    if (!doc?.querySelectorAll) return [];
+    const cap = Math.max(1, Number(maxItems) || 60);
+    const primaryRows = [...(doc.querySelectorAll('[data-recycler-key], tbody > tr') || [])];
+    const rawRows = primaryRows.length
+      ? primaryRows
+      : [...(doc.querySelectorAll?.('[data-row-key], [role="row"]') || [])];
+    const rows = rawRows.filter(r => !r.closest?.('header, nav, footer') && r.querySelector('a[href*="/token/"]'));
+    const colMap = buildTablePctColumns(doc);
+    const items = rows.slice(0, Math.max(120, cap * 2)).map(row => {
+      const line = txt(row);
+      const link = row.querySelector('a[href*="/token/"]');
+      const href = link ? link.getAttribute('href') : '';
+      const pctMatch = line.match(/[+-][\d.]+%/);
+      const multi = readTokenMultiMetrics(doc, row, link, href, chainHint, colMap);
+      const mc = extractDomMarketCap(line, multi.mc);
+      const value = pctMatch ? pctMatch[0] : (multi.pcts['24h'] || '');
+      const item = {
+        kind: 'token',
+        title: extractTokenSymbol(link, line, href),
+        avatar: pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(row, true),
+        age: '',
+        mc,
+        value,
+        pct: '',
+        down: Boolean(value && value.startsWith('-')),
+        pctDown: false,
+        href
+      };
+      return attachItemMultiMetrics(item, multi, value, '24h');
+    }).filter(x => x.title);
+    return filterItemsByChain(items, chainHint).slice(0, cap);
+  }
+
+  function readTrending(doc, chainHint = '', maxItems = 60) {
+    if (!doc?.querySelectorAll) return [];
+    const cap = Math.max(1, Number(maxItems) || 60);
+    const containers = [...(doc.querySelectorAll('[data-testid="trend-trending-container"], [data-testid="trend-hot-search-container"], [data-testid="picks-rank"]') || [])]
+      .filter(el => isNodeVisible(el) && !el.closest?.('header, nav, footer'));
+    const roots = containers.length
+      ? containers
+      : [doc.querySelector?.('main') || doc.body || doc].filter(Boolean);
+    const colMap = buildTablePctColumns(doc, containers[0] || roots[0] || null);
+
+    const isInChrome = el => Boolean(el?.closest?.('header, nav, footer'));
+    const tokenLinkOf = row => (row.matches?.('a[href*="/token/"]') ? row : row.querySelector?.('a[href*="/token/"]') || null);
+    const normTokenKey = href => {
+      const m = String(href || '').match(/\/token\/([A-Za-z0-9]+)/i);
+      return m ? m[1].toLowerCase() : String(href || '').split(/[?#]/)[0].toLowerCase();
+    };
+    const countDistinctTokens = el => {
+      const s = new Set();
+      for (const a of el.querySelectorAll?.('a[href*="/token/"]') || []) {
+        const k = normTokenKey(a.getAttribute?.('href') || '');
+        if (k) s.add(k);
+        if (s.size > 1) break;
+      }
+      return s.size;
+    };
+
+    const rawCandidates = [];
+    const seenEl = new Set();
+    for (const root of roots) {
+      const matched = [...(root.querySelectorAll?.('[data-recycler-key], [data-row-key], tbody > tr, [data-sentry-component="ItemView"]') || [])];
+      for (const el of matched) {
+        if (seenEl.has(el) || isInChrome(el) || !isNodeVisible(el)) continue;
+        if (!tokenLinkOf(el)) continue;
+        seenEl.add(el);
+        rawCandidates.push(el);
+      }
+    }
+
+    let rows = rawCandidates.filter(el => {
+      const hasNested = rawCandidates.some(other => other !== el && el.contains?.(other));
+      if (hasNested && countDistinctTokens(el) > 1) return false;
+      const enclosedBySingleToken = rawCandidates.some(other => other !== el && other.contains?.(el) && countDistinctTokens(other) <= 1);
+      return !enclosedBySingleToken;
+    });
+
+    if (!rows.length) {
+      for (const root of roots) {
+        for (const cell of root.querySelectorAll?.('[data-sentry-component="TokenCellBase"]') || []) {
+          if (isInChrome(cell) || !isNodeVisible(cell)) continue;
+          const row = cell.closest?.('[data-recycler-key], [data-row-key], [data-index], tr, [role="row"], [data-sentry-component="ItemView"]')
+            || cell.parentElement
+            || cell;
+          let candidate = (row && !isInChrome(row) && row !== root && !row.matches?.('main, body, html') && countDistinctTokens(row) <= 1)
+            ? row
+            : cell;
+          if (!tokenLinkOf(candidate)) {
+            const enclosingLink = candidate.closest?.('a[href*="/token/"]');
+            if (enclosingLink && !isInChrome(enclosingLink) && countDistinctTokens(enclosingLink) <= 1) {
+              candidate = enclosingLink;
+            } else {
+              continue;
+            }
+          }
+          if (!seenEl.has(candidate)) {
+            seenEl.add(candidate);
+            rows.push(candidate);
+          }
+        }
+      }
+    }
+
+    if (!rows.length) {
+      for (const root of roots) {
+        for (const a of root.querySelectorAll?.('a[href*="/token/"]') || []) {
+          if (isInChrome(a) || !isNodeVisible(a)) continue;
+          const row = a.closest?.('[data-recycler-key], [data-row-key], [data-index], tr, [role="row"], [data-sentry-component="ItemView"]') || a.parentElement || a;
+          const candidate = (row && !isInChrome(row) && row !== root && !row.matches?.('main, body, html') && countDistinctTokens(row) <= 1) ? row : a;
+          if (!seenEl.has(candidate)) {
+            seenEl.add(candidate);
+            rows.push(candidate);
+          }
+        }
+      }
+    }
+
+    const extractSymbolFromNode = (node, href) => {
+      for (const part of leafStrings(node)) {
+        if (isNoiseToken(part)) continue;
+        const cleaned = stripGluedAddr(part, href);
+        if (cleaned && !isNoiseToken(cleaned)) return cleaned.slice(0, 64);
+      }
+      return '';
+    };
+
+    const out = [];
+    const seenHref = new Set();
+    for (const row of rows) {
+      const infoView = row.querySelector?.('[data-sentry-component="ColumnTokenInfoView"], [data-sentry-component="TokenCellBase"]')
+        || (row.matches?.('[data-sentry-component="TokenCellBase"]') ? row : null);
+      const link = infoView?.querySelector?.('a[href*="/token/"]') || tokenLinkOf(row);
+      const href = link?.getAttribute?.('href') || '';
+      const tokKey = normTokenKey(href);
+      if (tokKey) {
+        if (seenHref.has(tokKey)) continue;
+        seenHref.add(tokKey);
+      }
+      const line = txt(row);
+      const title = extractSymbolFromNode(link, href)
+        || extractSymbolFromNode(infoView, href)
+        || extractTokenSymbol(link || infoView, txt(infoView) || line, href);
+      if (!title) continue;
+
+      const pctMatch = line.match(/[+-](?:\d[\d,]*\.?\d*|\.\d+)%/);
+      const ageSource = infoView ? txt(infoView) : '';
+      const ageMatch = ageSource.match(/\b(\d+[smhdw])\b/) || line.match(/\b(\d+[smhdw])\b/);
+      const multi = readTokenMultiMetrics(doc, row, link, href, chainHint, colMap);
+      const mc = extractDomMarketCap(line, multi.mc);
+      const value = pctMatch ? pctMatch[0] : (multi.pcts['24h'] || '');
+
+      const item = {
+        kind: 'token',
+        title,
+        avatar: pickAvatarUrl(infoView, true) || pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(row, true),
+        age: ageMatch ? ageMatch[1] : '',
+        mc,
+        value,
+        pct: '',
+        down: Boolean(value && value.startsWith('-')),
+        pctDown: false,
+        href
+      };
+      out.push(attachItemMultiMetrics(item, multi, value, '24h'));
+      if (out.length >= Math.max(120, cap * 2)) break;
+    }
+    return filterItemsByChain(out, chainHint).slice(0, cap);
+  }
+
+  function parseRecent24hPct(meta, domText = '') {
+    if (meta && typeof meta === 'object') {
+      const extracted = extractMultiWindowFromMeta(meta);
+      if (extracted.pcts['24h']) return extracted.pcts['24h'];
+    }
+    const rawDom = String(domText || '');
+    const domMatch = rawDom.match(/[+-](?:\d[\d,]*\.?\d*|\.\d+)%/);
+    if (domMatch) {
+      const n = parseFiniteNum(domMatch[0].slice(0, -1));
+      if (Number.isFinite(n)) return domMatch[0];
+    }
+    return '';
+  }
+
+  function readRecent(doc, chainHint = '') {
+    const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://gmgn.ai';
+    const targetChain = normChainSlug(chainHint);
+    const out = [];
+    const seen = new Set();
+
+    const addUniqueKey = (chain, addr) => {
+      const ch = normChainSlug(chain || chainHint || '');
+      const a = String(addr || '').trim();
+      if (!a) return '';
+      return ch + ':' + (/^0x/i.test(a) ? a.toLowerCase() : a);
+    };
+    const parseHref = href => {
+      const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/([A-Za-z0-9]+)/i);
+      return m ? { chain: normChainSlug(m[1]), addr: m[2] } : { chain: targetChain, addr: '' };
+    };
+
+    if (doc?.querySelectorAll) {
+      const seenLinks = new Set();
+      const recentLinks = [];
+      const boxes = [...(doc.querySelectorAll('[data-sentry-component="RecentViewList"]') || [])];
+      if (doc.matches?.('[data-sentry-component="RecentViewList"]') && !boxes.includes(doc)) boxes.unshift(doc);
+      for (const box of boxes) {
+        for (const a of box.querySelectorAll?.('a[href*="/token/"]') || []) {
+          if (!seenLinks.has(a)) { seenLinks.add(a); recentLinks.push(a); }
+        }
+      }
+      for (const link of recentLinks) {
+        if (!isNodeVisible(link)) continue;
+        const href = link.getAttribute?.('href') || '';
+        if (!href) continue;
+        const { chain, addr } = parseHref(href);
+        if (targetChain && chain && chain !== targetChain) continue;
+        const key = addr ? addUniqueKey(chain, addr) : href;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const line = txt(link);
+        const rawTitle = extractTokenSymbol(link, line, href);
+        const title = (rawTitle.replace(/\s+(?:\$[\d.,]+(?:\s*(?:[KMBT](?![a-zA-Z])|[万亿]))?|[+-](?:\d[\d,]*\.?\d*|\.\d+)%).*$/i, '').trim() || rawTitle).slice(0, 64);
+        if (!title) continue;
+
+        let avatar = '';
+        for (const img of link.querySelectorAll?.('img') || []) {
+          const info = resolveImgInfo(img, baseOrigin);
+          if (!info) continue;
+          if (/\/emoji\/|\/static\/lpp\/|\/(?:chain|chains|network)s?\b|icon[-_](?:sol|bsc|eth|base|arb|tron|sui|ton|avax)/i.test(info.rawTarget)) continue;
+          avatar = info.src;
+          break;
+        }
+        if (!avatar) avatar = pickAvatarUrl(link, true);
+
+        const multi = readTokenMultiMetrics(doc, link, link, href, chain || chainHint);
+        const mc = extractDomMarketCap(line, multi.mc);
+        const domPct = parseRecent24hPct(null, line);
+        const value = domPct || multi.pcts['24h'] || '';
+        const item = {
+          kind: 'token',
+          title,
+          avatar,
+          age: '',
+          mc,
+          value,
+          pct: '',
+          down: Boolean(value && value.startsWith('-')),
+          pctDown: false,
+          href
+        };
+        out.push(attachItemMultiMetrics(item, multi, domPct, '24h'));
+        if (out.length >= 60) break;
+      }
+    }
+
+    let ls = null;
+    try {
+      ls = doc?.defaultView?.localStorage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    } catch { ls = null; }
+
+    if (ls && typeof ls.getItem === 'function') {
+      const readJsonArr = key => {
+        try {
+          const raw = ls.getItem(key);
+          if (!raw) return [];
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+          if (Array.isArray(parsed?.value)) return parsed.value;
+          return [];
+        } catch {
+          return [];
+        }
+      };
+
+      const { byKey: metaByKey, byAddr: metaByAddr } = readSearchAtomMaps(doc);
+      const ssMap = readSessionMetricsMap(doc);
+
+      for (const item of out) {
+        const { chain, addr } = parseHref(item.href);
+        if (!addr) continue;
+        const ak = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+        const k = addUniqueKey(chain, addr);
+        const meta = metaByKey.get(k) || metaByAddr.get(ak);
+        if (meta) {
+          if (!item.avatar && meta.logo) item.avatar = unwrapImgUrl(meta.logo, baseOrigin)?.src || '';
+          if (!item.mc && meta.mcp != null) item.mc = formatCompactUsd(meta.mcp);
+          if (!item.value) {
+            const pctStr = parseRecent24hPct(meta, '');
+            if (pctStr) {
+              item.value = pctStr;
+              item.down = pctStr.startsWith('-');
+            }
+          }
+        }
+        const multi = readTokenMultiMetrics(doc, null, null, item.href, chain || chainHint);
+        attachItemMultiMetrics(item, multi, item.value, '24h');
+        if (!item.value && item.pcts?.['24h']) {
+          item.value = item.pcts['24h'];
+          item.down = item.value.startsWith('-');
+        }
+      }
+
+      const recentArr = readJsonArr('KEY_RECENT_VIEW_TOKENS');
+      for (const rec of recentArr) {
+        if (out.length >= 60) break;
+        const addr = String(rec?.address || rec?.addr || '').trim();
+        if (!addr) continue;
+        const rawRecChain = normChainSlug(rec?.chain || '');
+        if (targetChain && rawRecChain && rawRecChain !== targetChain) continue;
+        if (!rawRecChain && targetChain) {
+          const isEvmAddr = /^0x[0-9a-f]{40}$/i.test(addr);
+          if (targetChain === 'sol' && isEvmAddr) continue;
+          if (/^(?:bsc|eth|base|arb)$/.test(targetChain) && !isEvmAddr) continue;
+        }
+        const ch = rawRecChain || targetChain || 'sol';
+        const k = addUniqueKey(ch, addr);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const ak = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+        const meta = metaByKey.get(k) || metaByAddr.get(ak) || null;
+        const ssHit = ssMap[k] || Object.entries(ssMap).find(([sk]) => sk.endsWith(':' + ak))?.[1] || null;
+        const href = '/' + ch + '/token/' + addr;
+        const multi = readTokenMultiMetrics(doc, null, null, href, ch);
+        if (!multi.hasMulti && rec && typeof rec === 'object') {
+          const recMeta = extractMultiWindowFromMeta(rec);
+          if (Object.keys(recMeta.pcts).length > 0) {
+            Object.assign(multi.pcts, recMeta.pcts);
+            Object.assign(multi.pctNums, recMeta.pctNums);
+            multi.hasMulti = true;
+          }
+          if (!multi.mc && recMeta.mc) multi.mc = recMeta.mc;
+        }
+        const symRaw = compact(meta?.symbol || meta?.name || rec?.symbol || rec?.name || '');
+        const title = symRaw ? symRaw.slice(0, 64) : (addr.slice(0, 6) + '…' + addr.slice(-4));
+        const logoCand = meta?.logo || rec?.logo || '';
+        const avatar = logoCand ? (unwrapImgUrl(logoCand, baseOrigin)?.src || '') : '';
+        const mc = (meta?.mcp != null ? formatCompactUsd(meta.mcp) : '')
+          || multi.mc
+          || (ssHit?.mcp != null ? formatCompactUsd(ssHit.mcp) : '');
+        const pctStr = parseRecent24hPct(meta, '') || multi.pcts['24h'] || parseRecent24hPct(rec, '');
+        const item = {
+          kind: 'token',
+          title,
+          avatar,
+          age: '',
+          mc,
+          value: pctStr,
+          pct: '',
+          down: Boolean(pctStr && pctStr.startsWith('-')),
+          pctDown: false,
+          href
+        };
+        out.push(attachItemMultiMetrics(item, multi, pctStr, '24h'));
+      }
+    }
+
+    return (targetChain && targetChain !== 'all') ? filterItemsByChain(out, targetChain) : out;
+  }
+
+  function readTwitter(rootDoc, chainHint = 'sol', maxItems = 300) {
+    if (!rootDoc?.querySelectorAll) return [];
+    const twCap = Math.max(1, Number(maxItems) || 300);
+    const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://gmgn.ai';
+    const ACTION_RE = /^(发推|回复|转推|引用|关注|取关|修改简介|修改头像|修改横幅|置顶|删除推文|Tweet|Reply|Repost|Retweet|Quote|Follow|Unfollow|Update\s*Bio|Avatar|Banner|Pin)$/i;
+    const ACTION_INLINE_RE = /(?:^|[\s·•|｜/])(发推|回复|转推|引用|关注|取关|修改简介|修改头像|修改横幅|置顶|删除推文|Tweet|Reply|Repost|Retweet|Quote|Follow|Unfollow|Update\s*Bio|Avatar|Banner|Pin)(?=$|[\s·•|｜/])/i;
+    const CHROME_RE = /^(?:快捷买入|一键买入|买入|翻译|原文|查看原文|展开|收起|自动狙击|复制|分享|关注|已关注|Quick\s*Buy|Buy|Translate|View|View\s*original|Original|Follow|Following|Subscribe|SnipeX)$/i;
+    const AGO_RE = /(?:^|[\s·•|｜/])(\d+\s*(?:[smhdw](?:前|\s*[Aa][Gg][Oo])?|(?:秒|分|分钟|小时|天)(?:前|\s*[Aa][Gg][Oo])?)|刚刚|[Jj]ust\s*[Nn]ow|\d{2}-\d{2}\s+\d{2}:\d{2})(?=$|[\s·•|｜/])/;
+    const AGO_LINE_RE = /^(?:\d+\s*(?:[smhdw](?:前|\s*[Aa][Gg][Oo])?|(?:秒|分|分钟|小时|天)(?:前|\s*[Aa][Gg][Oo])?)|刚刚|[Jj]ust\s*[Nn]ow|\d{2}-\d{2}\s+\d{2}:\d{2})$/;
+    const FOLLOWER_RE = /^\d+(?:[.,]\d+)?\s*[KMBT万亿]?\s*(?:粉丝|followers?)$/i;
+    const TRANS_CHROME_RE = /^(?:原文|查看原文|隐藏翻译|收起|展开|翻译|Translate|View\s*original|Original|Show\s*original)$/i;
+    const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'BLOCKQUOTE', 'SECTION', 'ARTICLE']);
+    const SKIP_TAGS = new Set(['SVG', 'STYLE', 'SCRIPT', 'NOSCRIPT']);
+
+    const xRoot = getXRoot(rootDoc);
+    if (!xRoot && rootDoc.querySelector?.('[data-sentry-component="WalletTrack"], [data-testid="follow-tracking-row-maker"]')) {
+      return [];
+    }
+    const searchRoot = xRoot || rootDoc;
+
+    const isUnsafeCard = el => !el
+      || el.closest?.('[data-sentry-component="WalletTrack"], [data-sentry-component="TrackerListItem"], header, nav, [role="dialog"]')
+      || Boolean(el.querySelector?.('[data-sentry-component="WalletTrack"], [data-sentry-component="TrackerListItem"], [data-testid="follow-tracking-row-maker"]'));
+
+    const isInvalidAuthor = s => !s
+      || /^\d+(?:[.,]\d+)?$/.test(s)
+      || AGO_LINE_RE.test(s)
+      || FOLLOWER_RE.test(s)
+      || /^@[A-Za-z0-9_]{1,20}$/.test(s)
+      || CHROME_RE.test(s);
+
+    const extractRichText = (rootEl, opts = {}) => {
+      if (!rootEl) return '';
+      const { skipEls = [], stripTransChrome = false } = opts;
+      const skipSet = new Set(skipEls.filter(Boolean));
+      let out = '';
+      let prevDataWord = false;
+
+      const appendPiece = (piece, isWordSpan = false) => {
+        const clean = String(piece || '').replace(/[\ue000-\uf8ff\u200b\ufe0f]/gu, '');
+        if (!clean) return;
+        if (isWordSpan && prevDataWord && out && !/\s$/.test(out) && !/^[\s,.;:!?%)\]}>’”'"\/]/.test(clean)) {
+          out += ' ';
+        }
+        out += clean;
+        prevDataWord = isWordSpan && !/\s$/.test(clean);
+      };
+
+      const walk = node => {
+        if (!node) return;
+        if (node.nodeType === 3) {
+          const v = String(node.nodeValue || '').replace(/[\ue000-\uf8ff\u200b\ufe0f]/gu, '');
+          if (v) {
+            out += v;
+            prevDataWord = false;
+          }
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        if (skipSet.has(node)) return;
+        const tag = (node.tagName || '').toUpperCase();
+        if (SKIP_TAGS.has(tag)) return;
+        if (node.hidden === true || node.hasAttribute?.('hidden') || node.getAttribute?.('aria-hidden') === 'true') return;
+        if (node.style?.display === 'none' || node.style?.visibility === 'hidden') return;
+
+        const isBtn = tag === 'BUTTON' || node.getAttribute?.('role') === 'button';
+        if (stripTransChrome) {
+          const tc = compact(node.textContent || node.innerText);
+          if (isBtn && (!tc || TRANS_CHROME_RE.test(tc))) return;
+          if (!node.children?.length && TRANS_CHROME_RE.test(tc)) return;
+        } else if (isBtn) {
+          const tc = compact(node.textContent || node.innerText);
+          if (CHROME_RE.test(tc) || /^⚡?\s*[\d.]+\s*(?:SOL|BNB|ETH|SUI|TRX|LAVA)?$/i.test(tc)) return;
+        }
+
+        if (tag === 'BR') {
+          if (out && !out.endsWith('\n')) out += '\n';
+          prevDataWord = false;
+          return;
+        }
+
+        const isBlock = BLOCK_TAGS.has(tag) && node !== rootEl;
+        if (isBlock && out && !/\n$/.test(out)) {
+          out += '\n';
+          prevDataWord = false;
+        }
+
+        const isWord = Boolean(node.hasAttribute?.('data-word'));
+        const kids = node.childNodes || [];
+        if (kids.length) {
+          if (isWord && kids.length === 1 && kids[0].nodeType === 3) {
+            appendPiece(kids[0].nodeValue, true);
+          } else {
+            for (const c of kids) walk(c);
+            if (isWord && out && !/\s$/.test(out)) prevDataWord = true;
+          }
+        } else {
+          const leaf = node.textContent || node.innerText || '';
+          if (leaf) appendPiece(leaf, isWord);
+        }
+
+        if (isBlock && out && !/\n$/.test(out)) {
+          out += '\n';
+          prevDataWord = false;
+        }
+      };
+
+      walk(rootEl);
+      let res = out
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n[ \t]+/g, '\n')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (stripTransChrome) {
+        res = res
+          .replace(/^(?:原文|查看原文|View\s*original|Original)\s*[:：]?\s*/i, '')
+          .replace(/\s*(?:原文|查看原文|View\s*original|Original)$/i, '')
+          .trim();
+      }
+      return res;
+    };
+
+    const isLikelyTweetCard = el => {
+      if (isUnsafeCard(el) || !isNodeVisible(el)) return false;
+      const t = el.textContent || '';
+      if (!/@[A-Za-z0-9_]{1,20}/.test(t)) return false;
+      return Boolean(
+        el.querySelector?.('a[href*="/status/"], a[href*="/token/"]')
+        || AGO_RE.test(t)
+        || ACTION_INLINE_RE.test(t)
+        || /\b0x[a-fA-F0-9]{40}\b|\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/.test(t)
+      );
+    };
+
+    let cards = [...(searchRoot.querySelectorAll?.('[data-sentry-component="XItemCard"], [data-sentry-component="XItemCardComponent"]') || [])]
+      .filter(el => isNodeVisible(el) && !isUnsafeCard(el));
+    const explicitXCards = cards.length > 0;
+    if (cards.length) {
+      cards = cards.filter(el => !cards.some(other => other !== el && other.contains?.(el)));
+    } else {
+      cards = [...(searchRoot.querySelectorAll?.('[data-recycler-key], article, [role="article"]') || [])].filter(isLikelyTweetCard);
+      if (cards.length) {
+        cards = cards.filter(el => !cards.some(other => other !== el && other.contains?.(el)));
+      } else {
+        const withinFallbackHeight = el => {
+          if (typeof el.getBoundingClientRect !== 'function') return true;
+          try { return (el.getBoundingClientRect()?.height || 0) <= 420; } catch { return true; }
+        };
+        const all = [...(searchRoot.querySelectorAll?.('div') || [])].filter(el => {
+          const t = el.textContent || '';
+          return t.length > 15 && t.length < 2400 && withinFallbackHeight(el) && isLikelyTweetCard(el) && el.querySelector?.('img');
+        });
+        const seeds = all.filter(el => !all.some(other => other !== el && el.contains?.(other)));
+        const climbed = [];
+        for (const seed of seeds) {
+          let cur = seed;
+          while (cur.parentElement && cur.parentElement.tagName === 'DIV') {
+            const p = cur.parentElement;
+            if (isUnsafeCard(p)) break;
+            if ((p.textContent || '').length > 2400) break;
+            if (!withinFallbackHeight(p)) break;
+            const tweetChildren = [...(p.children || [])].filter(ch => ch !== cur && isLikelyTweetCard(ch));
+            if (tweetChildren.length >= 1) break;
+            cur = p;
+          }
+          if (!climbed.includes(cur)) climbed.push(cur);
+        }
+        cards = climbed.filter(el => !climbed.some(other => other !== el && el.contains?.(other)));
+      }
+    }
+
+    return cards.slice(0, twCap).map(card => {
+      const collapsibles = [...(card.querySelectorAll?.('[data-sentry-component="CollapsibleText"]') || [])]
+        .filter(c => isNodeVisible(c));
+      const mainCollapsible = collapsibles[0] || null;
+      const quoteCollapsible = collapsibles[1] || null;
+
+      let quoteContainer = null;
+      if (quoteCollapsible) {
+        let cur = quoteCollapsible.parentElement;
+        while (cur && cur !== card) {
+          if (mainCollapsible && cur.contains?.(mainCollapsible)) break;
+          quoteContainer = cur;
+          cur = cur.parentElement;
+        }
+      }
+
+      const firstTitle = card.querySelector?.('[data-sentry-component="XTitleView"]') || null;
+      const titleView = (firstTitle && (!quoteContainer || !quoteContainer.contains?.(firstTitle))) ? firstTitle : null;
+      const headerRoot = titleView || card;
+
+      const handleLink = [...(headerRoot.querySelectorAll?.('a[href*="x.com/"], a[href*="twitter.com/"]') || [])]
+        .find(a => (!quoteContainer || !quoteContainer.contains?.(a))
+          && !a.closest?.('[data-sentry-component="CollapsibleText"]')
+          && /@[A-Za-z0-9_]{1,20}/.test(a.textContent || ''))
+        || [...(headerRoot.querySelectorAll?.('a[href*="x.com/"], a[href*="twitter.com/"]') || [])]
+          .find(a => (!quoteContainer || !quoteContainer.contains?.(a))
+            && !a.closest?.('[data-sentry-component="CollapsibleText"]')
+            && /^https?:\/\/(?:x|twitter)\.com\/[A-Za-z0-9_]{1,20}\/?$/i.test(a.getAttribute?.('href') || ''));
+
+      let handle = '';
+      if (handleLink) {
+        const hm = compact(handleLink.textContent || handleLink.innerText).match(/(@[A-Za-z0-9_]{1,20})\b/);
+        if (hm) handle = hm[1];
+        else {
+          const um = (handleLink.getAttribute?.('href') || '').match(/^https?:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,20})/i);
+          if (um && !/^(?:i|home|explore|search)$/i.test(um[1])) handle = '@' + um[1];
+        }
+      }
+      if (!handle) {
+        for (const sp of headerRoot.querySelectorAll?.('span, a, div') || []) {
+          if (quoteContainer && quoteContainer.contains?.(sp)) continue;
+          if (sp.closest?.('[data-sentry-component="CollapsibleText"], [data-sentry-component="XFollowerCountText"]') || sp.querySelector?.('span, div')) continue;
+          const st = compact(sp.textContent || sp.innerText);
+          if (/^@[A-Za-z0-9_]{1,20}$/.test(st)) { handle = st; break; }
+        }
+      }
+
+      const rawText = String(card.innerText || card.textContent || '');
+      const lines = rawText.split(/\n+/).map(compact).filter(Boolean);
+      const handleLineIdx = lines.findIndex(l => /@[A-Za-z0-9_]{1,20}\b/.test(l));
+      if (!handle && handleLineIdx >= 0) {
+        const hm = lines[handleLineIdx].match(/(@[A-Za-z0-9_]{1,20})\b/);
+        if (hm) handle = hm[1];
+      }
+
+      let author = '';
+      if (titleView) {
+        for (const sp of titleView.querySelectorAll?.('span') || []) {
+          if (sp.closest?.('a, button, [role="button"], [data-sentry-component="XFollowerCountText"]') || sp.querySelector?.('span')) continue;
+          const t = compact(sp.textContent || sp.innerText);
+          if (!isInvalidAuthor(t)) { author = t; break; }
+        }
+      }
+      if (!handle && !(explicitXCards && author)) return null;
+      if (!author && handleLineIdx >= 0) {
+        const hLine = lines[handleLineIdx];
+        const hm = hLine.match(/(@[A-Za-z0-9_]{1,20})\b/);
+        const beforeHandle = hm ? compact(hLine.slice(0, hm.index)) : '';
+        if (beforeHandle && !isInvalidAuthor(beforeHandle)) {
+          author = beforeHandle;
+        } else {
+          for (let i = handleLineIdx - 1; i >= Math.max(0, handleLineIdx - 3); i--) {
+            if (!isInvalidAuthor(lines[i]) && !ACTION_RE.test(lines[i])) {
+              author = lines[i];
+              break;
+            }
+          }
+        }
+      }
+      if (!author) author = handle;
+
+      let ago = '';
+      if (titleView) {
+        for (const sp of titleView.querySelectorAll?.('span') || []) {
+          if (sp.closest?.('a, button, [role="button"], [data-sentry-component="XFollowerCountText"]') || sp.querySelector?.('span')) continue;
+          const t = compact(sp.textContent || sp.innerText);
+          if (AGO_LINE_RE.test(t)) { ago = t; break; }
+        }
+      }
+      if (!ago) {
+        const headText = titleView ? compact(titleView.innerText || titleView.textContent) : rawText;
+        ago = (headText.match(AGO_RE)?.[1] || rawText.match(AGO_RE)?.[1] || '').trim();
+      }
+
+      let twTsMs = null;
+      let twTime = '';
+      const timeEl = [...(headerRoot.querySelectorAll?.('time[datetime], [data-ts], [data-time], [data-timestamp]') || [])]
+        .find(el => !quoteContainer || !quoteContainer.contains?.(el));
+      if (timeEl) {
+        const rawTs = timeEl.getAttribute?.('datetime')
+          || timeEl.getAttribute?.('data-ts')
+          || timeEl.dataset?.ts
+          || timeEl.getAttribute?.('data-time')
+          || timeEl.dataset?.time
+          || timeEl.getAttribute?.('data-timestamp')
+          || '';
+        const parsedMs = parseAbsoluteTsMs(rawTs);
+        if (parsedMs !== null) {
+          twTsMs = parsedMs;
+          twTime = formatTs(String(parsedMs));
+        }
+      }
+      if (!twTime && ago && parseAbsoluteTsMs(ago) !== null) {
+        twTime = ago;
+      }
+
+      let action = '';
+      for (const el of headerRoot.querySelectorAll?.('span, div') || []) {
+        if (quoteContainer && quoteContainer.contains?.(el)) continue;
+        if (el.closest?.('button, [role="button"], [data-sentry-component="CollapsibleText"], [data-sentry-component="XFollowerCountText"], a[href*="/token/"]')) continue;
+        if (el.querySelector?.('button, [role="button"], svg[data-icon*="Follow"]')) continue;
+        const t = compact(el.textContent || el.innerText);
+        if (t && ACTION_RE.test(t)) { action = t; break; }
+      }
+      if (!action && !mainCollapsible) {
+        const headerLines = lines.filter(l => !CHROME_RE.test(l) && !FOLLOWER_RE.test(l));
+        action = headerLines.find(l => ACTION_RE.test(l))
+          || (compact(headerLines.join(' ')).match(ACTION_INLINE_RE)?.[1] || '');
+      }
+
+      const mainSafe = mainCollapsible?.querySelector?.('[data-sentry-element="SafeHtml"]')
+        || (!mainCollapsible ? card.querySelector?.('[data-sentry-element="SafeHtml"]') : null);
+
+      const translateIcons = [...(card.querySelectorAll?.('svg[data-icon*="Translate"], span[data-icon*="Translate"], img[data-icon*="Translate"]') || [])]
+        .filter(ic => !quoteContainer || !quoteContainer.contains?.(ic));
+      let transBox = null;
+      let translation = '';
+      if (translateIcons.length) {
+        const tIcon = translateIcons[0];
+        let cur = tIcon.parentElement;
+        while (cur && cur !== card && cur !== mainCollapsible) {
+          if (mainSafe && cur.contains?.(mainSafe)) break;
+          if (mainCollapsible && cur.contains?.(mainCollapsible)) break;
+          if (titleView && cur.contains?.(titleView)) break;
+          if (quoteCollapsible && cur.contains?.(quoteCollapsible)) break;
+          transBox = cur;
+          cur = cur.parentElement;
+        }
+        if (transBox) {
+          translation = extractRichText(transBox, { stripTransChrome: true });
+        }
+        if (!translation) {
+          const parentHost = (transBox && transBox.parentElement) || tIcon.parentElement;
+          if (parentHost && parentHost !== card) {
+            translation = extractRichText(parentHost, {
+              skipEls: [mainSafe, titleView, quoteContainer, quoteCollapsible],
+              stripTransChrome: true
+            });
+          }
+        }
+        translation = translation.slice(0, 400);
+      }
+
+      let fullBody = '';
+      if (mainCollapsible || mainSafe) {
+        fullBody = mainSafe
+          ? extractRichText(mainSafe)
+          : extractRichText(mainCollapsible, { skipEls: [transBox, ...translateIcons] });
+      } else {
+        const bodyLines = [];
+        for (let i = 0; i < lines.length; i++) {
+          const l = lines[i];
+          if (i === handleLineIdx || (i === handleLineIdx - 1 && (l === author || /^\d{1,3}$/.test(l)))) continue;
+          if (ACTION_RE.test(l) || CHROME_RE.test(l) || AGO_LINE_RE.test(l) || FOLLOWER_RE.test(l)) continue;
+          if (/^⚡?\s*[\d.]+\s*(?:SOL|BNB|ETH|SUI|TRX|LAVA)?$/i.test(l)) continue;
+          bodyLines.push(l);
+        }
+        fullBody = bodyLines.join(' ');
+      }
+      const body = fullBody.slice(0, 400);
+
+      let quote = null;
+      let fullQuoteText = '';
+      if (quoteCollapsible) {
+        const qSafe = quoteCollapsible.querySelector?.('[data-sentry-element="SafeHtml"]') || null;
+        fullQuoteText = extractRichText(qSafe || quoteCollapsible);
+        let qAuthor = '';
+        if (quoteContainer) {
+          const qTitle = quoteContainer.querySelector?.('[data-sentry-component="XTitleView"]') || null;
+          if (qTitle) {
+            for (const sp of qTitle.querySelectorAll?.('span') || []) {
+              if (sp.closest?.('a, button, [role="button"], [data-sentry-component="XFollowerCountText"]') || sp.querySelector?.('span')) continue;
+              const t = compact(sp.textContent || sp.innerText);
+              if (!isInvalidAuthor(t)) { qAuthor = t; break; }
+            }
+          }
+          if (!qAuthor) {
+            for (const el of quoteContainer.querySelectorAll?.('span, a') || []) {
+              if (quoteCollapsible.contains?.(el) || el.closest?.('button, [role="button"], [data-sentry-component="XFollowerCountText"]')) continue;
+              const t = compact(el.textContent || el.innerText);
+              if (t && !AGO_LINE_RE.test(t) && !FOLLOWER_RE.test(t) && !/^\d+$/.test(t) && !CHROME_RE.test(t)) {
+                qAuthor = t;
+                break;
+              }
+            }
+          }
+        }
+        if (fullQuoteText) quote = { author: qAuthor, text: fullQuoteText.slice(0, 240) };
+      }
+
+      let authorAvatar = titleView ? pickAvatarUrl(titleView, true) : '';
+      if (!authorAvatar) {
+        for (const img of card.querySelectorAll?.('img') || []) {
+          if (img.closest?.('[data-sentry-component="CollapsibleText"], a[href*="/token/"]')) continue;
+          if (quoteContainer && quoteContainer.contains?.(img)) continue;
+          const info = resolveImgInfo(img, baseOrigin);
+          if (!info) continue;
+          if (/\/emoji\/|twimg\.com\/(?:media|tweet_video_thumb|ext_tw_video_thumb)/i.test(info.rawTarget)) continue;
+          const w = img.naturalWidth || img.width || parseFloat(img.getAttribute?.('width') || '0');
+          if ((w > 0 && w <= 15) || /\/(?:chain|chains|network)s?\b|icon[-_](?:sol|bsc|eth|base|arb|tron|sui|ton|avax)/i.test(info.rawTarget)) continue;
+          authorAvatar = info.src;
+          break;
+        }
+      }
+      const authorRaw = unwrapImgUrl(authorAvatar, baseOrigin)?.rawTarget || authorAvatar;
+
+      let mediaUrl = '';
+      for (const img of card.querySelectorAll?.('img') || []) {
+        if (img.closest?.('[data-sentry-component="XTitleView"], [data-sentry-component="WalletTrack"], [data-sentry-component="TrackerListItem"], a[href*="/token/"]')) continue;
+        if (quoteContainer && quoteContainer.contains?.(img)) continue;
+        const info = resolveImgInfo(img, baseOrigin);
+        if (!info) continue;
+        if (info.src === authorAvatar || info.rawTarget === authorRaw) continue;
+        if (/profile_images\/|\/emoji\//i.test(info.rawTarget)) continue;
+        const w = img.naturalWidth || img.width || parseFloat(img.getAttribute?.('width') || '0');
+        if (w > 44 || /twimg\.com\/(?:media|tweet_video_thumb|ext_tw_video_thumb)/i.test(info.rawTarget)) {
+          mediaUrl = info.src;
+          break;
+        }
+      }
+
+      const tokens = [];
+      const seenCa = new Set();
+      for (const a of card.querySelectorAll?.('a[href*="/token/"]') || []) {
+        if (a.closest?.('[data-sentry-component="WalletTrack"], [data-sentry-component="TrackerListItem"], [data-testid="follow-tracking-row-maker"]')) continue;
+        const href = a.getAttribute?.('href') || '';
+        const ca = href.match(/\/token\/([A-Za-z0-9]+)/i)?.[1] || href;
+        const key = /^0x/i.test(ca) ? ca.toLowerCase() : ca;
+        if (seenCa.has(key)) continue;
+        seenCa.add(key);
+        tokens.push({
+          symbol: extractTokenSymbol(a, '', href),
+          href,
+          avatar: pickAvatarUrl(a, true)
+        });
+        if (tokens.length >= 3) break;
+      }
+
+      const caSource = [fullBody, fullQuoteText].filter(Boolean).join(' ');
+      if (tokens.length < 3 && caSource) {
+        const evmCas = caSource.match(/\b0x[a-fA-F0-9]{40}\b/g) || [];
+        for (const ca of evmCas) {
+          const key = ca.toLowerCase();
+          if (seenCa.has(key)) continue;
+          seenCa.add(key);
+          tokens.push({ symbol: ca.slice(0, 5) + '…' + ca.slice(-4), href: '/' + (chainHint || 'bsc') + '/token/' + ca, avatar: '' });
+          if (tokens.length >= 3) break;
+        }
+      }
+      if (tokens.length < 3 && caSource) {
+        for (const m of caSource.matchAll(/\b([1-9A-HJ-NP-Za-km-z]{32,44})\b/g)) {
+          const ca = m[1];
+          const prefix = caSource.slice(Math.max(0, m.index - 12), m.index);
+          if (/\/(?:status|token|address)\/$/i.test(prefix) || seenCa.has(ca)) continue;
+          seenCa.add(ca);
+          tokens.push({ symbol: ca.slice(0, 4) + '…' + ca.slice(-4), href: '/' + (chainHint || 'sol') + '/token/' + ca, avatar: '' });
+          if (tokens.length >= 3) break;
+        }
+      }
+
+      const statusLink = [...(card.querySelectorAll?.('a[href*="/status/"]') || [])]
+        .find(a => (!quoteContainer || !quoteContainer.contains?.(a)) && /x\.com|twitter\.com/i.test(a.getAttribute?.('href') || ''))
+        || (quoteContainer ? null : card.querySelector?.('a[href*="/status/"]'));
+      const anyXLink = [...(card.querySelectorAll?.('a[href*="x.com/"], a[href*="twitter.com/"]') || [])]
+        .find(a => !quoteContainer || !quoteContainer.contains?.(a))
+        || (quoteContainer ? null : card.querySelector?.('a[href*="x.com/"], a[href*="twitter.com/"]'));
+      const tweetUrl = statusLink?.getAttribute?.('href')
+        || handleLink?.getAttribute?.('href')
+        || anyXLink?.getAttribute?.('href')
+        || (handle ? ('https://x.com/' + handle.replace(/^@/, '')) : '');
+      const docId = String(card.getAttribute?.('data-tweet-id') || card.getAttribute?.('data-message-id') || '').trim();
+
+      const twObj = {
+        kind: 'twitter',
+        author,
+        handle,
+        authorAvatar,
+        ago,
+        action,
+        body,
+        translation,
+        quote,
+        mediaUrl,
+        tokens,
+        tweetUrl,
+        href: tokens[0]?.href || ''
+      };
+      if (docId) twObj.docId = docId;
+      if (twTime) twObj.time = twTime;
+      if (twTsMs !== null) twObj.ts = twTsMs;
+      return twObj;
+    }).filter(Boolean);
+  }
+
+  function getStreamItemKey(item) {
+    if (!item || typeof item !== 'object') return '';
+    if (item.kind === 'twitter') {
+      const m = String(item.tweetUrl || '').match(/\/status\/(\d+)/i);
+      if (m) return 'tw:status:' + m[1];
+      if (item.docId) return 'tw:id:' + String(item.docId);
+      return 'tw:'
+        + String(item.handle || item.author || '').toLowerCase() + '|'
+        + String(item.action || '') + '|'
+        + String(item.body || '').slice(0, 80) + '|'
+        + String(item.quote?.text || '').slice(0, 40);
+    }
+    if (item.kind === 'track') {
+      return 'tr:' + [
+        item.time || '',
+        item.makerHref || item.maker || '',
+        item.dir || '',
+        item.amount || '',
+        item.symbol || '',
+        item.href || ''
+      ].join('|');
+    }
+    return 'tok:' + String(item.href || item.title || '');
+  }
+
+  function mergeOlderItems(prevItems, olderItems, maxLen = 300, opts = null) {
+    const scopeChain = normChainSlug(typeof opts === 'string' ? opts : (opts?.chain || ''));
+    const rawPrev = Array.isArray(prevItems) ? prevItems : [];
+    const rawOlder = Array.isArray(olderItems) ? olderItems : [];
+    const prev = (scopeChain && scopeChain !== 'all') ? filterItemsByChain(rawPrev, scopeChain) : rawPrev;
+    const older = (scopeChain && scopeChain !== 'all') ? filterItemsByChain(rawOlder, scopeChain) : rawOlder;
+    const cap = maxLen == null ? 300 : Math.max(0, Number(maxLen) || 0);
+    if (!cap) return { items: [], addedCount: 0, newKeys: [] };
+
+    const items = [];
+    const seen = new Set();
+
+    for (const it of prev) {
+      if (!it) continue;
+      const k = getStreamItemKey(it);
+      if (k && seen.has(k)) continue;
+      if (k) seen.add(k);
+      items.push(it);
+      if (items.length >= cap) break;
+    }
+
+    let addedCount = 0;
+    if (items.length < cap) {
+      for (const it of older) {
+        if (!it) continue;
+        const k = getStreamItemKey(it);
+        if (k && seen.has(k)) continue;
+        if (k) seen.add(k);
+        items.push(it);
+        addedCount++;
+        if (items.length >= cap) break;
+      }
+    }
+
+    return { items, addedCount, newKeys: [] };
+  }
+
+  function mergeStreamItems(prevItems, freshItems, maxLen = 120, opts = null) {
+    if (opts && opts.append) {
+      const merged = mergeOlderItems(prevItems, freshItems, maxLen == null ? 300 : maxLen, opts);
+      return { items: merged.items, newKeys: [] };
+    }
+    const scopeChain = normChainSlug(typeof opts === 'string' ? opts : (opts?.chain || ''));
+    const rawPrev = Array.isArray(prevItems) ? prevItems : [];
+    const rawFresh = Array.isArray(freshItems) ? freshItems : [];
+    const prev = (scopeChain && scopeChain !== 'all') ? filterItemsByChain(rawPrev, scopeChain) : rawPrev;
+    const fresh = (scopeChain && scopeChain !== 'all') ? filterItemsByChain(rawFresh, scopeChain) : rawFresh;
+    const cap = maxLen == null ? 120 : Math.max(0, Number(maxLen) || 0);
+    if (!cap) return { items: [], newKeys: [] };
+
+    const prevKeySet = new Set();
+    for (const it of prev) {
+      const k = getStreamItemKey(it);
+      if (k) prevKeySet.add(k);
+    }
+
+    const items = [];
+    const seen = new Set();
+    const newKeys = [];
+
+    for (const it of fresh) {
+      if (!it) continue;
+      const k = getStreamItemKey(it);
+      if (k && seen.has(k)) continue;
+      if (k) seen.add(k);
+      items.push(it);
+      if (prev.length > 0 && k && !prevKeySet.has(k)) {
+        newKeys.push(k);
+      }
+      if (items.length >= cap) break;
+    }
+
+    if (items.length < cap) {
+      for (const it of prev) {
+        if (!it) continue;
+        const k = getStreamItemKey(it);
+        if (k && seen.has(k)) continue;
+        if (k) seen.add(k);
+        items.push(it);
+        if (items.length >= cap) break;
+      }
+    }
+
+    return { items, newKeys };
+  }
+
+  function cacheCapForFeed(feedKey, expanded = false) {
+    const fk = String(feedKey || '');
+    if (fk === 'twitter' || fk.startsWith('twitter_') || fk === 'track') return 300;
+    if (fk === 'monitor') return expanded ? 300 : 48;
+    return expanded ? 300 : 60;
+  }
+
+  function isNearListBottom(listEl, threshold = 200) {
+    if (!listEl) return false;
+    const st = Number(listEl.scrollTop) || 0;
+    const ch = Number(listEl.clientHeight) || 0;
+    const sh = Number(listEl.scrollHeight) || 0;
+    if (ch <= 0 || sh <= 0) return false;
+    if (st <= 0 && sh <= ch) return false;
+    return st > 0 && st + ch >= sh - threshold;
+  }
+
+  function findFeedScroller(doc, scopeRoot = null) {
+    const root = scopeRoot || doc;
+    if (!root) return null;
+    const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null);
+    const isChrome = el => Boolean(el?.closest?.('header, nav, footer, [role="dialog"]'));
+    const pickLargest = nodes => {
+      let best = null;
+      let bestScore = -1;
+      for (const el of nodes) {
+        if (!el || isChrome(el) || !isNodeVisible(el)) continue;
+        const sh = Number(el.scrollHeight) || 0;
+        const ch = Number(el.clientHeight) || 0;
+        const score = sh > ch ? (sh - ch) : sh;
+        if (!best || score > bestScore) {
+          best = el;
+          bestScore = score;
+        }
+      }
+      return best;
+    };
+
+    const virtuoso = [...(root.querySelectorAll?.('[data-testid="virtuoso-scroller"]') || [])];
+    if (virtuoso.length) {
+      const hit = pickLargest(virtuoso);
+      if (hit) return hit;
+    }
+
+    const recycler = [...(root.querySelectorAll?.('.g-table-recycler-scroll') || [])];
+    if (recycler.length) {
+      const hit = pickLargest(recycler);
+      if (hit) return hit;
+    }
+
+    const scrollCands = [];
+    for (const el of root.querySelectorAll?.('div, section, main') || []) {
+      if (isChrome(el) || !isNodeVisible(el)) continue;
+      const sh = Number(el.scrollHeight) || 0;
+      const ch = Number(el.clientHeight) || 0;
+      if (sh <= ch + 24) continue;
+      let scrollable = false;
+      if (typeof win?.getComputedStyle === 'function') {
+        try {
+          const ov = win.getComputedStyle(el)?.overflowY || '';
+          if (/^(?:auto|scroll|overlay)$/i.test(ov)) scrollable = true;
+        } catch {}
+      }
+      if (!scrollable) {
+        const inlineOv = el.style?.overflowY || '';
+        const cls = String(el.className || '');
+        if (/^(?:auto|scroll|overlay)$/i.test(inlineOv) || /scroll|recycler|virtuoso/i.test(cls) || (Number(el.scrollTop) || 0) > 0) {
+          scrollable = true;
+        }
+      }
+      if (scrollable) scrollCands.push(el);
+    }
+    if (scrollCands.length) {
+      const hit = pickLargest(scrollCands);
+      if (hit) return hit;
+    }
+
+    const se = doc?.scrollingElement || doc?.documentElement || doc?.body || null;
+    if (se && (Number(se.scrollHeight) || 0) > (Number(se.clientHeight) || 0) + 24) return se;
+    return null;
+  }
+
+  function scrollFeederStep(scroller, deltaRatio = 0.9, prevOffset = 0) {
+    if (!scroller) return { scrolled: false, targetTop: 0, maxScroll: 0, step: 0, atEnd: true };
+    const scrollH = Number(scroller.scrollHeight) || 0;
+    const rawClientH = Number(scroller.clientHeight) || 0;
+    let rectH = 0;
+    if (rawClientH <= 0 && typeof scroller.getBoundingClientRect === 'function') {
+      try { rectH = Number(scroller.getBoundingClientRect()?.height) || 0; } catch {}
+    }
+    const clientH = rawClientH > 0 ? rawClientH : rectH;
+    if (scrollH <= 0) return { scrolled: false, targetTop: 0, maxScroll: 0, step: 0, atEnd: true };
+    const maxScroll = clientH > 0 ? Math.max(0, scrollH - clientH) : scrollH;
+    const step = clientH > 0 ? Math.max(1, Math.round(clientH * deltaRatio)) : Math.max(200, Math.round(scrollH * 0.5));
+    const baseOffset = Math.max(Number(prevOffset) || 0, Number(scroller.scrollTop) || 0);
+    const targetTop = Math.min(maxScroll, baseOffset + step);
+    const moved = targetTop > (Number(scroller.scrollTop) || 0);
+    scroller.scrollTop = targetTop;
+    try {
+      if (typeof Event === 'function') scroller.dispatchEvent?.(new Event('scroll', { bubbles: false }));
+    } catch {}
+    return {
+      scrolled: moved || targetTop > 0,
+      targetTop,
+      maxScroll,
+      step,
+      atEnd: targetTop >= maxScroll - 2
+    };
+  }
+
+  function resetFeederScrollTop(scroller) {
+    if (!scroller) return false;
+    scroller.scrollTop = 0;
+    try {
+      if (typeof Event === 'function') scroller.dispatchEvent?.(new Event('scroll', { bubbles: false }));
+    } catch {}
+    return true;
+  }
+
+  const FEEDS = {
+    monitor: { key: 'monitor', zh: '监控', en: 'Monitor', titleZh: '监控', titleEn: 'Monitor', path: '/monitor', buildUrl: c => '/monitor?chain=' + encodeURIComponent(c), matchQuery: () => true, read: readMonitor },
+    track: { key: 'track', zh: '追踪', en: 'Track', titleZh: '追踪', titleEn: 'Track', path: '/follow', buildUrl: c => '/follow?chain=' + encodeURIComponent(c), matchQuery: s => !s.includes('xTracker'), read: readTrack },
+    fav: { key: 'fav', zh: '收藏', en: 'Watch', titleZh: '收藏', titleEn: 'Watch', path: '/watchlists', buildUrl: c => '/watchlists?chain=' + encodeURIComponent(c), matchQuery: () => true, read: readWatch },
+    twitter: { key: 'twitter', zh: '推特', en: 'X Feed', titleZh: '推特', titleEn: 'X Feed', path: '/follow', buildUrl: () => '/follow?target=xTracker', matchQuery: s => s.includes('xTracker'), read: readTwitter },
+    trending: { key: 'trending', zh: '热门', en: 'Hot', titleZh: '热门', titleEn: 'Hot', path: '/trend', buildUrl: c => '/trend?chain=' + encodeURIComponent(c), matchQuery: () => true, read: readTrending },
+    recent: { key: 'recent', zh: '最近', en: 'Recent', titleZh: '最近浏览', titleEn: 'Recent History', path: '', buildUrl: c => '/?chain=' + encodeURIComponent(c), matchQuery: () => true, localOnly: true, read: readRecent }
+  };
+  const FEED_ORDER = ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'];
+
+  function normalizeFeedUrl(rawUrl) {
+    if (!rawUrl) return '';
+    try {
+      const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+        ? location.origin
+        : 'https://gmgn.ai';
+      const u = new URL(rawUrl, origin);
+      u.hash = '';
+      const entries = [...u.searchParams.entries()].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+      const qs = new URLSearchParams(entries).toString();
+      return u.origin + (u.pathname.replace(/\/+$/, '') || '/') + (qs ? '?' + qs : '');
+    } catch {
+      return String(rawUrl).trim();
+    }
+  }
+
+  const frames = new Map();
+  const frameState = new Map();
+  const feedEmptyMsg = new Map();
+  const loadingFeeds = new Set();
+  const feedTries = new Map();
+  const feedMoreState = new Map();
+  const colViews = new Map();
+  const TAP_FRESH_TTL_MS = 20000;
+  const tapFreshAt = new Map();
+  const isTapFresh = (tKey, now = Date.now()) => {
+    const at = tapFreshAt.get(tKey);
+    return Boolean(at && (now - at) < TAP_FRESH_TTL_MS);
+  };
+
+  function getFeedMoreState(tKey) {
+    let st = feedMoreState.get(tKey);
+    if (!st) {
+      st = {
+        loading: false,
+        exhausted: false,
+        hasMoreLoaded: false,
+        feederOffset: 0,
+        phase: 'idle',
+        targetTop: 0,
+        preScrollHeight: 0,
+        scrolledAt: 0,
+        startedAt: 0,
+        readAttempts: 0,
+        noGrowthCount: 0
+      };
+      feedMoreState.set(tKey, st);
+    }
+    return st;
+  }
+
+  const CACHE_KEY = 'xxsb_cache_v7';
+  const WARM_CACHE_KEY = 'xxsb_warm_v2';
+  const OLD_CACHE_KEYS = ['xxsb_cache_v6'];
+  const OLD_WARM_CACHE_KEYS = ['xxsb_warm_v1'];
+  const WARM_CACHE_MAX_KEYS = 20;
+  const memCache = new Map();
+  const memCacheTs = new Map();
+  let lastPersistAt = 0;
+  let persistTimer = 0;
+  let cacheDirty = false;
+  let activeChain = '';
+
+  function feedBaseKey(fk) {
+    const s = String(fk || '');
+    return s.startsWith('twitter_') ? 'twitter' : s;
+  }
+
+  function cacheId(chain, feedKey) {
+    const fk = String(feedKey || '');
+    if (fk === 'twitter' || fk.startsWith('twitter_')) return 'global:' + fk;
+    const ch = normChainSlug(chain) || 'all';
+    return ch + ':' + fk;
+  }
+
+  function parseCacheScope(cacheKey) {
+    const raw = String(cacheKey || '');
+    const idx = raw.indexOf(':');
+    if (idx <= 0) return { chain: '', feedKey: raw, isGlobal: false };
+    const prefix = raw.slice(0, idx);
+    const feedKey = raw.slice(idx + 1);
+    if (prefix === 'global') return { chain: '', feedKey, isGlobal: true };
+    return { chain: prefix, feedKey, isGlobal: false };
+  }
+
+  function resolveScopeChainForCache(chain, feedKey) {
+    if (feedBaseKey(feedKey) === 'twitter') return '';
+    const ch = normChainSlug(chain);
+    if (!ch || ch === 'all') return '';
+    return ch;
+  }
+
+  function filterCacheScopeItems(items, chain, feedKey) {
+    if (!Array.isArray(items) || !items.length) return [];
+    const scopeChain = resolveScopeChainForCache(chain, feedKey);
+    return scopeChain ? filterItemsByChain(items, scopeChain) : items.filter(Boolean);
+  }
+
+  function resolveColChain(col, fallbackChain = activeChain) {
+    const cf = cleanColChainFilter(col?.chainFilter);
+    const baseFeed = feedBaseKey(col?.active || 'monitor');
+    const fb = normChainSlug(fallbackChain) || '';
+    if (cf === 'auto') return fb;
+    if (cf === 'all') return MULTI_CHAIN_FEEDS.has(baseFeed) ? '' : fb;
+    return cf;
+  }
+
+  function resolveFrameChain(feedKey, targetChain = activeChain) {
+    const base = feedBaseKey(feedKey);
+    const norm = normChainSlug(targetChain);
+    if (base === 'twitter') return norm || activeChain || 'sol';
+    if (base === 'track' && (!norm || norm === 'all')) return 'all';
+    return norm || activeChain || '';
+  }
+
+  const WARM_FRAME_MAX = 6;
+  const WARM_FRAME_TTL_MS = 10 * 60 * 1000;
+
+  function canUseMainDocTrack(targetChain) {
+    const t = normChainSlug(targetChain);
+    const a = normChainSlug(activeChain);
+    return Boolean(t && t !== 'all' && a && t === a);
+  }
+
+  function canUseMainDocFeed(feedKey, targetChain) {
+    if (feedKey === 'track') return canUseMainDocTrack(targetChain);
+    const base = feedBaseKey(feedKey);
+    if (base === 'twitter' && feedKey !== 'twitter_all') return false;
+    const feed = FEEDS[base];
+    return Boolean(
+      feed &&
+      typeof location !== 'undefined' &&
+      location.pathname === feed.path &&
+      feed.matchQuery(location.search || '') &&
+      (base === 'twitter' || canUseMainDocTrack(targetChain))
+    );
+  }
+
+  function purgeLegacyStorageCachesOnce() {
+    try {
+      if (typeof localStorage !== 'undefined' && typeof localStorage.removeItem === 'function') {
+        for (const k of OLD_WARM_CACHE_KEYS) localStorage.removeItem(k);
+      }
+    } catch {}
+    try {
+      if (typeof sessionStorage !== 'undefined' && typeof sessionStorage.removeItem === 'function') {
+        for (const k of OLD_CACHE_KEYS) sessionStorage.removeItem(k);
+      }
+    } catch {}
+  }
+
+  function hydrateMemCacheFromStorage() {
+    purgeLegacyStorageCachesOnce();
+    try {
+      const rawWarm = typeof localStorage !== 'undefined' ? localStorage.getItem(WARM_CACHE_KEY) : '';
+      if (rawWarm) {
+        const parsed = JSON.parse(rawWarm);
+        const entries = (parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object')
+          ? parsed.entries
+          : parsed;
+        if (entries && typeof entries === 'object') {
+          for (const [k, v] of Object.entries(entries)) {
+            const rawItems = Array.isArray(v) ? v : (Array.isArray(v?.items) ? v.items : null);
+            if (!rawItems || !rawItems.length) continue;
+            const { chain, feedKey, isGlobal } = parseCacheScope(k);
+            const normKey = isGlobal ? k : cacheId(chain, feedKey);
+            const items = filterCacheScopeItems(rawItems, chain, feedKey);
+            if (items.length) {
+              applyWalletRemarksToItems(items);
+              memCache.set(normKey, items);
+              memCacheTs.set(normKey, Number(v?.t) || Date.now());
+            }
+          }
+        }
+      }
+    } catch {}
+    try {
+      const saved = JSON.parse((typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(CACHE_KEY) : '') || '{}');
+      for (const [k, v] of Object.entries(saved)) {
+        if (!Array.isArray(v) || !v.length) continue;
+        const { chain, feedKey, isGlobal } = parseCacheScope(k);
+        const normKey = isGlobal ? k : cacheId(chain, feedKey);
+        const items = filterCacheScopeItems(v, chain, feedKey);
+        if (items.length) {
+          applyWalletRemarksToItems(items);
+          memCache.set(normKey, items);
+          memCacheTs.set(normKey, Date.now());
+        }
+      }
+    } catch {}
+  }
+  hydrateMemCacheFromStorage();
+
+  function getCache(chain, feedKey) {
+    const id = cacheId(chain, feedKey);
+    const hit = memCache.get(id);
+    if (hit) {
+      const filtered = filterCacheScopeItems(hit, chain, feedKey);
+      if (filtered.length !== hit.length) {
+        if (filtered.length) memCache.set(id, filtered);
+        else {
+          memCache.delete(id);
+          memCacheTs.delete(id);
+        }
+        persistMemCache(false);
+      }
+      if (!filtered.length) return null;
+      applyWalletRemarksToItems(filtered);
+      return filtered;
+    }
+    try {
+      const rawWarm = typeof localStorage !== 'undefined' ? localStorage.getItem(WARM_CACHE_KEY) : '';
+      if (rawWarm) {
+        const parsed = JSON.parse(rawWarm);
+        const entries = (parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object')
+          ? parsed.entries
+          : parsed;
+        const entry = entries?.[id];
+        const rawItems = Array.isArray(entry) ? entry : (Array.isArray(entry?.items) ? entry.items : null);
+        if (rawItems && rawItems.length) {
+          const items = filterCacheScopeItems(rawItems, chain, feedKey);
+          if (items.length) {
+            applyWalletRemarksToItems(items);
+            memCache.set(id, items);
+            memCacheTs.set(id, Number(entry?.t) || Date.now());
+            return items;
+          }
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function flushMemCacheNow() {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = 0;
+    }
+    cacheDirty = false;
+    lastPersistAt = Date.now();
+    const sorted = [...memCache.entries()]
+      .sort((a, b) => (memCacheTs.get(b[0]) || 0) - (memCacheTs.get(a[0]) || 0));
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const ssObj = {};
+        for (const [k, v] of sorted.slice(0, 15)) {
+          if (Array.isArray(v) && v.length) ssObj[k] = v.slice(0, 200);
+        }
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify(ssObj));
+      }
+    } catch {}
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const buildWarmPayload = (maxKeys, maxItems) => {
+          const entries = {};
+          for (const [k, v] of sorted.slice(0, maxKeys)) {
+            if (!Array.isArray(v) || !v.length) continue;
+            entries[k] = { t: memCacheTs.get(k) || lastPersistAt, items: v.slice(0, maxItems) };
+          }
+          return JSON.stringify({ v: 2, entries });
+        };
+        try {
+          localStorage.setItem(WARM_CACHE_KEY, buildWarmPayload(WARM_CACHE_MAX_KEYS, 200));
+        } catch {
+          try {
+            localStorage.setItem(WARM_CACHE_KEY, buildWarmPayload(12, 60));
+          } catch {
+            try {
+              localStorage.setItem(WARM_CACHE_KEY, buildWarmPayload(8, 28));
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+  }
+
+  function persistMemCache(immediate = false) {
+    cacheDirty = true;
+    const now = Date.now();
+    if (immediate || now - lastPersistAt >= 350) {
+      flushMemCacheNow();
+      return;
+    }
+    if (!persistTimer && typeof setTimeout === 'function') {
+      persistTimer = setTimeout(() => {
+        if (cacheDirty) flushMemCacheNow();
+      }, 250);
+    }
+  }
+
+  function saveCache(chain, feedKey, items, allowExpanded = false) {
+    if (!Array.isArray(items) || !items.length) return;
+    const filtered = filterCacheScopeItems(items, chain, feedKey);
+    if (!filtered.length) return;
+    const id = cacheId(chain, feedKey);
+    const expanded = Boolean(allowExpanded || feedMoreState.get(id)?.hasMoreLoaded);
+    memCache.set(id, filtered.slice(0, cacheCapForFeed(feedKey, expanded)));
+    memCacheTs.set(id, Date.now());
+    persistMemCache(false);
+  }
+  function clearCache(chain, feedKey) {
+    const id = cacheId(chain, feedKey);
+    memCache.delete(id);
+    memCacheTs.delete(id);
+    persistMemCache(true);
+  }
+
+  const GMGN_COMMON_QS_KEYS = ['device_id', 'fp_did', 'client_id', 'from_app', 'app_ver', 'tz_name', 'tz_offset', 'app_lang', 'os'];
+  const GMGN_API_FEEDS = new Set(['trending', 'twitter_all']);
+  const GMGN_API_REFRESH_MS = { trending: 8000, twitter_all: 5000 };
+  const GMGN_TWITTER_ALL_PARAMS = 'has_token=false&user_tags=kol&user_tags=trader&user_tags=master&user_tags=politics&user_tags=media&user_tags=companies&user_tags=founder&user_tags=exchange&user_tags=celebrity&user_tags=binance_square&user_tags=instagram&user_tags=exchange_listing&user_tags=other&tw_types=tweet&tw_types=repost&tw_types=quote&tw_types=reply&tw_types=delete_post&tw_types=pin&tw_types=unpin&tw_types=follow&tw_types=unfollow&tw_types=banner&tw_types=photo&tw_types=name&tw_types=handle&tw_types=description';
+  const gmgnApiInFlight = new Map();
+  const gmgnApiLastFetchAt = new Map();
+  const gmgnApiFallbackScopes = new Set();
+  let cachedGmgnCommonQs = '';
+
+  function serializeQueryPairs(pairs) {
+    if (typeof URLSearchParams === 'function') {
+      return new URLSearchParams(pairs).toString();
+    }
+    return pairs.map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
+  }
+
+  function buildGmgnCommonQuery(opts = null) {
+    const customPerf = opts && typeof opts === 'object' ? opts.performance : null;
+    const force = Boolean(opts && typeof opts === 'object' && opts.force);
+    if (!customPerf && !force && cachedGmgnCommonQs) return cachedGmgnCommonQs;
+    try {
+      const perf = customPerf || (typeof performance !== 'undefined' ? performance : null);
+      const entries = (perf && typeof perf.getEntriesByType === 'function')
+        ? (perf.getEntriesByType('resource') || [])
+        : [];
+      let bestMap = null;
+      let bestScore = 0;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const name = String(entries[i]?.name || '');
+        if (!/gmgn\.ai\/(?:api\/v1|vas\/api\/v1|defi)\//i.test(name) || !name.includes('?')) continue;
+        let u;
+        try { u = new URL(name); } catch { continue; }
+        const found = new Map();
+        let score = 0;
+        for (const k of GMGN_COMMON_QS_KEYS) {
+          const v = u.searchParams.get(k);
+          if (v !== null && v !== '') {
+            found.set(k, v);
+            score++;
+          }
+        }
+        if (/gmgn\.ai\/api\/v1\//i.test(name)) score += 0.5;
+        if (score > bestScore) {
+          bestScore = score;
+          bestMap = found;
+          if (score >= GMGN_COMMON_QS_KEYS.length) break;
+        }
+      }
+      if (bestMap && bestScore >= 1) {
+        if (!bestMap.has('from_app')) bestMap.set('from_app', 'gmgn');
+        if (!bestMap.has('os')) bestMap.set('os', 'web');
+        if (!bestMap.has('app_lang')) bestMap.set('app_lang', 'zh-CN');
+        const pairs = [];
+        for (const k of GMGN_COMMON_QS_KEYS) {
+          if (bestMap.has(k)) pairs.push([k, bestMap.get(k)]);
+        }
+        const qs = serializeQueryPairs(pairs);
+        if (qs) {
+          if (!customPerf) cachedGmgnCommonQs = qs;
+          return qs;
+        }
+      }
+    } catch {}
+    return 'from_app=gmgn&os=web&app_lang=zh-CN';
+  }
+
+  function hasGmgnFetch(opts = null) {
+    const fn = opts && typeof opts === 'object' && opts.fetch ? opts.fetch : (typeof fetch === 'function' ? fetch : null);
+    return typeof fn === 'function';
+  }
+
+  function isGmgnApiManaged(feedKey, targetChain = activeChain, opts = null) {
+    if (!GMGN_API_FEEDS.has(feedKey)) return false;
+    if (!hasGmgnFetch(opts)) return false;
+    const normTarget = feedKey === 'twitter_all' ? '' : normChainSlug(targetChain || activeChain);
+    const tKey = cacheId(normTarget, feedKey);
+    return !gmgnApiFallbackScopes.has(tKey);
+  }
+
+  function parseGmgnTrendingRankPayload(payload, chainHint = '', baseOrigin = '') {
+    if (!payload || typeof payload !== 'object') return null;
+    if ('code' in payload && Number(payload.code) !== 0) return null;
+    const rankList = Array.isArray(payload)
+      ? payload
+      : (Array.isArray(payload.data?.rank)
+        ? payload.data.rank
+        : (Array.isArray(payload.rank)
+          ? payload.rank
+          : (Array.isArray(payload.data) ? payload.data : null)));
+    if (!Array.isArray(rankList)) return null;
+
+    const origin = baseOrigin || ((typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://gmgn.ai');
+    const nowMs = Date.now();
+    const fallbackChain = normChainSlug(chainHint) || 'sol';
+    const out = [];
+    const seen = new Set();
+
+    for (const row of rankList) {
+      if (!row || typeof row !== 'object') continue;
+      const addr = String(row.address || row.token_address || '').trim();
+      if (!addr) continue;
+      const itemChain = normChainSlug(row.chain || chainHint || '') || fallbackChain;
+      const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+      const dedupeKey = itemChain + ':' + normAddr;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const title = compact(row.symbol || row.name || '');
+      if (!title) continue;
+      const avatar = unwrapImgUrl(row.logo || row.icon || '', origin)?.src || '';
+      const href = '/' + itemChain + '/token/' + addr;
+
+      const mcNumRaw = parseFiniteNum(row.market_cap ?? row.mcp ?? row.usd_market_cap);
+      const mcNum = (Number.isFinite(mcNumRaw) && mcNumRaw > 0) ? mcNumRaw : 0;
+      const mc = mcNum > 0 ? formatCompactUsd(mcNum) : '';
+
+      const ts = parseUnixTimestampMs(row.creation_timestamp) ?? parseUnixTimestampMs(row.open_timestamp);
+      const age = ts !== null ? formatRelativeAge(ts, nowMs) : '';
+
+      const p5Raw = parseFiniteNum(row.price_change_percent5m);
+      const p1Raw = parseFiniteNum(row.price_change_percent1h);
+      const p24Raw = parseFiniteNum(row.price_change_percent ?? row.price_change_percent24h);
+      const pct5mNum = Number.isFinite(p5Raw) ? p5Raw : null;
+      const pct1hNum = Number.isFinite(p1Raw) ? p1Raw : null;
+      const pct24hNum = Number.isFinite(p24Raw) ? p24Raw : null;
+      const pct5m = pct5mNum !== null ? formatSignedPct(pct5mNum) : '';
+      const pct1h = pct1hNum !== null ? formatSignedPct(pct1hNum) : '';
+      const pct24h = pct24hNum !== null ? formatSignedPct(pct24hNum) : '';
+
+      const pcts = {};
+      const pctNums = {};
+      if (pct5mNum !== null) { pcts['5m'] = pct5m; pctNums['5m'] = pct5mNum; }
+      if (pct1hNum !== null) { pcts['1h'] = pct1h; pctNums['1h'] = pct1hNum; }
+      if (pct24hNum !== null) { pcts['24h'] = pct24h; pctNums['24h'] = pct24hNum; }
+
+      const value = pct24h || pct1h || pct5m || '';
+      const primaryNum = pct24hNum ?? pct1hNum ?? pct5mNum;
+      const down = Boolean((value && value.startsWith('-')) || (primaryNum !== null && primaryNum < 0));
+
+      const item = {
+        kind: 'token',
+        chain: itemChain,
+        title,
+        avatar,
+        age,
+        mc,
+        mcNum,
+        pct5m,
+        pct1h,
+        pct24h,
+        pct5mNum,
+        pct1hNum,
+        pct24hNum,
+        value,
+        pct: '',
+        down,
+        pctDown: false,
+        href
+      };
+      if (ts !== null) item.ts = ts;
+      if (Object.keys(pcts).length > 0) {
+        item.pcts = pcts;
+        item.pctNums = pctNums;
+      }
+      out.push(item);
+    }
+
+    return filterItemsByChain(out, chainHint).slice(0, 60);
+  }
+
+  function mapGmgnTwitterAction(twType, isSquare, zh) {
+    const t = String(twType || '').trim().toLowerCase();
+    if (isSquare && (!t || t === 'tweet')) return zh ? '广场' : 'Square';
+    switch (t) {
+      case 'tweet': return zh ? '发推' : 'Tweet';
+      case 'reply': return zh ? '回复' : 'Reply';
+      case 'quote': return zh ? '引用' : 'Quote';
+      case 'repost': return zh ? '转推' : 'Repost';
+      case 'delete_post': return zh ? '删推' : 'Delete';
+      case 'pin': return zh ? '置顶' : 'Pin';
+      case 'unpin': return zh ? '取消置顶' : 'Unpin';
+      case 'follow': return zh ? '关注' : 'Follow';
+      case 'unfollow': return zh ? '取关' : 'Unfollow';
+      case 'name':
+      case 'photo':
+      case 'banner':
+      case 'handle':
+      case 'description':
+        return zh ? '资料变更' : 'Profile';
+      default:
+        return isSquare ? (zh ? '广场' : 'Square') : t;
+    }
+  }
+
+  function parseGmgnTwitterMessagesPayload(payload, chainHint = 'sol', baseOrigin = '', opts = null) {
+    if (!payload || typeof payload !== 'object') return null;
+    if ('code' in payload && Number(payload.code) !== 0) return null;
+    let list = Array.isArray(payload)
+      ? payload
+      : (Array.isArray(payload.data)
+        ? payload.data
+        : (Array.isArray(payload.data?.list)
+          ? payload.data.list
+          : (Array.isArray(payload.data?.messages) ? payload.data.messages : null)));
+    if (!Array.isArray(list)) {
+      list = findTapItemArray(payload, ['tw_type', 'tweet_id']);
+    }
+    if (!Array.isArray(list)) {
+      if (isExplicitEmptyTapPayload(payload)) return [];
+      return null;
+    }
+
+    const origin = baseOrigin || ((typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://gmgn.ai');
+    const zh = opts && typeof opts.zh === 'boolean' ? opts.zh : isZh();
+    const nowMs = Date.now();
+    const defaultChain = normChainSlug(chainHint) || 'sol';
+    const out = [];
+    const seenKeys = new Set();
+
+    const cleanPostText = raw => String(raw || '')
+      .replace(/[\ue000-\uf8ff\u200b\ufe0f]/gu, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    const pickMediaUrl = mediaArr => {
+      if (!Array.isArray(mediaArr)) return '';
+      for (const med of mediaArr) {
+        if (!med || typeof med !== 'object') continue;
+        const mType = String(med.type || '').toLowerCase();
+        const cands = (mType === 'video' || mType === 'animated_gif')
+          ? [med.thumbnail, med.thumb, med.preview_url, med.poster, med.url]
+          : [med.url, med.thumbnail, med.thumb, med.preview_url];
+        for (const cand of cands) {
+          if (!cand || /\.(?:mp4|m3u8|webm)(?:[?#]|$)/i.test(String(cand))) continue;
+          const info = unwrapImgUrl(cand, origin);
+          if (info?.src) return info.src;
+        }
+      }
+      return '';
+    };
+
+    for (const m of list) {
+      if (!m || typeof m !== 'object') continue;
+      const docId = String(m.id || m.tweet_id || '').trim();
+      const user = (m.user && typeof m.user === 'object') ? m.user : {};
+      const screenName = String(user.screen_name || '').trim().replace(/^@+/, '');
+      const handle = screenName ? '@' + screenName : '';
+      const author = compact(user.name || screenName || '') || handle || 'Unknown';
+      const authorAvatar = unwrapImgUrl(user.avatar || '', origin)?.src || '';
+
+      const ts = parseUnixTimestampMs(m.tw_timestamp);
+      const time = ts !== null ? formatTs(String(ts)) : '';
+      const ago = ts !== null ? formatRelativeAge(ts, nowMs) : '';
+
+      const platform = Number(m.platform ?? 0);
+      const tags = Array.isArray(m.user_tags) ? m.user_tags.map(t => String(t || '').toLowerCase()) : [];
+      const isSquare = platform === 2 || tags.includes('binance_square');
+      const twType = String(m.tw_type || '').trim().toLowerCase();
+      const action = mapGmgnTwitterAction(twType, isSquare, zh);
+
+      const transZh = (m.translation && typeof m.translation === 'object')
+        ? (m.translation['zh-CN'] || m.translation.zh || null)
+        : null;
+
+      let fullBody = cleanPostText(m.content?.text || '');
+      const translation = zh ? cleanPostText(transZh?.content || '').slice(0, 400) : '';
+
+      const srcUser = (m.source_user && typeof m.source_user === 'object')
+        ? m.source_user
+        : ((m.source_quoted_user && typeof m.source_quoted_user === 'object') ? m.source_quoted_user : null);
+      const srcContentObj = (m.source_content && typeof m.source_content === 'object' && m.source_content.text)
+        ? m.source_content
+        : ((m.source_quoted_content && typeof m.source_quoted_content === 'object') ? m.source_quoted_content : m.source_content);
+      const rawSrcText = cleanPostText(srcContentObj?.text || '');
+      const rawSrcTrans = zh ? cleanPostText(transZh?.source_content || '') : '';
+      const qAuthor = compact(srcUser?.name || (srcUser?.screen_name ? '@' + String(srcUser.screen_name).replace(/^@+/, '') : '') || '');
+
+      let quote = null;
+      if (rawSrcText || rawSrcTrans) {
+        quote = {
+          author: qAuthor,
+          text: (rawSrcText || rawSrcTrans).slice(0, 240)
+        };
+        if (rawSrcTrans && rawSrcTrans !== quote.text) {
+          quote.translation = rawSrcTrans.slice(0, 240);
+        }
+      } else if (!fullBody && srcUser && (twType === 'follow' || twType === 'unfollow')) {
+        const targetDisp = [compact(srcUser.name || ''), srcUser.screen_name ? '@' + String(srcUser.screen_name).replace(/^@+/, '') : ''].filter(Boolean).join(' ');
+        if (targetDisp) fullBody = targetDisp;
+      }
+
+      const mediaUrl = pickMediaUrl(m.content?.media) || pickMediaUrl(srcContentObj?.media);
+
+      const tokens = [];
+      const seenCa = new Set();
+      const pushTok = (tokObj) => {
+        if (!tokObj || typeof tokObj !== 'object' || tokens.length >= 3) return;
+        const ca = String(tokObj.ca || tokObj.address || '').trim();
+        if (!ca) return;
+        const normKey = /^0x/i.test(ca) ? ca.toLowerCase() : ca;
+        if (seenCa.has(normKey)) return;
+        seenCa.add(normKey);
+        const tokChain = normChainSlug(tokObj.chain || defaultChain) || defaultChain;
+        const sym = compact(tokObj.symbol || tokObj.name || '') || (ca.slice(0, 5) + '…' + ca.slice(-4));
+        const av = unwrapImgUrl(tokObj.icon || tokObj.logo || '', origin)?.src || '';
+        tokens.push({ symbol: sym, href: '/' + tokChain + '/token/' + ca, avatar: av });
+      };
+      if (m.token) pushTok(m.token);
+      if (Array.isArray(m.tokens)) {
+        for (const t of m.tokens) pushTok(t);
+      }
+
+      const caSource = [fullBody, rawSrcText].filter(Boolean).join(' ');
+      if (tokens.length < 3 && caSource) {
+        const evmCas = caSource.match(/\b0x[a-fA-F0-9]{40}\b/g) || [];
+        for (const ca of evmCas) {
+          const key = ca.toLowerCase();
+          if (seenCa.has(key)) continue;
+          seenCa.add(key);
+          tokens.push({ symbol: ca.slice(0, 5) + '…' + ca.slice(-4), href: '/' + (normChainSlug(chainHint) || 'bsc') + '/token/' + ca, avatar: '' });
+          if (tokens.length >= 3) break;
+        }
+      }
+      if (tokens.length < 3 && caSource) {
+        for (const match of caSource.matchAll(/\b([1-9A-HJ-NP-Za-km-z]{32,44})\b/g)) {
+          const ca = match[1];
+          const prefix = caSource.slice(Math.max(0, match.index - 12), match.index);
+          if (/\/(?:status|token|address)\/$/i.test(prefix) || seenCa.has(ca)) continue;
+          seenCa.add(ca);
+          tokens.push({ symbol: ca.slice(0, 4) + '…' + ca.slice(-4), href: '/' + defaultChain + '/token/' + ca, avatar: '' });
+          if (tokens.length >= 3) break;
+        }
+      }
+
+      const tweetId = String(m.tweet_id || '').trim();
+      const tweetUrl = (platform === 0 && !isSquare && screenName && tweetId)
+        ? ('https://x.com/' + screenName + '/status/' + tweetId)
+        : '';
+
+      const twObj = {
+        kind: 'twitter',
+        docId,
+        author,
+        handle,
+        authorAvatar,
+        ago,
+        action,
+        body: fullBody.slice(0, 400),
+        translation,
+        quote,
+        mediaUrl,
+        tokens,
+        tweetUrl,
+        href: tokens[0]?.href || ''
+      };
+      if (time) twObj.time = time;
+      if (ts !== null) twObj.ts = ts;
+
+      const k = getStreamItemKey(twObj);
+      if (k && seenKeys.has(k)) continue;
+      if (k) seenKeys.add(k);
+      out.push(twObj);
+      if (out.length >= 300) break;
+    }
+
+    return out;
+  }
+
+  async function fetchGmgnJsonWithTimeout(url, opts = {}) {
+    const fetchFn = opts?.fetch || (typeof fetch === 'function' ? fetch : null);
+    if (typeof fetchFn !== 'function') return { ok: false, status: 0, code: null, json: null, reason: 'no_fetch' };
+    const timeoutMs = Math.max(1000, Number(opts?.timeoutMs) || 8000);
+    let ctrl = null;
+    let timer = 0;
+    try {
+      if (typeof AbortController === 'function') {
+        ctrl = new AbortController();
+        timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs);
+        if (typeof timer?.unref === 'function') timer.unref();
+      }
+      const fetchOpts = {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      };
+      const resp = await fetchFn(url, fetchOpts);
+      if (!resp || !resp.ok) {
+        return { ok: false, status: Number(resp?.status) || 0, code: null, json: null, reason: 'http_error' };
+      }
+      const json = await resp.json();
+      if (!json || typeof json !== 'object') {
+        return { ok: false, status: Number(resp.status) || 200, code: null, json: null, reason: 'invalid_json' };
+      }
+      if ('code' in json && Number(json.code) !== 0) {
+        return { ok: false, status: Number(resp.status) || 200, code: Number(json.code), json, reason: 'api_code_error' };
+      }
+      return { ok: true, status: Number(resp.status) || 200, code: Number(json.code ?? 0), json, reason: '' };
+    } catch (err) {
+      return { ok: false, status: 0, code: null, json: null, reason: err?.name === 'AbortError' ? 'timeout' : 'network_error' };
+    } finally {
+      if (timer) {
+        try { clearTimeout(timer); } catch {}
+      }
+    }
+  }
+
+  async function fetchGmgnFeedViaApi(feedKey, targetChain = activeChain, opts = {}) {
+    if (!GMGN_API_FEEDS.has(feedKey)) return { ok: false, fallback: true, reason: 'unsupported_feed' };
+    if (!hasGmgnFetch(opts)) return { ok: false, fallback: true, reason: 'no_fetch' };
+    const normTarget = feedKey === 'twitter_all'
+      ? ''
+      : (normChainSlug(targetChain || activeChain || 'sol') || 'sol');
+    const tKey = cacheId(normTarget, feedKey);
+    if (gmgnApiInFlight.has(tKey) && !opts?.force) {
+      return gmgnApiInFlight.get(tKey);
+    }
+
+    const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? location.origin
+      : 'https://gmgn.ai';
+    const commonQs = buildGmgnCommonQuery(opts);
+
+    const run = (async () => {
+      if (feedKey === 'trending') {
+        const ch = normTarget || 'sol';
+        const url = `/defi/quotation/v1/rank/${encodeURIComponent(ch)}/swaps/24h?orderby=swaps&direction=desc&limit=50&${commonQs}`;
+        const res = await fetchGmgnJsonWithTimeout(url, opts);
+        if (!res.ok) return { ok: false, fallback: true, status: res.status, code: res.code, reason: res.reason };
+        const parsed = parseGmgnTrendingRankPayload(res.json, ch, baseOrigin);
+        if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
+        gmgnApiLastFetchAt.set(tKey, Date.now());
+        gmgnApiFallbackScopes.delete(tKey);
+        return { ok: true, items: parsed, chain: ch };
+      }
+
+      if (feedKey === 'twitter_all') {
+        const url = `/vas/api/v1/twitter/messages?${commonQs}&${GMGN_TWITTER_ALL_PARAMS}`;
+        const res = await fetchGmgnJsonWithTimeout(url, opts);
+        if (!res.ok) return { ok: false, fallback: true, status: res.status, code: res.code, reason: res.reason };
+        const parsed = parseGmgnTwitterMessagesPayload(res.json, activeChain || targetChain || 'sol', baseOrigin, opts);
+        if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
+        gmgnApiLastFetchAt.set(tKey, Date.now());
+        gmgnApiFallbackScopes.delete(tKey);
+        return { ok: true, items: parsed, chain: '' };
+      }
+
+      return { ok: false, fallback: true, reason: 'unsupported_feed' };
+    })();
+
+    gmgnApiInFlight.set(tKey, run);
+    run.finally(() => {
+      if (gmgnApiInFlight.get(tKey) === run) gmgnApiInFlight.delete(tKey);
+    });
+    return run;
+  }
+
+  function shortAddr(addr) {
+    const s = String(addr || '').trim();
+    if (!s) return '';
+    return s.length > 12 ? (s.slice(0, 6) + '…' + s.slice(-4)) : s;
+  }
+
+  function formatCompactQty(val) {
+    const n = parseFiniteNum(val);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const trim = s => s.replace(/(\.\d*[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    if (n >= 1e9) return trim((n / 1e9).toFixed(2)) + 'B';
+    if (n >= 1e6) return trim((n / 1e6).toFixed(2)) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
+    if (n >= 1) return trim(n.toFixed(3));
+    if (n >= 0.01) return trim(n.toFixed(4));
+    if (n >= 1e-6) return trim(n.toFixed(6));
+    return trim(n.toFixed(8));
+  }
+
+  function formatSignedUsd(val) {
+    const n = parseFiniteNum(val);
+    if (!Number.isFinite(n)) return '';
+    if (Math.abs(n) < 1e-6) return '$0';
+    const absStr = formatCompactUsd(Math.abs(n));
+    if (!absStr) return '';
+    return (n < 0 ? '-' : '+') + absStr;
+  }
+
+  function findTapItemArray(root, sigKeys) {
+    if (!root || typeof root !== 'object' || !Array.isArray(sigKeys) || !sigKeys.length) return null;
+    const visited = new Set([root]);
+    const queue = [{ node: root, depth: 0 }];
+    let head = 0;
+    let best = null;
+
+    while (head < queue.length) {
+      const { node, depth } = queue[head++];
+      if (Array.isArray(node)) {
+        if (node.length > 0) {
+          let checked = 0;
+          let allMatch = true;
+          for (let i = 0; i < node.length && checked < 5; i++) {
+            const el = node[i];
+            if (!el || typeof el !== 'object' || Array.isArray(el)) continue;
+            checked++;
+            for (let k = 0; k < sigKeys.length; k++) {
+              if (!Object.prototype.hasOwnProperty.call(el, sigKeys[k])) {
+                allMatch = false;
+                break;
+              }
+            }
+            if (!allMatch) break;
+          }
+          if (checked > 0 && allMatch) {
+            if (!best || node.length > best.length) best = node;
+            continue;
+          }
+          if (depth < 4) {
+            const cap = Math.min(node.length, 20);
+            for (let i = 0; i < cap; i++) {
+              const el = node[i];
+              if (el && typeof el === 'object' && !visited.has(el)) {
+                visited.add(el);
+                queue.push({ node: el, depth: depth + 1 });
+              }
+            }
+          }
+        }
+        continue;
+      }
+      if (depth < 4) {
+        const vals = Object.values(node);
+        for (let i = 0; i < vals.length; i++) {
+          const val = vals[i];
+          if (val && typeof val === 'object' && !visited.has(val)) {
+            visited.add(val);
+            queue.push({ node: val, depth: depth + 1 });
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  function isExplicitEmptyTapPayload(body) {
+    if (!body || typeof body !== 'object') return false;
+    if ('code' in body && Number(body.code) !== 0) return false;
+    if (Array.isArray(body)) return body.length === 0;
+    const d = body.data;
+    if (Array.isArray(d)) return d.length === 0;
+    if (d && typeof d === 'object') {
+      const keys = ['list', 'tokens', 'cards', 'trades', 'items', 'rank', 'messages', 'follow_cards'];
+      for (let i = 0; i < keys.length; i++) {
+        const arr = d[keys[i]];
+        if (Array.isArray(arr) && arr.length === 0) return true;
+      }
+    }
+    return false;
+  }
+
+  const TRACK_WRAPPED_NATIVE = {
+    sol: new Set(['so11111111111111111111111111111111111111112', 'so11111111111111111111111111111111111111111']),
+    bsc: new Set(['0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', '0x0000000000000000000000000000000000000000', '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee']),
+    eth: new Set(['0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', '0x0000000000000000000000000000000000000000', '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee']),
+    base: new Set(['0x4200000000000000000000000000000000000006', '0x0000000000000000000000000000000000000000', '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee']),
+    op: new Set(['0x4200000000000000000000000000000000000006', '0x0000000000000000000000000000000000000000', '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee']),
+    arb: new Set(['0x82af49447d8a07e3bd95bd0d56f35241523fbab1', '0x0000000000000000000000000000000000000000', '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee']),
+    sui: new Set(['0x2::sui::sui', '0x0000000000000000000000000000000000000000000000000000000000000002::sui::sui']),
+    tron: new Set(['tnuc9qb1rrps5cbwlmnmxxbjyfoydxjwfr'])
+  };
+  const NATIVE_WRAP_ALIAS = {
+    WSOL: 'SOL', WBNB: 'BNB', WETH: 'ETH', WTRX: 'TRX',
+    WAVAX: 'AVAX', WPOL: 'POL', WMATIC: 'POL', WMON: 'MON',
+    WBERA: 'BERA', WS: 'S'
+  };
+
+  function formatTrackTradeAmount(row, itemChain) {
+    const quoteAmt = parseFiniteNum(row.quote_amount);
+    const amountUsd = parseFiniteNum(row.amount_usd);
+    const qSymRaw = compact(row.quote_symbol || '').toUpperCase();
+    const qSymMapped = NATIVE_WRAP_ALIAS[qSymRaw] || qSymRaw;
+    const qAddrLower = String(row.quote_address || '').trim().toLowerCase();
+    const nativeUnit = CHAIN_NATIVE_UNITS[itemChain] || '';
+    const isWrappedAddr = Boolean(nativeUnit && qAddrLower && TRACK_WRAPPED_NATIVE[itemChain]?.has(qAddrLower));
+    const isNativeSym = Boolean(qSymMapped && nativeUnit && qSymMapped === nativeUnit);
+
+    if ((isWrappedAddr || isNativeSym) && Number.isFinite(quoteAmt) && quoteAmt > 0 && (!qSymRaw || !USD_STABLE_UNIT_RE.test(qSymRaw))) {
+      const qtyStr = formatCompactQty(quoteAmt);
+      if (qtyStr) return qtyStr + ' ' + (isNativeSym ? qSymMapped : nativeUnit);
+    }
+    if (Number.isFinite(amountUsd) && amountUsd > 0) {
+      const usdStr = formatCompactUsd(amountUsd);
+      if (usdStr) return usdStr;
+    }
+    if (Number.isFinite(quoteAmt) && quoteAmt > 0) {
+      if (qSymRaw && USD_STABLE_UNIT_RE.test(qSymRaw)) {
+        const usdStr = formatCompactUsd(quoteAmt);
+        if (usdStr) return usdStr;
+      }
+      const qtyStr = formatCompactQty(quoteAmt);
+      if (qtyStr) return qSymMapped ? (qtyStr + ' ' + qSymMapped) : qtyStr;
+    }
+    return '—';
+  }
+
+  function parseGmgnTrackTradesPayload(body, chainHint = '') {
+    if (!body || typeof body !== 'object') return null;
+    if ('code' in body && Number(body.code) !== 0) return null;
+    const rows = findTapItemArray(body, ['maker', 'side', 'base_address']);
+    if (!Array.isArray(rows)) {
+      if (isExplicitEmptyTapPayload(body)) return [];
+      return null;
+    }
+
+    const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? location.origin
+      : 'https://gmgn.ai';
+    const normHint = normChainSlug(chainHint);
+    const fallbackChain = (normHint && normHint !== 'all') ? normHint : (normChainSlug(activeChain) || 'sol');
+    const nowMs = Date.now();
+    const out = [];
+
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const makerAddr = String(row.maker || '').trim();
+      const baseAddr = String(row.base_address || '').trim();
+      if (!makerAddr || !baseAddr) continue;
+
+      const itemChain = normChainSlug(row.chain || '') || fallbackChain;
+      const makerHref = '/' + itemChain + '/address/' + makerAddr;
+      const href = '/' + itemChain + '/token/' + baseAddr;
+
+      const remarkHit = lookupWalletRemarkEntry([makerHref, makerAddr]);
+      const maker = remarkHit?.mark
+        || compact(row.maker_info?.name || row.maker_platform_name || row.maker_info?.twitter_name || '')
+        || shortAddr(makerAddr);
+      const walletAvatar = unwrapImgUrl(row.maker_info?.avatar || row.maker_platform_avatar || '', origin)?.src || '';
+
+      const rawSide = String(row.side || '').trim().toLowerCase();
+      const ioc = row.is_open_or_close;
+      const isOne = ioc === 1 || ioc === '1' || ioc === true;
+      const isZero = ioc === 0 || ioc === '0' || ioc === false;
+      let dir = '';
+      let sideText = '—';
+      if (rawSide === 'buy') {
+        dir = 'buy';
+        sideText = isOne ? '买入 (建仓)' : (isZero ? '买入 (加仓)' : '买入');
+      } else if (rawSide === 'sell') {
+        dir = 'sell';
+        sideText = isOne ? '卖出 (清仓)' : (isZero ? '卖出 (减仓)' : '卖出');
+      } else if (rawSide === 'trans_in' || rawSide === 'transfer_in' || rawSide === 'receive' || rawSide === 'deposit') {
+        dir = 'transfer';
+        sideText = '转入';
+      } else if (rawSide === 'trans_out' || rawSide === 'transfer_out' || rawSide === 'send' || rawSide === 'withdraw') {
+        dir = 'transfer';
+        sideText = '转出';
+      } else if (rawSide === 'transfer') {
+        dir = 'transfer';
+        sideText = '转账';
+      } else {
+        const actKey = resolveTrackActionKey(rawSide);
+        dir = (actKey === 'transfer_in' || actKey === 'transfer_out' || actKey === 'transfer') ? 'transfer' : actKey;
+        sideText = compact(rawSide) || '—';
+      }
+
+      const symbol = compact(row.base_token?.symbol || row.symbol || row.base_token?.name || '') || shortAddr(baseAddr);
+      const tokenAvatar = unwrapImgUrl(row.base_token?.logo || row.logo || '', origin)?.src || '';
+      const amount = formatTrackTradeAmount(row, itemChain);
+
+      const priceUsd = parseFiniteNum(row.price_usd ?? row.price);
+      const totalSupply = parseFiniteNum(row.base_token?.total_supply ?? row.total_supply);
+      const mcRaw = (Number.isFinite(priceUsd) && priceUsd > 0 && Number.isFinite(totalSupply) && totalSupply > 0)
+        ? (priceUsd * totalSupply)
+        : parseFiniteNum(row.market_cap ?? row.mcp);
+      const mc = (Number.isFinite(mcRaw) && mcRaw > 0) ? formatCompactUsd(mcRaw) : '';
+
+      const tsMs = parseUnixTimestampMs(row.timestamp);
+      const time = tsMs !== null ? formatTs(String(tsMs)) : '';
+      const ago = tsMs !== null ? formatRelativeAge(tsMs, nowMs) : '';
+
+      const itemObj = {
+        kind: 'track',
+        chain: itemChain,
+        time,
+        ago,
+        maker,
+        makerHref,
+        walletAvatar,
+        pnl: '',
+        pnlDown: false,
+        dir,
+        sideText,
+        amount,
+        symbol,
+        tokenAvatar,
+        mc,
+        href
+      };
+      if (tsMs !== null) itemObj.ts = tsMs;
+      out.push(itemObj);
+      if (out.length >= 600) break;
+    }
+
+    applyWalletRemarksToItems(out);
+    return filterItemsByChain(out, chainHint).slice(0, 300);
+  }
+
+  function parseGmgnMonitorCardsPayload(body, chainHint = '', period = '24h') {
+    if (!body || typeof body !== 'object') return null;
+    if ('code' in body && Number(body.code) !== 0) return null;
+    let cards = findTapItemArray(body, ['address', 'wallets', 'netInflow']);
+    if (!Array.isArray(cards)) {
+      cards = findTapItemArray(body, ['address', 'wallets', 'net_inflow']);
+    }
+    if (!Array.isArray(cards)) {
+      if (isExplicitEmptyTapPayload(body)) return [];
+      return null;
+    }
+
+    const p = SORT_PERIODS.includes(period) ? period : '24h';
+    const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? location.origin
+      : 'https://gmgn.ai';
+    const normHint = normChainSlug(chainHint);
+    const fallbackChain = (normHint && normHint !== 'all') ? normHint : (normChainSlug(activeChain) || 'sol');
+    const nowMs = Date.now();
+    const out = [];
+    const seen = new Set();
+
+    for (const row of cards) {
+      if (!row || typeof row !== 'object') continue;
+      const addr = String(row.address || row.token_address || '').trim();
+      if (!addr) continue;
+
+      const itemChain = normChainSlug(row.chain || '') || fallbackChain;
+      const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+      const dedupeKey = itemChain + ':' + normAddr;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const title = compact(row.symbol || row.name || '') || shortAddr(addr);
+      const href = '/' + itemChain + '/token/' + addr;
+      const avatar = unwrapImgUrl(row.logo || row.icon || '', origin)?.src || '';
+
+      const tsMs = parseUnixTimestampMs(row.create_timestamp) ?? parseUnixTimestampMs(row.open_timestamp);
+      const age = tsMs !== null ? formatRelativeAge(tsMs, nowMs) : '';
+
+      const mcNumRaw = parseFiniteNum(row.market_cap ?? row.mcp ?? row.usd_market_cap);
+      const mc = (Number.isFinite(mcNumRaw) && mcNumRaw > 0) ? formatCompactUsd(mcNumRaw) : '';
+
+      const inflowNum = parseFiniteNum(row.netInflow ?? row.net_inflow);
+      const inflowStr = Number.isFinite(inflowNum) ? formatSignedUsd(inflowNum) : '';
+
+      const pctRatio = parseFiniteNum(row.priceChangePercent ?? row.price_change_percent);
+      const pctNumRaw = Number.isFinite(pctRatio) ? (pctRatio * 100) : NaN;
+      const pctRounded = Number.isFinite(pctNumRaw) ? (Math.round(pctNumRaw * 10000) / 10000) : NaN;
+      const pctStr = Number.isFinite(pctRounded) ? formatSignedPct(pctRounded) : '';
+
+      const value = inflowStr || pctStr;
+      const pct = inflowStr ? pctStr : '';
+      const down = Boolean(
+        (value && value.includes('-'))
+        || (inflowStr && inflowNum < 0)
+        || (!inflowStr && Number.isFinite(pctRounded) && pctRounded < 0)
+      );
+      const pctDown = Boolean((pct && pct.startsWith('-')) || (Number.isFinite(pctRounded) && pctRounded < 0));
+
+      const wallets = [];
+      const rawWallets = Array.isArray(row.wallets) ? row.wallets : [];
+      for (const w of rawWallets) {
+        if (!w || typeof w !== 'object') continue;
+        const wAddr = String(w.wallet_address || w.address || '').trim();
+        const wHref = wAddr ? ('/' + itemChain + '/address/' + wAddr) : '';
+        const remarkHit = lookupWalletRemarkEntry([wHref, wAddr]);
+        const remark = remarkHit?.mark
+          || compact(w.name || w.twitter_name || w.ens || '')
+          || shortAddr(wAddr);
+        const color = remarkHit?.color ? sanitizeCssColor(remarkHit.color) : '';
+        const wAvatar = unwrapImgUrl(w.avatar || '', origin)?.src || '';
+
+        const wInflowNum = parseFiniteNum(w.net_inflow ?? w.netInflow);
+        const wInflow = Number.isFinite(wInflowNum) ? formatSignedUsd(wInflowNum) : '';
+        const wInflowDown = Boolean((wInflow && wInflow.includes('-')) || (Number.isFinite(wInflowNum) && wInflowNum < 0));
+
+        const buysNum = parseFiniteNum(w.buys);
+        const sellsNum = parseFiniteNum(w.sells);
+        const buySell = (Number.isFinite(buysNum) || Number.isFinite(sellsNum))
+          ? ((Number.isFinite(buysNum) ? buysNum : 0) + ' / ' + (Number.isFinite(sellsNum) ? sellsNum : 0))
+          : '';
+
+        const balNum = parseFiniteNum(w.balance);
+        const balance = (Number.isFinite(balNum) && balNum > 0) ? formatCompactQty(balNum) : '';
+
+        const rawWSide = String(w.side || '').trim().toLowerCase();
+        const wIoc = w.is_open_or_close;
+        const wOne = wIoc === 1 || wIoc === '1' || wIoc === true;
+        const wZero = wIoc === 0 || wIoc === '0' || wIoc === false;
+        let wAction = '';
+        if (rawWSide === 'buy') wAction = wOne ? '建仓' : (wZero ? '加仓' : '买入');
+        else if (rawWSide === 'sell') wAction = wOne ? '清仓' : (wZero ? '减仓' : '卖出');
+        else wAction = compact(w.side || '');
+
+        const wTsMs = parseUnixTimestampMs(w.timestamp);
+        const wAgo = wTsMs !== null ? formatRelativeAge(wTsMs, nowMs) : '';
+        const wSide = parseTrackSide(wAction) || parseTrackSide(rawWSide);
+
+        if (!remark && !balance && !buySell && !wInflow && !wAction) continue;
+        const wObj = {
+          remark,
+          color,
+          avatar: wAvatar,
+          balance,
+          buySell,
+          inflow: wInflow,
+          inflowDown: wInflowDown,
+          time: wAgo,
+          ago: wAgo,
+          action: wAction,
+          side: wSide,
+          href: wHref
+        };
+        if (wAddr) wObj.addr = wAddr;
+        if (wTsMs !== null) wObj.ts = wTsMs;
+        wallets.push(wObj);
+        if (wallets.length >= 12) break;
+      }
+
+      const item = {
+        kind: 'token',
+        chain: itemChain,
+        title,
+        avatar,
+        age,
+        mc,
+        value,
+        pct,
+        down,
+        pctDown,
+        href
+      };
+      if (tsMs !== null) item.ts = tsMs;
+      if (wallets.length > 0) item.wallets = wallets;
+      if (Number.isFinite(pctRounded)) {
+        item.pcts = { [p]: pctStr };
+        item.pctNums = { [p]: pctRounded };
+        item.pctPeriod = p;
+        if (p === '24h') { item.pct24h = pctStr; item.pct24hNum = pctRounded; }
+        else if (p === '1h') { item.pct1h = pctStr; item.pct1hNum = pctRounded; }
+        else if (p === '5m') { item.pct5m = pctStr; item.pct5mNum = pctRounded; }
+      }
+      out.push(item);
+    }
+
+    applyWalletRemarksToItems(out);
+    return filterItemsByChain(out, chainHint).slice(0, 48);
+  }
+
+  function parseGmgnFavTokensPayload(body, chainHint = '') {
+    if (!body || typeof body !== 'object') return null;
+    if ('code' in body && Number(body.code) !== 0) return null;
+    let rows = findTapItemArray(body, ['address', 'symbol', 'market_cap']);
+    if (!Array.isArray(rows)) {
+      rows = findTapItemArray(body, ['address', 'symbol', 'group_ids']);
+    }
+    if (!Array.isArray(rows)) {
+      if (isExplicitEmptyTapPayload(body)) return [];
+      return null;
+    }
+
+    const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? location.origin
+      : 'https://gmgn.ai';
+    const normHint = normChainSlug(chainHint);
+    const fallbackChain = (normHint && normHint !== 'all') ? normHint : (normChainSlug(activeChain) || 'sol');
+    const out = [];
+    const byKey = new Map();
+
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const addr = String(row.address || row.token_address || '').trim();
+      if (!addr) continue;
+
+      const itemChain = normChainSlug(row.chain || '') || fallbackChain;
+      const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+      const dedupeKey = itemChain + ':' + normAddr;
+
+      const rawAdded = Number(row.created_at ?? row.added_time ?? row.addedTime ?? 0);
+      const addedTime = (Number.isFinite(rawAdded) && rawAdded > 0)
+        ? (rawAdded > 1e12 ? Math.floor(rawAdded / 1000) : rawAdded)
+        : 0;
+
+      const prev = byKey.get(dedupeKey);
+      if (prev) {
+        if (addedTime > (prev.addedTime || 0)) prev.addedTime = addedTime;
+        continue;
+      }
+
+      const title = compact(row.symbol || row.name || '') || shortAddr(addr);
+      const avatar = unwrapImgUrl(row.logo || row.icon || '', origin)?.src || '';
+      const href = '/' + itemChain + '/token/' + addr;
+
+      const mcNumRaw = parseFiniteNum(row.market_cap ?? row.mcp ?? row.usd_market_cap);
+      const mcNum = (Number.isFinite(mcNumRaw) && mcNumRaw > 0) ? mcNumRaw : 0;
+      const mc = mcNum > 0 ? formatCompactUsd(mcNum) : '';
+
+      const p5Raw = parseFiniteNum(row.price_change_percent5m);
+      const p1Raw = parseFiniteNum(row.price_change_percent1h);
+      const p24Raw = parseFiniteNum(row.price_change_percent24h ?? row.price_change_percent);
+      const pct5mNum = Number.isFinite(p5Raw) ? p5Raw : null;
+      const pct1hNum = Number.isFinite(p1Raw) ? p1Raw : null;
+      const pct24hNum = Number.isFinite(p24Raw) ? p24Raw : null;
+      const pct5m = pct5mNum !== null ? formatSignedPct(pct5mNum) : '';
+      const pct1h = pct1hNum !== null ? formatSignedPct(pct1hNum) : '';
+      const pct24h = pct24hNum !== null ? formatSignedPct(pct24hNum) : '';
+
+      const pcts = {};
+      const pctNums = {};
+      if (pct5mNum !== null) { pcts['5m'] = pct5m; pctNums['5m'] = pct5mNum; }
+      if (pct1hNum !== null) { pcts['1h'] = pct1h; pctNums['1h'] = pct1hNum; }
+      if (pct24hNum !== null) { pcts['24h'] = pct24h; pctNums['24h'] = pct24hNum; }
+
+      const value = pct24h || pct1h || pct5m || '';
+      const primaryNum = pct24hNum ?? pct1hNum ?? pct5mNum;
+      const down = Boolean((value && value.startsWith('-')) || (primaryNum !== null && primaryNum < 0));
+
+      const item = {
+        kind: 'token',
+        chain: itemChain,
+        title,
+        avatar,
+        age: '',
+        mc,
+        mcNum,
+        pct5m,
+        pct1h,
+        pct24h,
+        pct5mNum,
+        pct1hNum,
+        pct24hNum,
+        value,
+        pct: '',
+        down,
+        pctDown: false,
+        href
+      };
+      if (addedTime > 0) item.addedTime = addedTime;
+      if (Object.keys(pcts).length > 0) {
+        item.pcts = pcts;
+        item.pctNums = pctNums;
+      }
+      byKey.set(dedupeKey, item);
+      out.push(item);
+    }
+
+    if (out.some(it => (it.addedTime || 0) > 0)) {
+      out.sort((a, b) => (b.addedTime || 0) - (a.addedTime || 0));
+    }
+    return filterItemsByChain(out, chainHint).slice(0, 60);
+  }
+
+  function handleGmgnTapMessage(data, source = null, origin = undefined) {
+    try {
+      const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
+      if (origin !== undefined) {
+        if (!expectedOrigin || expectedOrigin === 'null' || origin !== expectedOrigin) return false;
+      }
+      if (!data || typeof data !== 'object') return false;
+      if (data.__xxsbTap !== 1 || data.v !== 1 || data.status !== 200) return false;
+      if (typeof data.path !== 'string' || !data.path) return false;
+      if (!data.body || typeof data.body !== 'object') return false;
+
+      const isTopWin = Boolean(typeof window !== 'undefined' && window && source === window);
+      const isGlobal = Boolean(typeof globalThis !== 'undefined' && globalThis && source === globalThis);
+      let srcFrame = null;
+      for (const f of frames.values()) {
+        if (f && f.contentWindow && f.contentWindow === source) {
+          srcFrame = f;
+          break;
+        }
+      }
+      if (!source || (!isTopWin && !isGlobal && !srcFrame)) return false;
+
+      const path = data.path;
+      const rawSearch = typeof data.search === 'string' ? data.search : '';
+      let sp = null;
+      try { sp = new URLSearchParams(rawSearch); } catch { sp = null; }
+      const frameFeed = String(data.frameFeed || srcFrame?.dataset?.xxsbFrame || '');
+      const frameChain = srcFrame ? normChainSlug(srcFrame.dataset?.xxsbChain || '') : '';
+      const now = Date.now();
+      const cols = getCols();
+      const zh = isZh();
+
+      if (path.startsWith('/vas/api/v1/follow/follow_wallet_trade_list')) {
+        const qChainRaw = sp ? (sp.get('chain') || sp.get('chains') || '') : '';
+        const isMultiQuery = qChainRaw.includes(',');
+        const qChain = (qChainRaw && !isMultiQuery) ? normChainSlug(qChainRaw) : '';
+        const explicitScope = (frameChain && frameChain !== 'all')
+          ? frameChain
+          : ((qChain && qChain !== 'all') ? qChain : '');
+        const parsed = parseGmgnTrackTradesPayload(data.body, explicitScope);
+        if (parsed === null) return false;
+
+        const applyTrackScope = (targetChain, scopedItems) => {
+          const normTarget = normChainSlug(targetChain);
+          const tKey = cacheId(normTarget, 'track');
+          const scopeChain = resolveScopeChainForCache(normTarget, 'track');
+          feedTries.set(tKey, 0);
+          loadingFeeds.delete(tKey);
+          tapFreshAt.set(tKey, now);
+          if (scopedItems.length > 0) {
+            feedEmptyMsg.delete(tKey);
+            const prev = getCache(normTarget, 'track') || [];
+            const { items: merged, newKeys } = mergeStreamItems(prev, scopedItems, cacheCapForFeed('track'), scopeChain ? { chain: scopeChain } : null);
+            saveCache(normTarget, 'track', merged);
+            if (dock?.isConnected) syncViewsForFeed(normTarget, 'track', merged, '', newKeys);
+          } else {
+            const cached = getCache(normTarget, 'track');
+            if (cached?.length) {
+              if (dock?.isConnected) syncViewsForFeed(normTarget, 'track', cached);
+            } else {
+              const msg = zh ? '暂无追踪记录' : 'No tracked trades yet';
+              feedEmptyMsg.set(tKey, msg);
+              if (dock?.isConnected) syncViewsForFeed(normTarget, 'track', [], msg);
+            }
+          }
+        };
+
+        if (explicitScope) {
+          applyTrackScope(explicitScope, parsed);
+          const hasAllCol = cols.some(c => !c.collapsed && feedKeyForCol(c) === 'track' && resolveColChain(c) === '');
+          if (hasAllCol && !hasFrameForFeed('track', 'all') && parsed.length > 0) {
+            applyTrackScope('', parsed);
+          }
+          return true;
+        }
+
+        applyTrackScope('', parsed);
+        if (frameChain !== 'all' && qChain !== 'all') {
+          const seenTrackChains = new Set();
+          for (const c of cols) {
+            if (c.collapsed || feedKeyForCol(c) !== 'track') continue;
+            const colChain = resolveColChain(c);
+            if (!colChain || colChain === 'all' || seenTrackChains.has(colChain)) continue;
+            seenTrackChains.add(colChain);
+            const scoped = filterCacheScopeItems(parsed, colChain, 'track');
+            if (scoped.length > 0 || parsed.length === 0) {
+              applyTrackScope(colChain, scoped);
+            }
+          }
+        }
+        return true;
+      }
+
+      if (path.startsWith('/vas/api/v1/follow_cards/cards/')) {
+        const m = path.match(/^\/vas\/api\/v1\/follow_cards\/cards\/([^/]+)\/([^/?#]+)/i);
+        const pathChain = normChainSlug(m?.[1] || '');
+        const tapPeriod = String(m?.[2] || sp?.get('period') || '').trim().toLowerCase();
+        if (!SORT_PERIODS.includes(tapPeriod)) return false;
+        const targetChain = (pathChain && pathChain !== 'all')
+          ? pathChain
+          : ((frameChain && frameChain !== 'all') ? frameChain : (normChainSlug(activeChain) || ''));
+        if (!targetChain) return false;
+
+        const monMatchChain = c => {
+          const cc = resolveColChain(c);
+          if (cc === targetChain) return true;
+          const cf = cleanColChainFilter(c.chainFilter);
+          return cf === 'auto' && !activeChain;
+        };
+        const activeMonCols = cols.filter(c => !c.collapsed && c.active === 'monitor' && monMatchChain(c));
+        let wantedPeriods;
+        if (activeMonCols.length > 0) {
+          wantedPeriods = new Set(activeMonCols.map(c => cleanColTokSort(c.tokSort).period));
+        } else {
+          const capMonCols = cols.filter(c => (c.active === 'monitor' || (Array.isArray(c.tabs) && c.tabs.includes('monitor'))) && monMatchChain(c));
+          wantedPeriods = capMonCols.length > 0
+            ? new Set(capMonCols.map(c => cleanColTokSort(c.tokSort).period))
+            : new Set(['24h']);
+        }
+        if (!wantedPeriods.has(tapPeriod)) return false;
+
+        const parsed = parseGmgnMonitorCardsPayload(data.body, targetChain, tapPeriod);
+        if (parsed === null) return false;
+        const tKey = cacheId(targetChain, 'monitor');
+        feedTries.set(tKey, 0);
+        loadingFeeds.delete(tKey);
+        tapFreshAt.set(tKey, now);
+        if (parsed.length > 0) {
+          feedEmptyMsg.delete(tKey);
+          saveCache(targetChain, 'monitor', parsed);
+          if (dock?.isConnected) syncViewsForFeed(targetChain, 'monitor', parsed);
+        } else {
+          clearCache(targetChain, 'monitor');
+          const msg = zh ? '暂无监控代币' : 'No monitored tokens yet';
+          feedEmptyMsg.set(tKey, msg);
+          if (dock?.isConnected) syncViewsForFeed(targetChain, 'monitor', [], msg);
+        }
+        return true;
+      }
+
+      if (path.startsWith('/api/v1/follow_token/following_group_tokens/')) {
+        const m = path.match(/^\/api\/v1\/follow_token\/following_group_tokens\/([^/?#]+)/i);
+        const pathChain = normChainSlug(m?.[1] || '');
+        const qChain = sp ? normChainSlug(sp.get('chain') || '') : '';
+        const targetChain = (pathChain && pathChain !== 'all')
+          ? pathChain
+          : ((qChain && qChain !== 'all') ? qChain : ((frameChain && frameChain !== 'all') ? frameChain : (normChainSlug(activeChain) || '')));
+        if (!targetChain) return false;
+
+        const parsed = parseGmgnFavTokensPayload(data.body, targetChain);
+        if (parsed === null) return false;
+        const tKey = cacheId(targetChain, 'fav');
+        feedTries.set(tKey, 0);
+        loadingFeeds.delete(tKey);
+        tapFreshAt.set(tKey, now);
+        if (parsed.length > 0) {
+          feedEmptyMsg.delete(tKey);
+          saveCache(targetChain, 'fav', parsed);
+          if (dock?.isConnected) syncViewsForFeed(targetChain, 'fav', parsed);
+        } else {
+          clearCache(targetChain, 'fav');
+          const msg = zh ? '暂无收藏代币' : 'No watchlisted tokens';
+          feedEmptyMsg.set(tKey, msg);
+          if (dock?.isConnected) syncViewsForFeed(targetChain, 'fav', [], msg);
+        }
+        return true;
+      }
+
+      if (path.startsWith('/vas/api/v1/twitter/messages')) {
+        const xTab = String(data.xTab || '').trim().toLowerCase();
+        const mappedXTab = xTab === 'user'
+          ? 'twitter_mine'
+          : (xTab === 'recommended'
+            ? 'twitter_rec'
+            : (xTab === 'featured' ? 'twitter_all' : ''));
+        if (xTab && !mappedXTab) return false;
+
+        const isSpecificTwitterFrame = frameFeed === 'twitter_mine' || frameFeed === 'twitter_rec' || frameFeed === 'twitter_all';
+        let targetFeedKey = '';
+        if (isSpecificTwitterFrame) {
+          if (mappedXTab) {
+            if (mappedXTab !== frameFeed) return false;
+            targetFeedKey = frameFeed;
+          } else {
+            const srcNorm = srcFrame?.dataset?.xxsbUrl || '';
+            const srcSt = srcNorm ? frameState.get(srcNorm) : null;
+            if (srcSt && srcSt.phase === 'switching') return false;
+            targetFeedKey = frameFeed;
+          }
+        } else {
+          targetFeedKey = mappedXTab || 'twitter_all';
+        }
+
+        const baseOrigin = expectedOrigin || 'https://gmgn.ai';
+        const parsed = parseGmgnTwitterMessagesPayload(data.body, activeChain || 'sol', baseOrigin, { zh });
+        if (parsed === null) return false;
+        const tKey = cacheId('', targetFeedKey);
+        feedTries.set(tKey, 0);
+        loadingFeeds.delete(tKey);
+        tapFreshAt.set(tKey, now);
+        if (parsed.length > 0) {
+          feedEmptyMsg.delete(tKey);
+          const prev = getCache('', targetFeedKey) || [];
+          const { items: merged, newKeys } = mergeStreamItems(prev, parsed, cacheCapForFeed(targetFeedKey), null);
+          saveCache('', targetFeedKey, merged);
+          if (dock?.isConnected) syncViewsForFeed('', targetFeedKey, merged, '', newKeys);
+        } else {
+          clearCache('', targetFeedKey);
+          const msg = targetFeedKey === 'twitter_mine'
+            ? (zh ? '「我的关注」暂无动态（若还没关注博主，请点上方「配置账号 ↗」添加）' : 'No tweets in "Following/Mine" yet (click Setup ↗ to add accounts)')
+            : (targetFeedKey === 'twitter_rec'
+              ? (zh ? '「推荐动态」暂无内容' : 'No tweets in "Recommended" yet')
+              : (zh ? '「精选动态」暂无内容' : 'No tweets in "Featured" yet'));
+          feedEmptyMsg.set(tKey, msg);
+          if (dock?.isConnected) syncViewsForFeed('', targetFeedKey, [], msg);
+        }
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  globalThis.xxSidebarHelpers = {
+    CACHE_KEY,
+    WARM_CACHE_KEY,
+    CHAIN_NATIVE_UNITS,
+    CHAIN_OPTIONS,
+    MULTI_CHAIN_FEEDS,
+    SORT_PERIODS,
+    matchTokenPath,
+    clampColWidth,
+    normalizeFeedUrl,
+    detectChainNativeUnit,
+    normChainSlug,
+    cleanChainFilter: cleanColChainFilter,
+    filterItemsByChain,
+    resolveColChain,
+    resolveFrameChain,
+    canUseMainDocTrack,
+    canUseMainDocFeed,
+    WARM_FRAME_MAX,
+    WARM_FRAME_TTL_MS,
+    formatTs,
+    parseUnixTimestampMs,
+    parseAbsoluteTsMs,
+    formatRelativeAge,
+    resolveItemTimestampMs,
+    resolveItemRelativeAge,
+    refreshVisibleRelativeAges,
+    resolveTrackActionKey,
+    parseTrackSide,
+    parseTrackNativeAmount,
+    filterTrackItems,
+    parseMonitorWallets,
+    lookupWalletRemarkEntry,
+    applyWalletRemarksToItems,
+    formatSignedPct,
+    parseRecent24hPct,
+    readTokenMultiMetrics,
+    resolveTokenDisplayPct,
+    sortTokenItems,
+    stripGluedAddr,
+    extractTokenSymbol,
+    unwrapImgUrl,
+    pickAvatarUrl,
+    isNodeVisible,
+    activateElementInDoc,
+    findXTrackerControl,
+    isXTabActive,
+    resolveTabScope,
+    hasExplicitEmptyState,
+    isDocStillLoading,
+    isFavConfirmedEmpty,
+    getStreamItemKey,
+    mergeStreamItems,
+    mergeOlderItems,
+    cacheCapForFeed,
+    isNearListBottom,
+    findFeedScroller,
+    scrollFeederStep,
+    resetFeederScrollTop,
+    getCache,
+    saveCache,
+    clearCache,
+    frames,
+    loadingFeeds,
+    TAP_FRESH_TTL_MS,
+    tapFreshAt,
+    getFeedMoreState,
+    ensureFrameForFeed,
+    triggerFeedLoad,
+    requestFeedLoadMore,
+    pollAll,
+    scheduleGmgnTabPrewarm,
+    buildGmgnCommonQuery,
+    findTapItemArray,
+    isExplicitEmptyTapPayload,
+    parseGmgnTrendingRankPayload,
+    parseGmgnTwitterMessagesPayload,
+    parseGmgnTrackTradesPayload,
+    parseGmgnMonitorCardsPayload,
+    parseGmgnFavTokensPayload,
+    handleGmgnTapMessage,
+    fetchGmgnFeedViaApi,
+    FEEDS,
+    readMonitor,
+    readTrack,
+    readWatch,
+    readTrending,
+    readRecent,
+    readTwitter
+  };
+
+  const part = (tag, name) => { const n = document.createElement(tag); n.dataset.xxsbPart = name; return n; };
+
+  let dock = null, currentLang = 'zh', currentOpts = {}, clock = 0, ageClock = 0, pollRate = 0, burstUntil = 0, lastMetricsPokeAt = 0, openChainMenuColId = '', openTrDrawerColId = '';
+
+  const isZh = () => currentLang === 'zh';
+  const feedKeyForCol = col => {
+    if (col.active !== 'twitter') return col.active;
+    if (col.xSub === 'mine') return 'twitter_mine';
+    if (col.xSub === 'rec') return 'twitter_rec';
+    return 'twitter_all';
+  };
+  const cleanColTrFilter = raw => (globalThis.xxPrefs?.cleanTrFilter
+    ? globalThis.xxPrefs.cleanTrFilter(raw)
+    : (() => {
+      let sides;
+      if (Array.isArray(raw?.sides)) {
+        const set = new Set(raw.sides.filter(s => TR_SIDES.includes(s)));
+        sides = TR_SIDES.filter(s => set.has(s));
+      } else if (raw?.side === 'buy' || raw?.side === 'sell' || raw?.side === 'transfer_in' || raw?.side === 'transfer_out') {
+        sides = [raw.side];
+      } else if (raw?.side === 'transfer') {
+        sides = ['transfer_in', 'transfer_out'];
+      } else {
+        sides = [...TR_SIDES];
+      }
+      const amtRaw = raw?.minAmt != null ? String(raw.minAmt).trim() : '';
+      let minAmt = '';
+      if (amtRaw !== '') {
+        const num = Number(amtRaw);
+        if (Number.isFinite(num) && num >= 0) minAmt = amtRaw;
+      }
+      const amtOn = typeof raw?.amtOn === 'boolean'
+        ? raw.amtOn
+        : Boolean(minAmt !== '' && Number(minAmt) > 0);
+      return { sides, amtOn, minAmt };
+    })());
+  const cleanColTokSort = raw => (globalThis.xxPrefs?.cleanTokSort
+    ? globalThis.xxPrefs.cleanTokSort(raw)
+    : {
+      period: SORT_PERIODS.includes(raw?.period) ? raw.period : '24h',
+      dir: (raw?.dir === 'desc' || raw?.dir === 'asc') ? raw.dir : 'none'
+    });
+  const getCols = () => (Array.isArray(currentOpts.sidebarCols) && currentOpts.sidebarCols.length)
+    ? currentOpts.sidebarCols
+    : (globalThis.xxPrefs?.cleanCols?.(null, currentOpts.sidebarCollapsed) || [{
+      id: 'c1',
+      tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+      active: 'monitor',
+      collapsed: false,
+      width: 288,
+      xSub: 'all',
+      cfg: false,
+      chainFilter: 'auto',
+      trFilter: cleanColTrFilter(null),
+      tokSort: { period: '24h', dir: 'none' }
+    }]);
+
+  function requestMainMetricsSync(force = false) {
+    const now = Date.now();
+    if (!force && now - lastMetricsPokeAt < 650) return;
+    lastMetricsPokeAt = now;
+    try {
+      if (document?.documentElement?.dataset) {
+        document.documentElement.dataset.xxyySyncMetrics = String(now);
+      }
+      globalThis.xxChartHelpers?.syncGmgnFiberMetrics?.(force);
+    } catch {}
+  }
+
+  function makeAvatarBox(cls, url, fallbackText) {
+    const box = document.createElement('span');
+    box.className = cls;
+    if (url) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = () => {
+        img.remove();
+        const i = document.createElement('i');
+        i.textContent = Array.from(fallbackText || '·')[0];
+        box.append(i);
+      };
+      box.append(img);
+    } else {
+      const i = document.createElement('i');
+      i.textContent = Array.from(fallbackText || '·')[0];
+      box.append(i);
+    }
+    return box;
+  }
+
+  function normPath(href) {
+    if (!href) return '';
+    try { return new URL(href, location.origin).pathname.toLowerCase(); } catch { return ''; }
+  }
+
+  function triggerSpaNav(href, e) {
+    if (!href) return;
+    let u;
+    try { u = new URL(href, location.origin); } catch { return; }
+    if (u.origin !== location.origin) return;
+    const hasMod = Boolean(e?.metaKey || e?.ctrlKey || e?.shiftKey || e?.altKey || e?.button === 1);
+    if (currentOpts.sidebarNewTab || hasMod) {
+      if (e?.currentTarget?.tagName !== 'A') {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        window.open?.(u.href, '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
+    if (typeof e?.button === 'number' && e.button !== 0) return;
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    const target = u.pathname + u.search + u.hash;
+    for (const view of colViews.values()) {
+      for (const el of view.list.querySelectorAll('[data-xxsb-current]')) el.removeAttribute('data-xxsb-current');
+    }
+    (e?.currentTarget || e?.target)?.closest?.('[data-xxsb-href]')?.setAttribute('data-xxsb-current', 'true');
+    document.documentElement.dataset.xxyySpaNav = JSON.stringify({ href: target, t: Date.now() });
+  }
+
+  function mutateCol(colId, mutator) {
+    const cols = getCols().map(c => ({
+      ...c,
+      tabs: [...c.tabs],
+      chainFilter: cleanColChainFilter(c.chainFilter),
+      trFilter: cleanColTrFilter(c.trFilter),
+      tokSort: cleanColTokSort(c.tokSort)
+    }));
+    const target = cols.find(c => c.id === colId);
+    if (!target) return;
+    mutator(target, cols);
+    const cleaned = globalThis.xxPrefs?.cleanCols ? globalThis.xxPrefs.cleanCols(cols) : cols;
+    currentOpts = { ...currentOpts, sidebarCols: cleaned };
+    globalThis.xxPrefs?.setCols(cleaned);
+  }
+
+  function syncMonitorWalletRow(wRow, w, zh) {
+    if (w.side) wRow.dataset.side = w.side;
+    else delete wRow.dataset.side;
+
+    let wTop = wRow.querySelector?.('.sb-mon-w-top') || null;
+    if (!wTop) {
+      wTop = document.createElement('div');
+      wTop.className = 'sb-mon-w-top';
+      wRow.append(wTop);
+    }
+    const safeColor = sanitizeCssColor(w.color || '');
+
+    let avNode = wTop.querySelector?.('.sb-mon-w-av, .sb-mon-w-dot') || null;
+    if (w.avatar) {
+      if (avNode && avNode.className === 'sb-mon-w-av') {
+        const img = avNode.querySelector?.('img');
+        if (img) {
+          if (img.getAttribute?.('src') !== w.avatar) img.src = w.avatar;
+        } else {
+          const freshAv = makeAvatarBox('sb-mon-w-av', w.avatar, w.remark || '·');
+          if (safeColor) freshAv.style.boxShadow = '0 0 0 1.5px ' + safeColor;
+          wTop.insertBefore(freshAv, avNode);
+          avNode.remove();
+          avNode = freshAv;
+        }
+        const boxShadow = safeColor ? ('0 0 0 1.5px ' + safeColor) : '';
+        if (avNode.style.boxShadow !== boxShadow) avNode.style.boxShadow = boxShadow;
+      } else {
+        const wav = makeAvatarBox('sb-mon-w-av', w.avatar, w.remark || '·');
+        if (safeColor) wav.style.boxShadow = '0 0 0 1.5px ' + safeColor;
+        if (avNode) {
+          wTop.insertBefore(wav, avNode);
+          avNode.remove();
+        } else {
+          wTop.insertBefore(wav, wTop.firstElementChild || null);
+        }
+        avNode = wav;
+      }
+    } else if (avNode && avNode.className === 'sb-mon-w-dot') {
+      if (w.side) avNode.dataset.side = w.side;
+      else delete avNode.dataset.side;
+      if (avNode.style.background !== safeColor) avNode.style.background = safeColor;
+    } else {
+      const wDot = document.createElement('i');
+      wDot.className = 'sb-mon-w-dot';
+      if (w.side) wDot.dataset.side = w.side;
+      if (safeColor) wDot.style.background = safeColor;
+      if (avNode) {
+        wTop.insertBefore(wDot, avNode);
+        avNode.remove();
+      } else {
+        wTop.insertBefore(wDot, wTop.firstElementChild || null);
+      }
+      avNode = wDot;
+    }
+
+    const remarkText = w.remark || (zh ? '未知钱包' : 'Wallet');
+    const wantBtn = Boolean(w.href);
+    let nameNode = wTop.querySelector?.('.sb-mon-w-btn, .sb-mon-w-name') || null;
+    if (nameNode && ((wantBtn && nameNode.className === 'sb-mon-w-btn') || (!wantBtn && nameNode.className === 'sb-mon-w-name'))) {
+      if (nameNode.textContent !== remarkText) nameNode.textContent = remarkText;
+      if (nameNode.title !== remarkText) nameNode.title = remarkText;
+      if (nameNode.style.color !== safeColor) nameNode.style.color = safeColor;
+      nameNode._xxHref = w.href || '';
+    } else {
+      const nextName = document.createElement(wantBtn ? 'button' : 'span');
+      if (wantBtn) nextName.type = 'button';
+      nextName.className = wantBtn ? 'sb-mon-w-btn' : 'sb-mon-w-name';
+      nextName.textContent = remarkText;
+      nextName.title = remarkText;
+      if (safeColor) nextName.style.color = safeColor;
+      nextName._xxHref = w.href || '';
+      if (wantBtn) nextName.addEventListener('click', e => triggerSpaNav(nextName._xxHref || w.href, e));
+      if (nameNode) {
+        wTop.insertBefore(nextName, nameNode);
+        nameNode.remove();
+      } else {
+        wTop.insertBefore(nextName, avNode?.nextElementSibling || null);
+      }
+      nameNode = nextName;
+    }
+
+    const actParts = [w.action, w.time].filter(Boolean);
+    let actBadge = wTop.querySelector?.('.sb-mon-w-act') || null;
+    if (actParts.length) {
+      const actText = actParts.join(' · ');
+      if (!actBadge) {
+        actBadge = document.createElement('span');
+        actBadge.className = 'sb-mon-w-act';
+        wTop.append(actBadge);
+      }
+      if (w.side) actBadge.dataset.side = w.side;
+      else delete actBadge.dataset.side;
+      if (actBadge.textContent !== actText) actBadge.textContent = actText;
+    } else if (actBadge) {
+      actBadge.remove();
+    }
+
+    let wMeta = wRow.querySelector?.('.sb-mon-w-meta') || null;
+    if (w.inflow || w.buySell || w.balance) {
+      if (!wMeta) {
+        wMeta = document.createElement('div');
+        wMeta.className = 'sb-mon-w-meta';
+        wRow.append(wMeta);
+      }
+      const syncSpan = (cls, text, downVal = null) => {
+        let sp = wMeta.querySelector?.('.' + cls) || null;
+        if (text) {
+          if (!sp) {
+            sp = document.createElement('span');
+            sp.className = cls;
+            wMeta.append(sp);
+          }
+          if (downVal !== null) sp.dataset.down = String(Boolean(downVal));
+          if (sp.textContent !== text) sp.textContent = text;
+        } else if (sp) {
+          sp.remove();
+        }
+      };
+      syncSpan('sb-mon-w-inflow', w.inflow ? ((zh ? '净流入 ' : 'Inflow ') + w.inflow) : '', w.inflowDown);
+      syncSpan('sb-mon-w-bs', w.buySell ? ((zh ? '买/卖 ' : 'B/S ') + w.buySell) : '');
+      syncSpan('sb-mon-w-bal', w.balance ? ((zh ? '余 ' : 'Bal ') + w.balance) : '');
+    } else if (wMeta) {
+      wMeta.remove();
+    }
+  }
+
+  function buildMonitorWalletsDom(wallets, zh) {
+    const wList = document.createElement('div');
+    wList.className = 'sb-mon-wallets';
+    const keyCounts = new Map();
+    for (let i = 0; i < wallets.length; i++) {
+      const w = wallets[i];
+      const baseK = w.href || w.addr || ('idx:' + i);
+      const n = keyCounts.get(baseK) || 0;
+      keyCounts.set(baseK, n + 1);
+      const wKey = n > 0 ? (baseK + '#' + n) : baseK;
+      const wRow = document.createElement('div');
+      wRow.className = 'sb-mon-wallet';
+      wRow.dataset.xxsbWalletId = wKey;
+      syncMonitorWalletRow(wRow, w, zh);
+      wList.append(wRow);
+    }
+    return wList;
+  }
+
+  function syncMonitorWalletsDom(node, nextWallets, zh) {
+    const list = Array.isArray(nextWallets) && nextWallets.length ? nextWallets : null;
+    const nextWSig = list ? JSON.stringify(list) : '';
+    let wList = node.querySelector?.('.sb-mon-wallets') || null;
+    if (!list) {
+      if (wList) wList.remove();
+      node._walletsSig = '';
+      delete node.dataset.hasWallets;
+      return;
+    }
+    if (wList && (node._walletsSig || '') === nextWSig) return;
+    node._walletsSig = nextWSig;
+    node.dataset.hasWallets = 'true';
+    if (!wList) {
+      node.append(buildMonitorWalletsDom(list, zh));
+      return;
+    }
+
+    const existingRows = new Map();
+    for (const child of [...(wList.children || [])]) {
+      const wid = child.dataset?.xxsbWalletId;
+      if (wid && !existingRows.has(wid)) existingRows.set(wid, child);
+      else child.remove();
+    }
+
+    const keyCounts = new Map();
+    const desired = [];
+    for (let i = 0; i < list.length; i++) {
+      const w = list[i];
+      const baseK = w.href || w.addr || ('idx:' + i);
+      const n = keyCounts.get(baseK) || 0;
+      keyCounts.set(baseK, n + 1);
+      const wKey = n > 0 ? (baseK + '#' + n) : baseK;
+      let wRow = existingRows.get(wKey) || null;
+      if (wRow) {
+        existingRows.delete(wKey);
+      } else {
+        wRow = document.createElement('div');
+        wRow.className = 'sb-mon-wallet';
+        wRow.dataset.xxsbWalletId = wKey;
+      }
+      syncMonitorWalletRow(wRow, w, zh);
+      desired.push(wRow);
+    }
+    for (const leftover of existingRows.values()) leftover.remove();
+
+    let cur = wList.firstElementChild;
+    for (const wRow of desired) {
+      if (wRow === cur) {
+        cur = cur.nextElementSibling;
+      } else {
+        wList.insertBefore(wRow, cur || null);
+      }
+    }
+    while (cur) {
+      const next = cur.nextElementSibling;
+      cur.remove();
+      cur = next;
+    }
+  }
+
+  function applyTokenPctAndSub(valEl, subEl, pctEl, item, zh, period = '24h', nowMs = Date.now()) {
+    const p = SORT_PERIODS.includes(period) ? period : '24h';
+    const resolved = resolveTokenDisplayPct(item, p);
+    const rawVal = String(item.value || '').trim();
+    const hasFlow = Boolean(rawVal && !rawVal.endsWith('%'));
+    const liveAge = resolveItemRelativeAge(item, nowMs);
+    const nextSub = item.mc ? ((zh ? '市值: ' : 'MC: ') + item.mc) : (liveAge || '—');
+    if (subEl && subEl.textContent !== nextSub) subEl.textContent = nextSub;
+
+    if (hasFlow) {
+      if (valEl) {
+        if (valEl.textContent !== rawVal) valEl.textContent = rawVal;
+        valEl.dataset.down = String(Boolean(item.down));
+        delete valEl.dataset.pct;
+        delete valEl.dataset.missing;
+        delete valEl.dataset.xxsbPct;
+        delete valEl.dataset.period;
+        valEl.title = '';
+      }
+      if (pctEl) {
+        pctEl.dataset.xxsbPct = 'true';
+        pctEl.dataset.period = p;
+        if (!resolved.missing) {
+          if (pctEl.textContent !== resolved.text) pctEl.textContent = resolved.text;
+          pctEl.dataset.pctDown = String(Boolean(resolved.down));
+          delete pctEl.dataset.missing;
+          pctEl.title = p + (zh ? ' 涨跌幅' : ' change');
+        } else {
+          if (pctEl.textContent !== '--') pctEl.textContent = '--';
+          pctEl.dataset.pctDown = 'false';
+          pctEl.dataset.missing = 'true';
+          pctEl.title = p + (zh ? ' 暂无涨跌幅数据' : ' change unavailable');
+        }
+      }
+    } else {
+      if (valEl) {
+        valEl.dataset.pct = 'true';
+        valEl.dataset.xxsbPct = 'true';
+        valEl.dataset.period = p;
+        if (!resolved.missing) {
+          if (valEl.textContent !== resolved.text) valEl.textContent = resolved.text;
+          valEl.dataset.down = String(Boolean(resolved.down));
+          delete valEl.dataset.missing;
+          valEl.title = p + (zh ? ' 涨跌幅' : ' change');
+        } else {
+          if (valEl.textContent !== '--') valEl.textContent = '--';
+          valEl.dataset.down = 'false';
+          valEl.dataset.missing = 'true';
+          valEl.title = p + (zh ? ' 暂无涨跌幅数据' : ' change unavailable');
+        }
+      }
+      if (pctEl) {
+        if (pctEl.textContent !== '') pctEl.textContent = '';
+        pctEl.dataset.pctDown = 'false';
+        delete pctEl.dataset.missing;
+        delete pctEl.dataset.xxsbPct;
+        delete pctEl.dataset.period;
+        pctEl.title = '';
+      }
+    }
+  }
+
+  function buildItemNode(item, zh, newTab, curPath, feedName = '', period = '24h', itemKeyOverride = '', nowMs = Date.now()) {
+    if (item.kind === 'track') {
+      const card = document.createElement('div');
+      card.dataset.xxsbPart = 'row';
+      card.dataset.xxsbKind = 'track';
+      card._xxItem = item;
+      const key = itemKeyOverride || getStreamItemKey(item);
+      if (key) card.dataset.xxsbItemId = key;
+      card.tabIndex = 0;
+      const hp = normPath(item.href);
+      if (hp) card.dataset.xxsbHref = hp;
+      if (hp && hp === curPath) card.setAttribute('data-xxsb-current', 'true');
+      card.addEventListener('click', e => triggerSpaNav(card._xxItem?.href || '', e));
+      card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') triggerSpaNav(card._xxItem?.href || '', e); });
+
+      const r1 = document.createElement('div');
+      r1.className = 'sb-tr-time';
+      const tEl = document.createElement('time');
+      tEl.textContent = item.time || (zh ? '实时' : 'Live');
+      const agoEl = document.createElement('span');
+      agoEl.textContent = resolveItemRelativeAge(item, nowMs);
+      r1.append(tEl, agoEl);
+
+      const r2 = document.createElement('div');
+      r2.className = 'sb-tr-maker';
+      const avW = makeAvatarBox('sb-av-wallet', item.walletAvatar, item.maker);
+      const wBtn = document.createElement('button');
+      wBtn.type = 'button';
+      wBtn.className = 'sb-wallet-btn';
+      wBtn.append('[ ');
+      const wb = document.createElement('b');
+      wb.textContent = item.maker;
+      wb.title = item.maker;
+      wBtn.append(wb, ' ]');
+      wBtn.disabled = !item.makerHref;
+      wBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        const mh = card._xxItem?.makerHref;
+        if (mh) triggerSpaNav(mh, e);
+      });
+      r2.append(avW, wBtn);
+      if (item.pnl) {
+        const pnl = document.createElement('span');
+        pnl.className = 'sb-tr-pnl';
+        pnl.dataset.down = String(Boolean(item.pnlDown));
+        pnl.textContent = item.pnl;
+        r2.append(pnl);
+      }
+
+      const r3 = document.createElement('div');
+      r3.className = 'sb-tr-trade';
+      const dot = document.createElement('i');
+      dot.className = 'sb-dot';
+      dot.dataset.side = resolveTrackActionKey(item) || item.dir || '';
+      const side = document.createElement('span');
+      side.className = 'sb-side';
+      side.textContent = item.sideText;
+      const amt = document.createElement('em');
+      amt.className = 'sb-amt';
+      amt.textContent = item.amount;
+      const pill = document.createElement('span');
+      pill.className = 'sb-tok-pill';
+      const avT = makeAvatarBox('sb-av-tok', item.tokenAvatar, item.symbol);
+      const sym = document.createElement('em');
+      sym.textContent = item.symbol;
+      sym.title = item.symbol;
+      pill.append(avT, sym);
+      r3.append(dot, side, amt, pill);
+
+      const r4 = document.createElement('div');
+      r4.className = 'sb-tr-foot';
+      r4.textContent = (zh ? '市值: ' : 'MC: ') + (item.mc || '—');
+
+      card.append(r1, r2, r3, r4);
+      return card;
+    }
+
+    if (item.kind === 'twitter') {
+      const card = document.createElement('div');
+      card.dataset.xxsbPart = 'row';
+      card.dataset.xxsbKind = 'twitter';
+      card._xxItem = item;
+      const key = itemKeyOverride || getStreamItemKey(item);
+      if (key) card.dataset.xxsbItemId = key;
+      const hp = normPath(item.href);
+      if (hp) card.dataset.xxsbHref = hp;
+      if (hp && hp === curPath) card.setAttribute('data-xxsb-current', 'true');
+      card.addEventListener('click', e => {
+        const curHref = card._xxItem?.href || '';
+        if (!curHref) return;
+        if (e.target?.closest?.('a, button')) return;
+        if (typeof window !== 'undefined' && typeof window.getSelection === 'function' && String(window.getSelection() || '').length > 0) return;
+        triggerSpaNav(curHref, e);
+      });
+
+      const head = document.createElement('div');
+      head.className = 'sb-tw-head';
+      const av = makeAvatarBox('sb-tw-av', item.authorAvatar, item.author);
+      const who = document.createElement('div');
+      who.className = 'sb-tw-who';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'sb-tw-name';
+      nameSpan.textContent = item.author;
+      const handleSpan = document.createElement('span');
+      handleSpan.className = 'sb-tw-handle';
+      handleSpan.textContent = item.handle;
+      who.append(nameSpan, handleSpan);
+      head.append(av, who);
+
+      if (item.action) {
+        const tag = document.createElement('span');
+        tag.className = 'sb-tw-act';
+        tag.textContent = item.action;
+        head.append(tag);
+      }
+      const twAgo = resolveItemRelativeAge(item, nowMs);
+      if (twAgo) {
+        const ago = document.createElement('span');
+        ago.className = 'sb-tw-ago';
+        ago.textContent = twAgo;
+        head.append(ago);
+      }
+      if (item.tweetUrl) {
+        const xLink = document.createElement('a');
+        xLink.className = 'sb-tw-ext';
+        xLink.href = item.tweetUrl;
+        xLink.target = '_blank';
+        xLink.rel = 'noopener noreferrer';
+        xLink.textContent = '↗';
+        xLink.title = zh ? '打开 X 原推' : 'Open on X';
+        xLink.addEventListener('click', e => e.stopPropagation());
+        head.append(xLink);
+      }
+      card.append(head);
+
+      if (item.body) {
+        const body = document.createElement('p');
+        body.className = 'sb-tw-body';
+        body.textContent = item.body;
+        card.append(body);
+      }
+      if (item.translation) {
+        const trans = document.createElement('div');
+        trans.className = 'sb-tw-trans';
+        trans.textContent = item.translation;
+        card.append(trans);
+      }
+      if (item.quote?.text) {
+        const q = document.createElement('blockquote');
+        q.className = 'sb-tw-quote';
+        if (item.quote.author) {
+          const qa = document.createElement('div');
+          qa.className = 'sb-tw-quote-author';
+          qa.textContent = item.quote.author;
+          q.append(qa);
+        }
+        const qt = document.createElement('p');
+        qt.className = 'sb-tw-quote-text';
+        qt.textContent = item.quote.text;
+        q.append(qt);
+        if (item.quote.translation && item.quote.translation !== item.quote.text) {
+          const qtr = document.createElement('p');
+          qtr.className = 'sb-tw-quote-trans';
+          qtr.textContent = item.quote.translation;
+          q.append(qtr);
+        }
+        card.append(q);
+      }
+      if (item.mediaUrl) {
+        const img = document.createElement('img');
+        img.className = 'sb-tw-media';
+        img.src = item.mediaUrl;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => img.remove();
+        card.append(img);
+      }
+      if (item.tokens?.length) {
+        const tokRow = document.createElement('div');
+        tokRow.className = 'sb-tw-tokens';
+        for (const tok of item.tokens) {
+          const btn = document.createElement('a');
+          btn.className = 'sb-tw-ca';
+          btn.href = tok.href;
+          if (newTab) { btn.target = '_blank'; btn.rel = 'noopener noreferrer'; }
+          if (tok.avatar) {
+            const ti = document.createElement('img');
+            ti.src = tok.avatar;
+            ti.alt = '';
+            ti.referrerPolicy = 'no-referrer';
+            ti.onerror = () => ti.remove();
+            btn.append(ti);
+          }
+          const ts = document.createElement('span');
+          ts.textContent = (tok.symbol || 'Token') + ' ↗';
+          btn.append(ts);
+          btn.addEventListener('click', e => triggerSpaNav(tok.href, e));
+          tokRow.append(btn);
+        }
+        card.append(tokRow);
+      }
+      card._twTokSig = JSON.stringify(item.tokens || []);
+      return card;
+    }
+
+    const row = part('a', 'row');
+    row.dataset.xxsbKind = 'token';
+    row._xxItem = item;
+    const tokId = itemKeyOverride || getStreamItemKey(item);
+    if (tokId) row.dataset.xxsbItemId = tokId;
+    if (feedName) row.dataset.xxsbFeed = feedName;
+    const hp = normPath(item.href);
+    if (hp) row.dataset.xxsbHref = hp;
+    if (hp && hp === curPath) row.setAttribute('data-xxsb-current', 'true');
+    if (item.href) {
+      row.href = item.href;
+      if (newTab) { row.target = '_blank'; row.rel = 'noopener noreferrer'; }
+      row.addEventListener('click', e => triggerSpaNav(row.getAttribute('href') || item.href, e));
+    }
+    const av = makeAvatarBox('sb-tok-av', item.avatar, item.title);
+    const top = document.createElement('div');
+    top.className = 'sb-tok-top';
+    const title = part('span', 'title');
+    title.textContent = item.title;
+    title.title = item.title;
+    top.append(title);
+    const tokAge = resolveItemRelativeAge(item, nowMs);
+    if (tokAge) {
+      const age = document.createElement('span');
+      age.className = 'sb-tok-age';
+      age.textContent = tokAge;
+      top.append(age);
+    }
+    const val = part('span', 'value');
+    val.className = 'sb-tok-val';
+
+    const sub = part('span', 'sub');
+    sub.className = 'sb-tok-sub';
+
+    const pct = document.createElement('span');
+    pct.className = 'sb-tok-pct';
+
+    applyTokenPctAndSub(val, sub, pct, item, zh, period, nowMs);
+    row.append(av, top, val, sub, pct);
+
+    if (Array.isArray(item.wallets) && item.wallets.length) {
+      row.dataset.hasWallets = 'true';
+      row._walletsSig = JSON.stringify(item.wallets);
+      row.append(buildMonitorWalletsDom(item.wallets, zh));
+    }
+    return row;
+  }
+
+  function syncCurrentMarkers(listEl, curPath) {
+    for (const el of listEl.querySelectorAll('[data-xxsb-href]')) {
+      const match = el.dataset.xxsbHref && el.dataset.xxsbHref === curPath;
+      if (match) el.setAttribute('data-xxsb-current', 'true');
+      else el.removeAttribute('data-xxsb-current');
+    }
+  }
+
+  function updateExistingCard(node, item, zh, curPath, feedName = '', period = '24h', nowMs = Date.now()) {
+    node._xxItem = item;
+    const hp = normPath(item.href);
+    if (hp) node.dataset.xxsbHref = hp;
+    else delete node.dataset.xxsbHref;
+    if (hp && hp === curPath) node.setAttribute('data-xxsb-current', 'true');
+    else node.removeAttribute('data-xxsb-current');
+
+    if (item.kind === 'twitter') {
+      const head = node.querySelector('.sb-tw-head');
+      if (head) {
+        const avBox = head.querySelector('.sb-tw-av');
+        if (avBox) {
+          const avImg = avBox.querySelector('img');
+          if (item.authorAvatar) {
+            if (avImg) {
+              if (avImg.getAttribute('src') !== item.authorAvatar) avImg.src = item.authorAvatar;
+            } else {
+              avBox.replaceChildren();
+              const nextAv = makeAvatarBox('sb-tw-av', item.authorAvatar, item.author);
+              if (nextAv.firstChild) avBox.append(nextAv.firstChild);
+            }
+          } else if (avImg) {
+            avBox.replaceChildren();
+            const i = document.createElement('i');
+            i.textContent = Array.from(item.author || '·')[0];
+            avBox.append(i);
+          }
+        }
+        const nameEl = head.querySelector('.sb-tw-name');
+        if (nameEl && item.author && nameEl.textContent !== item.author) nameEl.textContent = item.author;
+        const handleEl = head.querySelector('.sb-tw-handle');
+        if (handleEl && item.handle !== undefined && handleEl.textContent !== item.handle) handleEl.textContent = item.handle;
+        const extLink = head.querySelector('.sb-tw-ext');
+        let actEl = head.querySelector('.sb-tw-act');
+        if (item.action) {
+          if (!actEl) {
+            actEl = document.createElement('span');
+            actEl.className = 'sb-tw-act';
+            head.insertBefore(actEl, head.querySelector('.sb-tw-ago') || extLink || null);
+          }
+          if (actEl.textContent !== item.action) actEl.textContent = item.action;
+        } else if (actEl) {
+          actEl.remove();
+        }
+        let agoEl = head.querySelector('.sb-tw-ago');
+        const nextTwAgo = resolveItemRelativeAge(item, nowMs);
+        if (nextTwAgo) {
+          if (!agoEl) {
+            agoEl = document.createElement('span');
+            agoEl.className = 'sb-tw-ago';
+            if (extLink) head.insertBefore(agoEl, extLink);
+            else head.append(agoEl);
+          }
+          if (agoEl.textContent !== nextTwAgo) agoEl.textContent = nextTwAgo;
+        } else if (agoEl) {
+          agoEl.remove();
+        }
+        if (item.tweetUrl) {
+          if (!extLink) {
+            const xLink = document.createElement('a');
+            xLink.className = 'sb-tw-ext';
+            xLink.href = item.tweetUrl;
+            xLink.target = '_blank';
+            xLink.rel = 'noopener noreferrer';
+            xLink.textContent = '↗';
+            xLink.title = zh ? '打开 X 原推' : 'Open on X';
+            xLink.addEventListener('click', e => e.stopPropagation());
+            head.append(xLink);
+          } else if (extLink.getAttribute('href') !== item.tweetUrl) {
+            extLink.href = item.tweetUrl;
+          }
+        } else if (extLink) {
+          extLink.remove();
+        }
+      }
+      let bodyEl = node.querySelector('.sb-tw-body');
+      if (item.body) {
+        if (!bodyEl) {
+          bodyEl = document.createElement('p');
+          bodyEl.className = 'sb-tw-body';
+          if (head) node.insertBefore(bodyEl, head.nextSibling);
+          else node.prepend(bodyEl);
+        }
+        if (bodyEl.textContent !== item.body) bodyEl.textContent = item.body;
+      } else if (bodyEl) {
+        bodyEl.remove();
+        bodyEl = null;
+      }
+      let transEl = node.querySelector('.sb-tw-trans');
+      if (item.translation) {
+        if (!transEl) {
+          transEl = document.createElement('div');
+          transEl.className = 'sb-tw-trans';
+          const anchor = bodyEl || head;
+          if (anchor) node.insertBefore(transEl, anchor.nextSibling);
+          else node.append(transEl);
+        }
+        if (transEl.textContent !== item.translation) transEl.textContent = item.translation;
+      } else if (transEl) {
+        transEl.remove();
+        transEl = null;
+      }
+      let quoteEl = node.querySelector('.sb-tw-quote');
+      if (item.quote?.text) {
+        if (!quoteEl) {
+          quoteEl = document.createElement('blockquote');
+          quoteEl.className = 'sb-tw-quote';
+          const anchor = transEl || bodyEl || head;
+          if (anchor) node.insertBefore(quoteEl, anchor.nextSibling);
+          else node.append(quoteEl);
+        }
+        let qa = quoteEl.querySelector('.sb-tw-quote-author');
+        if (item.quote.author) {
+          if (!qa) {
+            qa = document.createElement('div');
+            qa.className = 'sb-tw-quote-author';
+            quoteEl.prepend(qa);
+          }
+          if (qa.textContent !== item.quote.author) qa.textContent = item.quote.author;
+        } else if (qa) {
+          qa.remove();
+        }
+        let qt = quoteEl.querySelector('.sb-tw-quote-text');
+        if (!qt) {
+          qt = document.createElement('p');
+          qt.className = 'sb-tw-quote-text';
+          quoteEl.append(qt);
+        }
+        if (qt.textContent !== item.quote.text) qt.textContent = item.quote.text;
+        let qtr = quoteEl.querySelector('.sb-tw-quote-trans');
+        if (item.quote.translation && item.quote.translation !== item.quote.text) {
+          if (!qtr) {
+            qtr = document.createElement('p');
+            qtr.className = 'sb-tw-quote-trans';
+            quoteEl.append(qtr);
+          }
+          if (qtr.textContent !== item.quote.translation) qtr.textContent = item.quote.translation;
+        } else if (qtr) {
+          qtr.remove();
+        }
+      } else if (quoteEl) {
+        quoteEl.remove();
+        quoteEl = null;
+      }
+      let mediaEl = node.querySelector('.sb-tw-media');
+      if (item.mediaUrl) {
+        if (!mediaEl) {
+          mediaEl = document.createElement('img');
+          mediaEl.className = 'sb-tw-media';
+          mediaEl.alt = '';
+          mediaEl.loading = 'lazy';
+          mediaEl.referrerPolicy = 'no-referrer';
+          mediaEl.onerror = () => mediaEl.remove();
+          const anchor = quoteEl || transEl || bodyEl || head;
+          if (anchor) node.insertBefore(mediaEl, anchor.nextSibling);
+          else node.append(mediaEl);
+        }
+        if (mediaEl.getAttribute('src') !== item.mediaUrl) mediaEl.src = item.mediaUrl;
+      } else if (mediaEl) {
+        mediaEl.remove();
+        mediaEl = null;
+      }
+      const nextTokSig = JSON.stringify(item.tokens || []);
+      if ((node._twTokSig || '') !== nextTokSig) {
+        node._twTokSig = nextTokSig;
+        let tokRow = node.querySelector('.sb-tw-tokens');
+        if (item.tokens?.length) {
+          if (!tokRow) {
+            tokRow = document.createElement('div');
+            tokRow.className = 'sb-tw-tokens';
+            node.append(tokRow);
+          } else {
+            tokRow.replaceChildren();
+          }
+          const newTab = Boolean(currentOpts.sidebarNewTab);
+          for (const tok of item.tokens) {
+            const btn = document.createElement('a');
+            btn.className = 'sb-tw-ca';
+            btn.href = tok.href;
+            if (newTab) { btn.target = '_blank'; btn.rel = 'noopener noreferrer'; }
+            if (tok.avatar) {
+              const ti = document.createElement('img');
+              ti.src = tok.avatar;
+              ti.alt = '';
+              ti.referrerPolicy = 'no-referrer';
+              ti.onerror = () => ti.remove();
+              btn.append(ti);
+            }
+            const ts = document.createElement('span');
+            ts.textContent = (tok.symbol || 'Token') + ' ↗';
+            btn.append(ts);
+            btn.addEventListener('click', e => triggerSpaNav(tok.href, e));
+            tokRow.append(btn);
+          }
+        } else if (tokRow) {
+          tokRow.remove();
+        }
+      }
+    } else if (item.kind === 'track') {
+      const timeRow = node.querySelector('.sb-tr-time');
+      const tEl = timeRow?.querySelector('time');
+      const tVal = item.time || (zh ? '实时' : 'Live');
+      if (tEl && tEl.textContent !== tVal) tEl.textContent = tVal;
+
+      const agoEl = timeRow?.querySelector('span');
+      const nextTrAgo = resolveItemRelativeAge(item, nowMs);
+      if (agoEl && agoEl.textContent !== nextTrAgo) agoEl.textContent = nextTrAgo;
+
+      const r2 = node.querySelector('.sb-tr-maker');
+      const wBtn = node.querySelector('.sb-wallet-btn');
+      if (wBtn) {
+        wBtn.disabled = !item.makerHref;
+        const wb = wBtn.querySelector('b');
+        if (wb && item.maker && wb.textContent !== item.maker) {
+          wb.textContent = item.maker;
+          wb.title = item.maker;
+        }
+      }
+      let pnlEl = node.querySelector('.sb-tr-pnl');
+      if (item.pnl) {
+        if (!pnlEl && r2) {
+          pnlEl = document.createElement('span');
+          pnlEl.className = 'sb-tr-pnl';
+          r2.append(pnlEl);
+        }
+        if (pnlEl) {
+          pnlEl.dataset.down = String(Boolean(item.pnlDown));
+          if (pnlEl.textContent !== item.pnl) pnlEl.textContent = item.pnl;
+        }
+      } else if (pnlEl) {
+        pnlEl.remove();
+      }
+
+      const dot = node.querySelector('.sb-dot');
+      const nextSide = resolveTrackActionKey(item) || item.dir || '';
+      if (dot && dot.dataset.side !== nextSide) dot.dataset.side = nextSide;
+      const sideEl = node.querySelector('.sb-side');
+      if (sideEl && sideEl.textContent !== (item.sideText || '')) sideEl.textContent = item.sideText || '';
+      const amtEl = node.querySelector('.sb-amt');
+      if (amtEl && amtEl.textContent !== (item.amount || '')) amtEl.textContent = item.amount || '';
+      const symEl = node.querySelector('.sb-tok-pill')?.querySelector('em');
+      if (symEl && item.symbol && symEl.textContent !== item.symbol) {
+        symEl.textContent = item.symbol;
+        symEl.title = item.symbol;
+      }
+      const footEl = node.querySelector('.sb-tr-foot');
+      const nextFoot = (zh ? '市值: ' : 'MC: ') + (item.mc || '—');
+      if (footEl && footEl.textContent !== nextFoot) footEl.textContent = nextFoot;
+    } else if (item.kind === 'token') {
+      if (item.href && node.getAttribute('href') !== item.href) node.href = item.href;
+      if (feedName && node.dataset.xxsbFeed !== feedName) node.dataset.xxsbFeed = feedName;
+      const titleEl = node.querySelector('[data-xxsb-part="title"]');
+      if (titleEl && item.title && titleEl.textContent !== item.title) {
+        titleEl.textContent = item.title;
+        titleEl.title = item.title;
+      }
+      const topEl = node.querySelector('.sb-tok-top');
+      if (topEl) {
+        let ageEl = topEl.querySelector('.sb-tok-age');
+        const nextTokAge = resolveItemRelativeAge(item, nowMs);
+        if (nextTokAge) {
+          if (!ageEl) {
+            ageEl = document.createElement('span');
+            ageEl.className = 'sb-tok-age';
+            topEl.append(ageEl);
+          }
+          if (ageEl.textContent !== nextTokAge) ageEl.textContent = nextTokAge;
+        } else if (ageEl) {
+          ageEl.remove();
+        }
+      }
+      const valEl = node.querySelector('[data-xxsb-part="value"]');
+      const subEl = node.querySelector('[data-xxsb-part="sub"]');
+      const pctEl = node.querySelector('.sb-tok-pct');
+      applyTokenPctAndSub(valEl, subEl, pctEl, item, zh, period, nowMs);
+
+      const nextWallets = Array.isArray(item.wallets) && item.wallets.length ? item.wallets : null;
+      syncMonitorWalletsDom(node, nextWallets, zh);
+    }
+  }
+
+  function refreshViewRelativeAges(view, nowMs = Date.now()) {
+    if (!view?.list || view.aside?.dataset?.xxsbCollapsed === 'true') return 0;
+    let updated = 0;
+    for (const node of [...(view.list.children || [])]) {
+      const kind = node?.dataset?.xxsbKind;
+      const item = node?._xxItem;
+      if (!kind || !item) continue;
+      const tsMs = resolveItemTimestampMs(item, nowMs);
+      if (tsMs === null) continue;
+      const nextAge = formatRelativeAge(tsMs, nowMs);
+      if (kind === 'track') {
+        const agoEl = node.querySelector?.('.sb-tr-time')?.querySelector?.('span');
+        if (agoEl && agoEl.textContent !== nextAge) {
+          agoEl.textContent = nextAge;
+          updated++;
+        }
+      } else if (kind === 'twitter') {
+        const agoEl = node.querySelector?.('.sb-tw-ago');
+        if (agoEl && agoEl.textContent !== nextAge) {
+          agoEl.textContent = nextAge;
+          updated++;
+        }
+      } else if (kind === 'token') {
+        const ageEl = node.querySelector?.('.sb-tok-age');
+        if (ageEl && ageEl.textContent !== nextAge) {
+          ageEl.textContent = nextAge;
+          updated++;
+        }
+        if (!item.mc) {
+          const subEl = node.querySelector?.('[data-xxsb-part="sub"]');
+          const subText = nextAge || '—';
+          if (subEl && subEl.textContent !== subText) {
+            subEl.textContent = subText;
+            updated++;
+          }
+        }
+      }
+    }
+    return updated;
+  }
+
+  function refreshVisibleRelativeAges(nowMs = Date.now()) {
+    let updated = 0;
+    for (const view of colViews.values()) {
+      updated += refreshViewRelativeAges(view, nowMs);
+    }
+    return updated;
+  }
+
+  function syncMoreFooter(view, col) {
+    if (!view?.list || !col) return;
+    const fk = feedKeyForCol(col);
+    const base = feedBaseKey(fk);
+    const feed = FEEDS[base];
+    const hasItems = Boolean(view.list.querySelector?.('[data-xxsb-item-id]'));
+    const existing = view.list.querySelector?.('[data-xxsb-part="more-footer"]') || null;
+    if (!feed || feed.localOnly || !hasItems) {
+      if (existing) existing.remove();
+      return;
+    }
+    const colChain = resolveColChain(col);
+    const tKey = cacheId(colChain, fk);
+    const stMore = feedMoreState.get(tKey);
+    const zh = isZh();
+    const state = stMore?.loading ? 'loading' : (stMore?.exhausted ? 'done' : 'idle');
+    const text = state === 'loading'
+      ? (zh ? '加载更多…' : 'Loading more…')
+      : (state === 'done'
+        ? (zh ? '没有更多了' : 'No more items')
+        : (zh ? '加载更多' : 'Load more'));
+    let footer = existing;
+    if (!footer) {
+      footer = part('div', 'more-footer');
+      footer.setAttribute('role', 'button');
+      footer.tabIndex = 0;
+      footer.addEventListener('click', e => {
+        e.stopPropagation?.();
+        if (e.isTrusted === false) return;
+        const curCol = getCols().find(c => c.id === view.id);
+        if (curCol && !curCol.collapsed) requestFeedLoadMore(curCol, view);
+      });
+      footer.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault?.();
+          const curCol = getCols().find(c => c.id === view.id);
+          if (curCol && !curCol.collapsed) requestFeedLoadMore(curCol, view);
+        }
+      });
+    }
+    if (footer.dataset.state !== state) footer.dataset.state = state;
+    if (footer.textContent !== text) footer.textContent = text;
+    if (footer.parentElement !== view.list || footer.nextElementSibling !== null) {
+      footer.remove();
+      view.list.append(footer);
+    }
+  }
+
+  function syncMoreFooterForTarget(targetChain, feedKey) {
+    const normTarget = normChainSlug(targetChain);
+    const isTw = feedBaseKey(feedKey) === 'twitter';
+    for (const col of getCols()) {
+      if (col.collapsed || feedKeyForCol(col) !== feedKey) continue;
+      if (!isTw && resolveColChain(col) !== normTarget) continue;
+      const view = colViews.get(col.id);
+      if (view) syncMoreFooter(view, col);
+    }
+  }
+
+  function renderItemsIntoView(view, col, items, emptyOverride = '', newKeys = [], suppressUnread = false) {
+    const newTab = Boolean(currentOpts.sidebarNewTab);
+    const curPath = location.pathname.toLowerCase();
+    const fk = feedKeyForCol(col);
+    const colChain = resolveColChain(col);
+    const scope = cacheId(colChain, fk);
+    const zh = isZh();
+    const renderPrefs = zh + ':' + newTab;
+    const isStream = feedBaseKey(fk) === 'twitter' || fk === 'track';
+    const tokSort = TOKEN_FEEDS.has(col.active) ? cleanColTokSort(col.tokSort) : null;
+    const activePeriod = tokSort ? tokSort.period : '24h';
+    const sig = JSON.stringify([scope, activePeriod, tokSort?.dir || 'none', items, newTab, currentLang, emptyOverride]);
+
+    if (sig === view.lastSig && view.streamScope === scope) {
+      syncCurrentMarkers(view.list, curPath);
+      refreshViewRelativeAges(view);
+      syncMoreFooter(view, col);
+      return;
+    }
+    view.lastSig = sig;
+
+    if (!items.length) {
+      view.streamScope = scope;
+      view.renderPrefs = renderPrefs;
+      view.unreadCount = 0;
+      if (view.newPill) view.newPill.hidden = true;
+      const note = part('div', 'empty');
+      const noteText = document.createElement('span');
+      noteText.className = 'sb-empty-text';
+      noteText.textContent = emptyOverride || (zh ? 'GMGN 当前窗口没有可显示的行' : 'No rows displayed in current GMGN window');
+      note.append(noteText);
+      const rawCf = cleanColChainFilter(col.chainFilter);
+      const baseFk = feedBaseKey(fk);
+      const showAutoBtn = rawCf !== 'auto' && baseFk !== 'twitter';
+      const showAllBtn = (baseFk === 'track' || baseFk === 'recent') && colChain !== 'all';
+      if (showAutoBtn || showAllBtn) {
+        const acts = document.createElement('div');
+        acts.className = 'sb-empty-actions';
+        if (showAutoBtn) {
+          const autoUnit = CHAIN_NATIVE_UNITS[activeChain] || String(activeChain || 'sol').toUpperCase();
+          const bAuto = document.createElement('button');
+          bAuto.type = 'button';
+          bAuto.className = 'sb-empty-btn';
+          bAuto.dataset.xxsbEmptyAct = 'auto';
+          bAuto.textContent = zh ? `切回跟随 (${autoUnit})` : `Follow page (${autoUnit})`;
+          bAuto.addEventListener('click', e => {
+            e.stopPropagation();
+            if (e && e.isTrusted === false) return;
+            applyColChainSwitch(view, col.id, 'auto');
+          });
+          acts.append(bAuto);
+        }
+        if (showAllBtn) {
+          const bAll = document.createElement('button');
+          bAll.type = 'button';
+          bAll.className = 'sb-empty-btn';
+          bAll.dataset.xxsbEmptyAct = 'all';
+          bAll.textContent = zh ? '查看全部链' : 'View all chains';
+          bAll.addEventListener('click', e => {
+            e.stopPropagation();
+            if (e && e.isTrusted === false) return;
+            applyColChainSwitch(view, col.id, 'all');
+          });
+          acts.append(bAll);
+        }
+        note.append(acts);
+      }
+      view.list.replaceChildren(note);
+      return;
+    }
+
+    const baseKeys = new Array(items.length);
+    const itemKeys = new Array(items.length);
+    const keyCounts = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const baseK = getStreamItemKey(items[i]) || ('idx:' + i);
+      baseKeys[i] = baseK;
+      const seenN = keyCounts.get(baseK) || 0;
+      keyCounts.set(baseK, seenN + 1);
+      itemKeys[i] = seenN > 0 ? (baseK + '#' + seenN) : baseK;
+    }
+
+    const existingNodes = [...view.list.children].filter(ch => ch.dataset?.xxsbItemId);
+    const canReconcile = view.streamScope === scope
+      && view.renderPrefs === renderPrefs
+      && existingNodes.length > 0
+      && existingNodes[0].dataset.xxsbKind === items[0].kind;
+
+    if (!canReconcile) {
+      view.streamScope = scope;
+      view.renderPrefs = renderPrefs;
+      view.unreadCount = 0;
+      if (view.newPill) view.newPill.hidden = true;
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < items.length; i++) {
+        frag.append(buildItemNode(items[i], zh, newTab, curPath, col.active, activePeriod, itemKeys[i]));
+      }
+      view.list.replaceChildren(frag);
+      syncMoreFooter(view, col);
+      return;
+    }
+
+    const hideUnread = suppressUnread || !isStream;
+    const prevScrollTop = Number(view.list.scrollTop) || 0;
+    const prevScrollHeight = Number(view.list.scrollHeight) || 0;
+    const prevIdSet = new Set(existingNodes.map(ch => ch.dataset?.xxsbItemId).filter(Boolean));
+    let anchorKey = '';
+    let anchorRelTop = 0;
+    let hasLayout = false;
+    if (prevScrollTop > 20) {
+      const listRect = typeof view.list.getBoundingClientRect === 'function' ? view.list.getBoundingClientRect() : null;
+      if (listRect && listRect.height > 0) {
+        for (const el of existingNodes) {
+          const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+          if (r && r.height > 0) {
+            hasLayout = true;
+            if (r.bottom > listRect.top + 1) {
+              anchorKey = el.dataset?.xxsbItemId || '';
+              anchorRelTop = r.top - listRect.top;
+              break;
+            }
+          }
+        }
+      }
+      if (!hasLayout) {
+        for (const el of existingNodes) {
+          if (typeof el.offsetHeight === 'number' && el.offsetHeight > 0 && typeof el.offsetTop === 'number') {
+            hasLayout = true;
+            if (el.offsetTop + el.offsetHeight > prevScrollTop + 1) {
+              anchorKey = el.dataset?.xxsbItemId || '';
+              anchorRelTop = el.offsetTop - prevScrollTop;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    const existingMap = new Map();
+    let existingFooter = null;
+    for (const child of [...view.list.children]) {
+      if (child.dataset?.xxsbPart === 'more-footer') {
+        existingFooter = child;
+        continue;
+      }
+      const id = child.dataset?.xxsbItemId;
+      if (id && !existingMap.has(id)) {
+        existingMap.set(id, child);
+      } else {
+        child.remove();
+      }
+    }
+
+    const newKeySet = new Set(Array.isArray(newKeys) ? newKeys : []);
+    let newlyAddedCount = 0;
+    const desiredNodes = [];
+    const scheduleEnterCleanup = el => {
+      if (!el?.classList) return;
+      const clear = () => el.classList.remove?.('sb-stream-enter');
+      el.addEventListener?.('animationend', clear, { once: true });
+      if (typeof setTimeout === 'function') setTimeout(clear, 420);
+    };
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const key = itemKeys[i];
+      const baseK = baseKeys[i];
+      const isNewItem = Boolean(!hideUnread && newKeySet.size > 0 && ((key && newKeySet.has(key)) || (baseK && newKeySet.has(baseK))));
+      let node = key ? existingMap.get(key) : null;
+      if (node) {
+        existingMap.delete(key);
+        if (!isNewItem) node.classList?.remove?.('sb-stream-enter');
+        updateExistingCard(node, item, zh, curPath, col.active, activePeriod);
+      } else {
+        node = buildItemNode(item, zh, newTab, curPath, col.active, activePeriod, key);
+        if (isNewItem) {
+          node.classList.add('sb-stream-enter');
+          scheduleEnterCleanup(node);
+          newlyAddedCount++;
+        }
+      }
+      desiredNodes.push(node);
+    }
+
+    for (const leftover of existingMap.values()) {
+      leftover.remove();
+    }
+
+    let cursor = view.list.firstElementChild;
+    for (const node of desiredNodes) {
+      if (node === cursor) {
+        cursor = cursor.nextElementSibling;
+      } else {
+        view.list.insertBefore(node, cursor || null);
+      }
+    }
+    while (cursor) {
+      const next = cursor.nextElementSibling;
+      if (cursor !== existingFooter) cursor.remove();
+      cursor = next;
+    }
+    syncMoreFooter(view, col);
+
+    const firstPrevIdx = itemKeys.findIndex(k => prevIdSet.has(k));
+    let lastPrevIdx = -1;
+    for (let i = itemKeys.length - 1; i >= 0; i--) {
+      if (prevIdSet.has(itemKeys[i])) { lastPrevIdx = i; break; }
+    }
+    let prependedCount = 0;
+    let appendedCount = 0;
+    if (firstPrevIdx >= 0) {
+      for (let i = 0; i < itemKeys.length; i++) {
+        if (!prevIdSet.has(itemKeys[i])) {
+          if (i < firstPrevIdx) prependedCount++;
+          else if (i > lastPrevIdx) appendedCount++;
+        }
+      }
+    }
+
+    if (prevScrollTop <= 20 && isStream && appendedCount === 0) {
+      view.list.scrollTop = 0;
+    } else if (prevScrollTop > 20) {
+      if (hasLayout && anchorKey) {
+        const anchorNode = [...view.list.children].find(ch => ch.dataset?.xxsbItemId === anchorKey) || null;
+        if (anchorNode) {
+          const listRect2 = typeof view.list.getBoundingClientRect === 'function' ? view.list.getBoundingClientRect() : null;
+          const r2 = typeof anchorNode.getBoundingClientRect === 'function' ? anchorNode.getBoundingClientRect() : null;
+          if (listRect2 && r2 && r2.height > 0) {
+            const delta = (r2.top - listRect2.top) - anchorRelTop;
+            if (Math.abs(delta) > 0.5) view.list.scrollTop = Math.max(0, prevScrollTop + delta);
+          } else if (typeof anchorNode.offsetTop === 'number') {
+            const delta = (anchorNode.offsetTop - prevScrollTop) - anchorRelTop;
+            if (Math.abs(delta) > 0.5) view.list.scrollTop = Math.max(0, prevScrollTop + delta);
+          }
+        }
+      } else {
+        const deltaH = (Number(view.list.scrollHeight) || 0) - prevScrollHeight;
+        if (deltaH > 0 && prependedCount > 0) {
+          if (appendedCount === 0) {
+            view.list.scrollTop = prevScrollTop + deltaH;
+          } else {
+            const share = Math.round(deltaH * (prependedCount / (prependedCount + appendedCount)));
+            view.list.scrollTop = prevScrollTop + share;
+          }
+        }
+      }
+    }
+
+    if (!hideUnread && newlyAddedCount > 0 && prevScrollTop > 20) {
+      view.unreadCount += newlyAddedCount;
+      if (view.newPill) {
+        view.newPill.textContent = zh
+          ? ('↑ ' + view.unreadCount + ' 条新动态')
+          : ('↑ ' + view.unreadCount + ' new');
+        view.newPill.hidden = false;
+      }
+    }
+  }
+
+  function renderColumnFeed(view, col, rawItems, emptyOverride = '', newKeys = [], targetChainOverride = undefined) {
+    const zh = isZh();
+    const fk = feedKeyForCol(col);
+    const colChain = targetChainOverride !== undefined ? normChainSlug(targetChainOverride) : resolveColChain(col);
+    const tKey = cacheId(colChain, fk);
+    const list = filterCacheScopeItems(Array.isArray(rawItems) ? rawItems : [], colChain, fk);
+    if (fk === 'track' || fk === 'monitor') applyWalletRemarksToItems(list);
+    if (fk === 'track') {
+      const cf = cleanColChainFilter(col.chainFilter);
+      const unit = colChain
+        ? (CHAIN_NATIVE_UNITS[colChain] || detectChainNativeUnit('', '', null, list) || '')
+        : (cf === 'all' ? '' : (detectChainNativeUnit(location.pathname, location.search, document, list) || CHAIN_NATIVE_UNITS[activeChain] || ''));
+      const filter = cleanColTrFilter(col.trFilter);
+      const filterSig = JSON.stringify([colChain || 'all', filter.sides, Boolean(filter.amtOn), filter.minAmt || '', unit]);
+      const filterChanged = view.lastFilterSig !== '' && view.lastFilterSig !== filterSig;
+      view.lastFilterSig = filterSig;
+      if (!list.length) {
+        const f = FEEDS.track;
+        const fallbackMsg = zh ? ('正在读取 GMGN ' + f.zh + '…') : ('Loading GMGN ' + f.en + '…');
+        renderItemsIntoView(view, col, [], emptyOverride || feedEmptyMsg.get(tKey) || fallbackMsg);
+        return;
+      }
+      const filtered = filterTrackItems(list, filter, unit);
+      if (!filtered.length) {
+        const msg = zh
+          ? ('当前筛选条件下暂无追踪记录（已缓冲 ' + list.length + ' 条）')
+          : ('No matching trades (' + list.length + ' buffered)');
+        renderItemsIntoView(view, col, [], msg, [], true);
+        return;
+      }
+      renderItemsIntoView(view, col, filtered, '', filterChanged ? [] : newKeys, filterChanged);
+      return;
+    }
+    view.lastFilterSig = '';
+    if (list.length) {
+      const displayList = TOKEN_FEEDS.has(col.active)
+        ? sortTokenItems(list, cleanColTokSort(col.tokSort))
+        : list;
+      renderItemsIntoView(view, col, displayList, '', newKeys);
+    } else {
+      const f = FEEDS[feedBaseKey(fk)];
+      const fallbackMsg = zh ? ('正在读取 GMGN ' + (f?.zh || '') + '…') : ('Loading GMGN ' + (f?.en || '') + '…');
+      renderItemsIntoView(view, col, [], emptyOverride || feedEmptyMsg.get(tKey) || fallbackMsg);
+    }
+  }
+
+  function updateXbarStat(view, count, zh) {
+    if (!view?.xbarStat) return;
+    const span = view.xbarStat.querySelector('span');
+    if (!span) return;
+    const next = count > 0 ? (zh ? count + ' 条' : String(count)) : (zh ? '实时' : 'Live');
+    if (span.textContent !== next) span.textContent = next;
+    view.xbarStat.dataset.live = count > 0 ? 'true' : 'false';
+  }
+
+  function isTrackFilterActive(tf) {
+    if (!tf) return false;
+    if (Array.isArray(tf.sides) && tf.sides.length !== TR_SIDES.length) return true;
+    const rawMin = String(tf.minAmt ?? '').trim();
+    const num = rawMin === '' ? 0 : Number(rawMin);
+    return Boolean(tf.amtOn && Number.isFinite(num) && num > 0);
+  }
+
+  function formatTrackFilterTooltip(tf, unitLabel, zh) {
+    const base = zh ? '展开/收起追踪筛选抽屉' : 'Toggle tracking filter drawer';
+    if (!isTrackFilterActive(tf)) return base;
+    const sideMap = zh
+      ? { buy: '买入', sell: '卖出', transfer_in: '转入', transfer_out: '转出' }
+      : { buy: 'Buy', sell: 'Sell', transfer_in: 'In', transfer_out: 'Out' };
+    const sides = Array.isArray(tf?.sides) ? tf.sides : TR_SIDES;
+    const sidePart = sides.length === 0
+      ? (zh ? '未选方向' : 'No sides')
+      : (sides.length === TR_SIDES.length ? (zh ? '全部方向' : 'All sides') : sides.map(s => sideMap[s] || s).join('/'));
+    const rawMin = String(tf?.minAmt ?? '').trim();
+    const num = rawMin === '' ? 0 : Number(rawMin);
+    const amtPart = tf?.amtOn && Number.isFinite(num) && num > 0
+      ? (` · ≥ ${rawMin}${unitLabel ? ' ' + unitLabel : ''}`)
+      : '';
+    return `${base} (${sidePart}${amtPart})`;
+  }
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const ICON_PATHS = {
+    add: ['M2.5 3.5h11v9h-11z', 'M7.5 3.5v9', 'M10.5 6.8v2.4', 'M9.3 8h2.4'],
+    cfg: ['M2.5 5h11', 'M2.5 11h11', 'M6 3.5v3', 'M10 9.5v3'],
+    refresh: ['M13 8a5 5 0 1 1-1.35-3.42', 'M10.8 4.6H13V2.4'],
+    open: ['M9.5 3H13v3.5', 'M13 3 7.5 8.5', 'M7 3.5H4a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V9'],
+    collapse: ['M9.5 4.5 6 8l3.5 3.5', 'M5.5 4.5 2 8l3.5 3.5'],
+    expand: ['M6.5 4.5 10 8l-3.5 3.5', 'M10.5 4.5 14 8l-3.5 3.5'],
+    close: ['M4.5 4.5l7 7', 'M11.5 4.5l-7 7'],
+    filter: ['M2.5 3.5h11l-4.2 5v4l-2.6 1.2V8.5z'],
+    chevronDown: ['M3 4.5 6 7.5 9 4.5']
+  };
+
+  function makeSvgIcon(paths, size = 13, viewBox = '0 0 16 16') {
+    const create = tag => (typeof document?.createElementNS === 'function'
+      ? document.createElementNS(SVG_NS, tag)
+      : document.createElement(tag));
+    const svg = create('svg');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('viewBox', viewBox);
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of (paths || [])) {
+      const p = create('path');
+      p.setAttribute('d', d);
+      p.setAttribute('stroke', 'currentColor');
+      p.setAttribute('stroke-width', '1.5');
+      p.setAttribute('stroke-linecap', 'round');
+      p.setAttribute('stroke-linejoin', 'round');
+      svg.append(p);
+    }
+    return svg;
+  }
+
+  function closeAllTrDrawers() {
+    openTrDrawerColId = '';
+    for (const v of colViews.values()) {
+      if (v.trbar) v.trbar.hidden = true;
+      if (v.trToggleBtn) v.trToggleBtn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function closeAllChainMenus() {
+    openChainMenuColId = '';
+    for (const v of colViews.values()) {
+      if (v.chainMenu) v.chainMenu.hidden = true;
+      if (v.chainBtn) v.chainBtn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function renderChainMenu(view, col) {
+    if (!view?.chainMenu) return;
+    const zh = isZh();
+    const allowAll = MULTI_CHAIN_FEEDS.has(col.active);
+    const items = allowAll ? CHAIN_OPTIONS : CHAIN_OPTIONS.filter(k => k !== 'all');
+    const curCf = cleanColChainFilter(col.chainFilter);
+    const effCf = (!allowAll && curCf === 'all') ? 'auto' : curCf;
+    const autoLabel = CHAIN_LABELS[activeChain] || (activeChain ? activeChain.toUpperCase() : 'AUTO');
+    const menuSig = JSON.stringify([items, effCf, autoLabel, zh]);
+    if (view.chainMenuSig === menuSig) return;
+    view.chainMenuSig = menuSig;
+    view.chainMenu.replaceChildren();
+    for (const opt of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitemradio');
+      btn.dataset.xxsbChain = opt;
+      btn.setAttribute('aria-checked', String(effCf === opt));
+      if (opt === 'auto' || opt === 'all') btn.dataset.wide = 'true';
+      if (opt === 'auto') {
+        btn.textContent = zh ? ('跟随页面 (' + autoLabel + ')') : ('Auto (' + autoLabel + ')');
+      } else if (opt === 'all') {
+        btn.textContent = zh ? '全链 (All)' : 'All Chains';
+      } else {
+        btn.textContent = CHAIN_LABELS[opt] || opt.toUpperCase();
+      }
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        if (!e.isTrusted) return;
+        applyColChainSwitch(view, col.id, opt);
+      });
+      view.chainMenu.append(btn);
+    }
+  }
+
+  function applyColChainSwitch(view, colId, opt) {
+    closeAllChainMenus();
+    mutateCol(colId, c => { c.chainFilter = opt; });
+    const curCols = getCols();
+    const updatedCol = curCols.find(c => c.id === colId);
+    if (updatedCol && view) {
+      view._pendingRender = null;
+      view.lastSig = '';
+      view.lastFilterSig = '';
+      view.streamScope = '';
+      view.unreadCount = 0;
+      if (view.newPill) view.newPill.hidden = true;
+      paintColumnView(view, updatedCol, curCols.length);
+      const fk = feedKeyForCol(updatedCol);
+      const targetChain = resolveColChain(updatedCol);
+      pruneUnusedFrames(curCols);
+      triggerFeedLoad(fk, false, targetChain);
+    }
+  }
+
+  function createColView(col) {
+    const aside = document.createElement('aside');
+    aside.dataset.xxsb = '';
+    aside.dataset.colId = col.id;
+
+    const head = part('div', 'head');
+    const headTop = document.createElement('div');
+    headTop.className = 'sb-head-top';
+    const colLabel = document.createElement('span');
+    colLabel.className = 'sb-head-tag';
+    const tabsRow = part('div', 'tabs-row');
+    const tabsWrap = part('div', 'tabs');
+    const trToggleBtn = part('button', 'tr-toggle');
+    trToggleBtn.type = 'button';
+    trToggleBtn.hidden = true;
+    trToggleBtn.setAttribute('aria-haspopup', 'true');
+    trToggleBtn.setAttribute('aria-expanded', 'false');
+    const trToggleIco = makeSvgIcon(ICON_PATHS.filter, 11);
+    trToggleIco.setAttribute('class', 'sb-tr-toggle-ico');
+    const trToggleLbl = document.createElement('span');
+    trToggleLbl.className = 'sb-tr-toggle-lbl';
+    const trToggleDot = document.createElement('i');
+    trToggleDot.className = 'sb-tr-toggle-dot';
+    trToggleDot.setAttribute('aria-hidden', 'true');
+    trToggleBtn.append(trToggleIco, trToggleLbl, trToggleDot);
+    trToggleBtn._lbl = trToggleLbl;
+    tabsRow.append(tabsWrap, trToggleBtn);
+    const actionsWrap = part('div', 'actions');
+
+    const makeAct = (act, iconPaths, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.xxsbAct = act;
+      b.append(makeSvgIcon(iconPaths, 13));
+      b.addEventListener('click', e => { e.stopPropagation(); if (e.isTrusted) fn(); });
+      return b;
+    };
+
+    const chainBtn = document.createElement('button');
+    chainBtn.type = 'button';
+    chainBtn.dataset.xxsbPart = 'chain-btn';
+    chainBtn.setAttribute('aria-haspopup', 'menu');
+    chainBtn.setAttribute('aria-expanded', 'false');
+    const chainDot = document.createElement('i');
+    chainDot.className = 'sb-chain-dot';
+    chainDot.setAttribute('aria-hidden', 'true');
+    const chainLbl = document.createElement('span');
+    chainLbl.className = 'sb-chain-lbl';
+    const chainChev = makeSvgIcon(ICON_PATHS.chevronDown, 10, '0 0 12 12');
+    chainChev.setAttribute('class', 'sb-chain-chev');
+    chainBtn.append(chainDot, chainLbl, chainChev);
+    chainBtn._lbl = chainLbl;
+    const chainMenu = part('div', 'chain-menu');
+    chainMenu.setAttribute('role', 'menu');
+    chainMenu.hidden = true;
+    chainBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      if (!e.isTrusted) return;
+      closeAllTrDrawers();
+      const nextOpen = openChainMenuColId === col.id ? '' : col.id;
+      openChainMenuColId = nextOpen;
+      for (const v of colViews.values()) {
+        const isCollapsed = v.aside.dataset.xxsbCollapsed === 'true';
+        const show = !isCollapsed && openChainMenuColId === v.id;
+        if (v.chainMenu) v.chainMenu.hidden = !show;
+        if (v.chainBtn) v.chainBtn.setAttribute('aria-expanded', String(show));
+      }
+      if (nextOpen === col.id) {
+        const curCol = getCols().find(c => c.id === col.id);
+        if (curCol) renderChainMenu(view, curCol);
+      }
+    });
+
+    const cfgBtn = makeAct('cfg', ICON_PATHS.cfg, () => mutateCol(col.id, c => { c.cfg = !c.cfg; }));
+    const addBtn = makeAct('add', ICON_PATHS.add, () => globalThis.xxPrefs?.addCol());
+    const refreshBtn = makeAct('refresh', ICON_PATHS.refresh, () => {
+      const cur = getCols().find(c => c.id === col.id);
+      if (cur) triggerFeedLoad(feedKeyForCol(cur), true, resolveColChain(cur));
+    });
+    const openLink = document.createElement('a');
+    openLink.dataset.xxsbAct = 'open';
+    openLink.target = '_blank';
+    openLink.rel = 'noopener noreferrer';
+    openLink.append(makeSvgIcon(ICON_PATHS.open, 13));
+    const collapseBtn = makeAct('collapse', ICON_PATHS.collapse, () => {
+      if (openChainMenuColId === col.id) closeAllChainMenus();
+      if (openTrDrawerColId === col.id) closeAllTrDrawers();
+      mutateCol(col.id, c => { c.collapsed = true; });
+    });
+    const closeBtn = makeAct('close', ICON_PATHS.close, () => {
+      if (openChainMenuColId === col.id) closeAllChainMenus();
+      if (openTrDrawerColId === col.id) closeAllTrDrawers();
+      const all = getCols();
+      if (all.length > 1) globalThis.xxPrefs?.setCols(all.filter(c => c.id !== col.id));
+      else globalThis.xxPrefs?.part('sidebar', 'gmgn');
+    });
+    actionsWrap.append(cfgBtn, addBtn, refreshBtn, openLink, collapseBtn, closeBtn);
+
+    const expandBtn = makeAct('expand', ICON_PATHS.expand, () => mutateCol(col.id, c => { c.collapsed = false; }));
+    expandBtn.hidden = true;
+
+    const configBox = part('div', 'config');
+    configBox.hidden = true;
+    const xbar = part('div', 'xbar');
+    xbar.hidden = true;
+    const trbar = part('div', 'trbar');
+    trbar.hidden = true;
+    trbar.addEventListener('click', e => e.stopPropagation());
+    headTop.append(colLabel, chainBtn, actionsWrap, expandBtn);
+    head.append(headTop, tabsRow, chainMenu, trbar);
+
+    trToggleBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      closeAllChainMenus();
+      const curCol = getCols().find(c => c.id === col.id);
+      if (!curCol || curCol.collapsed || curCol.active !== 'track') {
+        closeAllTrDrawers();
+        return;
+      }
+      const nextOpen = openTrDrawerColId === col.id ? '' : col.id;
+      openTrDrawerColId = nextOpen;
+      for (const v of colViews.values()) {
+        const isCollapsed = v.aside.dataset.xxsbCollapsed === 'true';
+        const show = !isCollapsed && openTrDrawerColId === v.id;
+        if (v.trbar) v.trbar.hidden = !show;
+        if (v.trToggleBtn) v.trToggleBtn.setAttribute('aria-expanded', String(show));
+      }
+    });
+
+    const sortbar = part('div', 'sortbar');
+    sortbar.hidden = true;
+    const body = part('div', 'body');
+    const list = part('div', 'list');
+    const newPill = part('button', 'newpill');
+    newPill.type = 'button';
+    newPill.hidden = true;
+    body.append(list, newPill);
+    const railLabel = part('div', 'rail');
+    railLabel.textContent = 'XXYY';
+    const resizer = document.createElement('div');
+    resizer.dataset.xxsbResizer = '';
+    resizer.setAttribute('role', 'separator');
+    resizer.setAttribute('aria-orientation', 'vertical');
+
+    aside.append(head, configBox, xbar, sortbar, body, railLabel, resizer);
+    const view = {
+      id: col.id, aside, headTop, colLabel, tabsRow, tabsWrap, trToggleBtn, actionsWrap, chainBtn, chainMenu, chainMenuSig: '',
+      cfgBtn, addBtn, refreshBtn, openLink,
+      collapseBtn, closeBtn, expandBtn, configBox, cfgWpx: null, xbar, xbarStat: null, trbar, trRefs: null, trLang: null,
+      sortbar, sortRefs: null, sortLang: null,
+      body, list, newPill, resizer, isResizing: false, _pendingRender: null,
+      lastSig: '', lastFilterSig: '', streamScope: '', renderPrefs: '', unreadCount: 0
+    };
+
+    resizer.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const curCol = getCols().find(c => c.id === col.id);
+      if (curCol?.collapsed) return;
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      const startX = e.clientX ?? 0;
+      const rectW = typeof aside.getBoundingClientRect === 'function' ? aside.getBoundingClientRect()?.width : 0;
+      const startW = clampColWidth(curCol?.width || rectW || 288);
+      let liveW = startW;
+      let finished = false;
+      view.isResizing = true;
+      aside.dataset.xxsbResizing = 'true';
+      document.documentElement?.setAttribute?.('data-xxsb-resizing', 'true');
+      try { if (e.pointerId != null) resizer.setPointerCapture?.(e.pointerId); } catch {}
+
+      const onMove = ev => {
+        if (finished) return;
+        const dx = (ev?.clientX ?? startX) - startX;
+        liveW = clampColWidth(startW + dx);
+        aside.style.setProperty('--xxsb-w', liveW + 'px');
+        if (view.cfgWpx) view.cfgWpx.textContent = liveW + 'px';
+      };
+
+      const onEnd = ev => {
+        if (finished) return;
+        finished = true;
+        if (ev && ev.clientX !== undefined) {
+          liveW = clampColWidth(startW + (ev.clientX - startX));
+        }
+        view.isResizing = false;
+        aside.removeAttribute('data-xxsb-resizing');
+        document.documentElement?.removeAttribute?.('data-xxsb-resizing');
+        aside.style.setProperty('--xxsb-w', liveW + 'px');
+        if (view.cfgWpx) view.cfgWpx.textContent = liveW + 'px';
+        try { if (e.pointerId != null) resizer.releasePointerCapture?.(e.pointerId); } catch {}
+        resizer.removeEventListener?.('pointermove', onMove);
+        resizer.removeEventListener?.('pointerup', onEnd);
+        resizer.removeEventListener?.('pointercancel', onEnd);
+        window.removeEventListener?.('pointermove', onMove);
+        window.removeEventListener?.('pointerup', onEnd);
+        window.removeEventListener?.('pointercancel', onEnd);
+        mutateCol(col.id, c => { c.width = liveW; });
+      };
+
+      resizer.addEventListener('pointermove', onMove);
+      resizer.addEventListener('pointerup', onEnd);
+      resizer.addEventListener('pointercancel', onEnd);
+      window.addEventListener?.('pointermove', onMove);
+      window.addEventListener?.('pointerup', onEnd);
+      window.addEventListener?.('pointercancel', onEnd);
+    });
+
+    newPill.addEventListener('click', e => {
+      e.stopPropagation();
+      if (!e.isTrusted) return;
+      view.unreadCount = 0;
+      newPill.hidden = true;
+      try { list.scrollTo({ top: 0, behavior: 'smooth' }); } catch { list.scrollTop = 0; }
+    });
+    list.addEventListener('scroll', () => {
+      if (list.scrollTop <= 18 && view.unreadCount > 0) {
+        view.unreadCount = 0;
+        newPill.hidden = true;
+      }
+      if (isNearListBottom(list, 200)) {
+        const now = Date.now();
+        const curCol = getCols().find(c => c.id === col.id);
+        const curScope = curCol ? cacheId(resolveColChain(curCol), feedKeyForCol(curCol)) : '';
+        if (view._lastScrollMoreScope !== curScope || now - (view._lastScrollMoreAt || 0) >= 400) {
+          view._lastScrollMoreScope = curScope;
+          view._lastScrollMoreAt = now;
+          if (curCol && !curCol.collapsed) {
+            requestFeedLoadMore(curCol, view);
+          }
+        }
+      }
+    }, { passive: true });
+    colViews.set(col.id, view);
+    return view;
+  }
+
+  function ensureTrackBar(view, colId) {
+    const zh = isZh();
+    if (!view.trRefs) {
+      const sides = document.createElement('div');
+      sides.className = 'sb-trbar-checks';
+      sides.setAttribute('role', 'group');
+      const sideBtns = {};
+      const makeCheckChip = (sideKey, attrName = 'data-xxsb-tr-side') => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sb-trbar-chk';
+        if (attrName) b.setAttribute(attrName, sideKey);
+        b.setAttribute('role', 'checkbox');
+        b.setAttribute('aria-checked', 'false');
+        const box = document.createElement('span');
+        box.className = 'sb-trbar-chkbox';
+        box.setAttribute('aria-hidden', 'true');
+        const lbl = document.createElement('span');
+        b.append(box, lbl);
+        b._lbl = lbl;
+        return b;
+      };
+
+      for (const sideKey of ['all', 'buy', 'sell', 'transfer_in', 'transfer_out']) {
+        const b = makeCheckChip(sideKey);
+        b.addEventListener('click', e => {
+          e.stopPropagation();
+          mutateCol(colId, c => {
+            const curTf = cleanColTrFilter(c.trFilter);
+            let nextSides;
+            if (sideKey === 'all') {
+              nextSides = curTf.sides.length === TR_SIDES.length ? [] : [...TR_SIDES];
+            } else {
+              const set = new Set(curTf.sides);
+              if (set.has(sideKey)) set.delete(sideKey);
+              else set.add(sideKey);
+              nextSides = TR_SIDES.filter(s => set.has(s));
+            }
+            c.trFilter = { ...curTf, sides: nextSides };
+          });
+          const cur = getCols().find(c => c.id === colId);
+          if (cur) {
+            paintColumnView(view, cur, getCols().length);
+          }
+        });
+        sides.append(b);
+        sideBtns[sideKey] = b;
+      }
+
+      const amtRow = document.createElement('div');
+      amtRow.className = 'sb-trbar-amt-row';
+      const amtChk = makeCheckChip('', '');
+      amtChk.className = 'sb-trbar-chk sb-trbar-amt-chk';
+      amtChk.dataset.xxsbTrAmtToggle = '';
+      amtChk.addEventListener('click', e => {
+        e.stopPropagation();
+        mutateCol(colId, c => {
+          const curTf = cleanColTrFilter(c.trFilter);
+          c.trFilter = { ...curTf, amtOn: !curTf.amtOn };
+        });
+        const cur = getCols().find(c => c.id === colId);
+        if (cur) paintColumnView(view, cur, getCols().length);
+      });
+
+      const amtWrap = document.createElement('label');
+      amtWrap.className = 'sb-trbar-amt';
+      const ge = document.createElement('span');
+      ge.className = 'sb-trbar-ge';
+      ge.textContent = '≥';
+      const minInput = document.createElement('input');
+      minInput.type = 'text';
+      minInput.inputMode = 'decimal';
+      minInput.dataset.xxsbTrMin = '';
+      minInput.placeholder = '0';
+      const unitSpan = document.createElement('span');
+      unitSpan.className = 'sb-trbar-unit';
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'sb-trbar-clr';
+      clearBtn.textContent = '×';
+      clearBtn.hidden = true;
+
+      minInput.addEventListener('click', e => e.stopPropagation());
+      minInput.addEventListener('input', () => {
+        const raw = minInput.value.trim();
+        if (raw === '') {
+          clearBtn.hidden = true;
+          mutateCol(colId, c => {
+            const curTf = cleanColTrFilter(c.trFilter);
+            c.trFilter = { ...curTf, amtOn: false, minAmt: '' };
+          });
+          const cur = getCols().find(c => c.id === colId);
+          if (cur) paintColumnView(view, cur, getCols().length);
+          return;
+        }
+        const num = Number(raw);
+        if (Number.isFinite(num) && num >= 0) {
+          clearBtn.hidden = false;
+          mutateCol(colId, c => {
+            const curTf = cleanColTrFilter(c.trFilter);
+            c.trFilter = { ...curTf, amtOn: num > 0 ? true : curTf.amtOn, minAmt: raw };
+          });
+          const cur = getCols().find(c => c.id === colId);
+          if (cur) paintColumnView(view, cur, getCols().length);
+        }
+      });
+      minInput.addEventListener('blur', () => {
+        const cur = getCols().find(c => c.id === colId);
+        const saved = cleanColTrFilter(cur?.trFilter).minAmt || '';
+        if (minInput.value !== saved) minInput.value = saved;
+        clearBtn.hidden = !saved;
+      });
+      clearBtn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        minInput.value = '';
+        clearBtn.hidden = true;
+        mutateCol(colId, c => {
+          const curTf = cleanColTrFilter(c.trFilter);
+          c.trFilter = { ...curTf, amtOn: false, minAmt: '' };
+        });
+        const cur = getCols().find(c => c.id === colId);
+        if (cur) paintColumnView(view, cur, getCols().length);
+      });
+
+      amtWrap.append(ge, minInput, unitSpan, clearBtn);
+      amtRow.append(amtChk, amtWrap);
+      view.trbar.replaceChildren(sides, amtRow);
+      view.trRefs = { sides, sideBtns, amtRow, amtChk, amtWrap, minInput, unitSpan, clearBtn };
+    }
+
+    if (view.trLang !== zh) {
+      view.trLang = zh;
+      view.trRefs.sides.setAttribute('aria-label', zh ? '交易方向多选筛选' : 'Filter trade types');
+      view.trRefs.sideBtns.all._lbl.textContent = zh ? '全部' : 'All';
+      view.trRefs.sideBtns.buy._lbl.textContent = zh ? '买入' : 'Buy';
+      view.trRefs.sideBtns.sell._lbl.textContent = zh ? '卖出' : 'Sell';
+      view.trRefs.sideBtns.transfer_in._lbl.textContent = zh ? '转入' : 'In';
+      view.trRefs.sideBtns.transfer_out._lbl.textContent = zh ? '转出' : 'Out';
+      view.trRefs.amtChk._lbl.textContent = zh ? '金额' : 'Amt';
+      view.trRefs.amtChk.title = zh ? '启用/禁用最小金额筛选' : 'Toggle min amount filter';
+      view.trRefs.minInput.setAttribute('aria-label', zh ? '最小原生代币金额' : 'Min native unit amount');
+      view.trRefs.amtWrap.title = zh ? '按最小链原生代币数量筛选' : 'Filter by minimum native chain unit amount';
+      view.trRefs.clearBtn.title = zh ? '清除金额筛选' : 'Clear amount filter';
+    }
+  }
+
+  function ensureSortBar(view, colId) {
+    const zh = isZh();
+    if (!view.sortRefs) {
+      const periodBtns = {};
+      for (const p of SORT_PERIODS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.xxsbSortPeriod = p;
+        b.textContent = p;
+        b.setAttribute('aria-pressed', 'false');
+        b.addEventListener('click', e => {
+          e.stopPropagation();
+          mutateCol(colId, c => {
+            const cur = cleanColTokSort(c.tokSort);
+            if (cur.period !== p || cur.dir === 'none') {
+              c.tokSort = { period: p, dir: 'desc' };
+            } else if (cur.dir === 'desc') {
+              c.tokSort = { period: p, dir: 'asc' };
+            } else {
+              c.tokSort = { period: p, dir: 'none' };
+            }
+          });
+          const updated = getCols().find(c => c.id === colId);
+          if (updated) {
+            paintColumnView(view, updated, getCols().length);
+            if (updated.active === 'monitor') {
+              const monChain = resolveColChain(updated);
+              tapFreshAt.delete(cacheId(monChain, 'monitor'));
+              syncMonitorNativePeriod(updated.tokSort?.period || '24h', monChain);
+            }
+          }
+        });
+        view.sortbar.append(b);
+        periodBtns[p] = b;
+      }
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.dataset.xxsbSortReset = '';
+      resetBtn.setAttribute('aria-pressed', 'true');
+      resetBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        mutateCol(colId, c => {
+          const cur = cleanColTokSort(c.tokSort);
+          c.tokSort = { period: cur.period, dir: 'none' };
+        });
+        const updated = getCols().find(c => c.id === colId);
+        if (updated) paintColumnView(view, updated, getCols().length);
+      });
+      view.sortbar.append(resetBtn);
+      view.sortRefs = { periodBtns, resetBtn };
+    }
+
+    if (view.sortLang !== zh) {
+      view.sortLang = zh;
+      view.sortbar.setAttribute('role', 'group');
+      view.sortbar.setAttribute('aria-label', zh ? '涨跌幅周期与排序' : 'Timeframe & sort');
+      view.sortRefs.resetBtn.textContent = zh ? '默认' : 'Default';
+      view.sortRefs.resetBtn.title = zh ? '恢复默认排序（保留所选周期）' : 'Reset to default order (keep selected period)';
+    }
+  }
+
+  function paintColumnView(view, col, totalCols) {
+    const zh = isZh();
+    const collapsed = Boolean(col.collapsed);
+    const widthPx = clampColWidth(col.width);
+    view.aside.dataset.xxsbCollapsed = String(collapsed);
+    if (!view.isResizing) {
+      view.aside.style.setProperty('--xxsb-w', widthPx + 'px');
+    }
+    if (view.resizer) {
+      view.resizer.hidden = collapsed;
+      view.resizer.title = zh ? '拖动调整列宽 (200-620px)' : 'Drag to resize column (200-620px)';
+    }
+
+    const fk = feedKeyForCol(col);
+    const colChain = resolveColChain(col);
+    const tKey = cacheId(colChain, fk);
+    if (loadingFeeds.has(tKey) && !collapsed) view.aside.dataset.xxsbLoading = 'true';
+    else view.aside.removeAttribute('data-xxsb-loading');
+
+    const showChainBtn = !collapsed && col.active !== 'twitter';
+    view.tabsRow.hidden = collapsed;
+    view.tabsWrap.hidden = collapsed;
+    view.actionsWrap.hidden = collapsed;
+    view.colLabel.hidden = collapsed || showChainBtn;
+    view.chainBtn.hidden = !showChainBtn;
+    view.body.hidden = collapsed;
+    view.expandBtn.hidden = !collapsed;
+    view.expandBtn.title = zh ? '展开侧栏' : 'Expand sidebar';
+    view.expandBtn.setAttribute('aria-label', view.expandBtn.title);
+    view.addBtn.hidden = totalCols >= 3;
+    view.addBtn.title = zh ? '在右侧新增一列侧边栏' : 'Add another sidebar column';
+    view.addBtn.setAttribute('aria-label', view.addBtn.title);
+    view.cfgBtn.title = zh ? '勾选本栏显示内容与宽度' : 'Select feeds & column width';
+    view.cfgBtn.setAttribute('aria-label', view.cfgBtn.title);
+    view.cfgBtn.setAttribute('aria-pressed', String(Boolean(col.cfg)));
+    view.refreshBtn.title = zh ? '刷新' : 'Refresh';
+    view.refreshBtn.setAttribute('aria-label', view.refreshBtn.title);
+    view.collapseBtn.title = zh ? '折叠此栏' : 'Collapse column';
+    view.collapseBtn.setAttribute('aria-label', view.collapseBtn.title);
+    view.closeBtn.title = totalCols > 1
+      ? (zh ? '移除此列侧边栏' : 'Remove this column')
+      : (zh ? '关闭左侧边栏（可在顶部 XXYY 菜单重开）' : 'Close sidebar');
+    view.closeBtn.setAttribute('aria-label', view.closeBtn.title);
+
+    const rawCf = cleanColChainFilter(col.chainFilter);
+    const allowAll = MULTI_CHAIN_FEEDS.has(col.active);
+    const effCf = (!allowAll && rawCf === 'all') ? 'auto' : rawCf;
+    const isPinnedChain = effCf !== 'auto';
+    if (!showChainBtn) {
+      if (openChainMenuColId === col.id) openChainMenuColId = '';
+      view.chainMenu.hidden = true;
+      view.chainBtn.setAttribute('aria-expanded', 'false');
+    } else {
+      let chainPillText;
+      if (effCf === 'all') {
+        chainPillText = zh ? '全链' : 'All';
+      } else {
+        const slug = effCf === 'auto' ? colChain : effCf;
+        const badge = CHAIN_LABELS[slug] || (slug ? slug.toUpperCase() : 'AUTO');
+        chainPillText = effCf === 'auto' ? ((zh ? '随·' : 'Auto·') + badge) : badge;
+      }
+      if (view.chainBtn._lbl.textContent !== chainPillText) view.chainBtn._lbl.textContent = chainPillText;
+      view.chainBtn.dataset.pinned = String(isPinnedChain);
+      view.chainBtn.dataset.chain = effCf;
+      view.chainBtn.title = isPinnedChain
+        ? (zh ? ('已锁定链: ' + chainPillText + '（点击切换）') : ('Pinned chain: ' + chainPillText + ' (click to change)'))
+        : (zh ? ('跟随页面链: ' + chainPillText + '（点击锁定独立链）') : ('Following page chain: ' + chainPillText + ' (click to pin chain)'));
+      const showMenu = openChainMenuColId === col.id;
+      view.chainMenu.hidden = !showMenu;
+      view.chainBtn.setAttribute('aria-expanded', String(showMenu));
+      if (showMenu) renderChainMenu(view, col);
+    }
+
+    const activeFeed = FEEDS[col.active] || FEEDS.monitor;
+    view.colLabel.textContent = zh ? (activeFeed.titleZh || activeFeed.zh) : (activeFeed.titleEn || activeFeed.en);
+    view.openLink.href = activeFeed.buildUrl(resolveFrameChain(fk, colChain) || colChain || activeChain || 'sol');
+    view.openLink.title = zh ? '在新标签页打开原页' : 'Open native page';
+    view.openLink.setAttribute('aria-label', view.openLink.title);
+
+    view.tabsWrap.style.setProperty('--xxsb-tab-cols', String(Math.max(1, col.tabs.length)));
+    const tabSig = JSON.stringify([col.tabs, col.active, zh]);
+    if (view.tabSig !== tabSig) {
+      view.tabSig = tabSig;
+      view.tabsWrap.replaceChildren();
+      view.tabsWrap.style.setProperty('--xxsb-tab-cols', String(Math.max(1, col.tabs.length)));
+      for (const key of col.tabs) {
+        const f = FEEDS[key];
+        if (!f) continue;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.xxsbKey = key;
+        b.textContent = zh ? f.zh : f.en;
+        b.setAttribute('aria-pressed', String(key === col.active));
+        b.addEventListener('click', e => {
+          if (!e.isTrusted) return;
+          if (key !== 'track' && openTrDrawerColId === col.id) closeAllTrDrawers();
+          mutateCol(col.id, c => { c.active = key; });
+          const curCols = getCols();
+          const updated = curCols.find(c => c.id === col.id);
+          if (updated) {
+            paintColumnView(view, updated, curCols.length);
+            pruneUnusedFrames(curCols);
+            triggerFeedLoad(feedKeyForCol(updated), false, resolveColChain(updated));
+          }
+        });
+        view.tabsWrap.append(b);
+      }
+    }
+
+    view.configBox.hidden = collapsed || !col.cfg;
+    if (!view.configBox.hidden) {
+      const cfgSig = JSON.stringify([col.tabs, widthPx, zh]);
+      if (view.cfgSig !== cfgSig) {
+        view.cfgSig = cfgSig;
+        view.configBox.replaceChildren();
+
+        const titleRow = document.createElement('div');
+        titleRow.className = 'sb-cfg-title';
+        titleRow.textContent = zh ? '勾选本栏显示内容：' : 'Show feeds in this column:';
+        const checks = document.createElement('div');
+        checks.className = 'sb-cfg-checks';
+        for (const fKey of FEED_ORDER) {
+          const f = FEEDS[fKey];
+          const checked = col.tabs.includes(fKey);
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'sb-cfg-chip';
+          chip.setAttribute('role', 'checkbox');
+          chip.setAttribute('aria-checked', String(checked));
+          const checkBox = document.createElement('span');
+          checkBox.className = 'sb-cfg-check';
+          checkBox.setAttribute('aria-hidden', 'true');
+          const labelSpan = document.createElement('span');
+          labelSpan.textContent = zh ? f.zh : f.en;
+          chip.append(checkBox, labelSpan);
+          chip.addEventListener('click', e => {
+            if (!e.isTrusted) return;
+            mutateCol(col.id, c => {
+              if (c.tabs.includes(fKey)) {
+                if (c.tabs.length <= 1) return;
+                c.tabs = c.tabs.filter(x => x !== fKey);
+                if (!c.tabs.includes(c.active)) c.active = c.tabs[0];
+              } else {
+                c.tabs.push(fKey);
+                c.active = fKey;
+              }
+            });
+          });
+          checks.append(chip);
+        }
+
+        const widthRow = document.createElement('div');
+        widthRow.className = 'sb-cfg-widths';
+        const wLabel = document.createElement('span');
+        wLabel.textContent = zh ? '列宽：' : 'Width:';
+        const widthSeg = document.createElement('div');
+        widthSeg.className = 'sb-cfg-seg';
+        widthSeg.setAttribute('role', 'group');
+        widthSeg.setAttribute('aria-label', zh ? '列宽' : 'Column width');
+        for (const [w, label] of [[256, zh ? '窄' : 'S'], [288, zh ? '标准' : 'M'], [328, zh ? '宽' : 'L']]) {
+          const wb = document.createElement('button');
+          wb.type = 'button';
+          wb.className = 'sb-cfg-w';
+          wb.textContent = label;
+          wb.setAttribute('aria-pressed', String(widthPx === w));
+          wb.addEventListener('click', e => {
+            if (!e.isTrusted) return;
+            mutateCol(col.id, c => { c.width = w; });
+          });
+          widthSeg.append(wb);
+        }
+        const wPx = document.createElement('span');
+        wPx.className = 'sb-cfg-wpx';
+        wPx.textContent = widthPx + 'px';
+        view.cfgWpx = wPx;
+        const doneBtn = document.createElement('button');
+        doneBtn.type = 'button';
+        doneBtn.className = 'sb-cfg-done';
+        doneBtn.textContent = zh ? '完成' : 'Done';
+        doneBtn.addEventListener('click', e => {
+          if (!e.isTrusted) return;
+          mutateCol(col.id, c => { c.cfg = false; });
+        });
+        widthRow.append(wLabel, widthSeg, wPx, doneBtn);
+
+        view.configBox.append(titleRow, checks, widthRow);
+      }
+    }
+
+    view.xbar.hidden = collapsed || col.active !== 'twitter';
+    if (!view.xbar.hidden) {
+      const curSub = col.xSub === 'mine' ? 'mine' : (col.xSub === 'rec' ? 'rec' : 'all');
+      const xSig = JSON.stringify([curSub, zh]);
+      if (view.xSig !== xSig) {
+        view.xSig = xSig;
+        view.xbar.replaceChildren();
+        for (const [subKey, label] of [['all', zh ? '精选动态' : 'Featured'], ['rec', zh ? '推荐动态' : 'Recommended'], ['mine', zh ? '我的关注' : 'Following']]) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = label;
+          b.setAttribute('aria-pressed', String(curSub === subKey));
+          b.addEventListener('click', e => {
+            if (!e.isTrusted) return;
+            mutateCol(col.id, c => { c.xSub = subKey; });
+            const curCols = getCols();
+            const updated = curCols.find(c => c.id === col.id);
+            if (updated) {
+              paintColumnView(view, updated, curCols.length);
+              triggerFeedLoad(feedKeyForCol(updated), false, resolveColChain(updated));
+            }
+          });
+          view.xbar.append(b);
+        }
+        const stat = document.createElement('span');
+        stat.className = 'sb-xbar-stat';
+        const dot = document.createElement('i');
+        dot.setAttribute('aria-hidden', 'true');
+        const txtSpan = document.createElement('span');
+        stat.append(dot, txtSpan);
+        view.xbarStat = stat;
+        const manage = document.createElement('a');
+        manage.href = FEEDS.twitter.buildUrl(colChain || activeChain || 'sol');
+        manage.target = '_blank';
+        manage.rel = 'noopener noreferrer';
+        manage.textContent = zh ? '配置账号 ↗' : 'Setup ↗';
+        view.xbar.append(stat, manage);
+      }
+      updateXbarStat(view, getCache(colChain, fk)?.length || 0, zh);
+    }
+
+    const isTrackActive = !collapsed && col.active === 'track';
+    if (!isTrackActive && openTrDrawerColId === col.id) openTrDrawerColId = '';
+    const showTrDrawer = isTrackActive && openTrDrawerColId === col.id;
+    view.trToggleBtn.hidden = !isTrackActive;
+    view.trbar.hidden = !showTrDrawer;
+    if (isTrackActive) {
+      ensureTrackBar(view, col.id);
+      const tf = cleanColTrFilter(col.trFilter);
+      const selectedSet = new Set(tf.sides);
+      const allChecked = tf.sides.length === TR_SIDES.length;
+      view.trRefs.sideBtns.all.setAttribute('aria-checked', String(allChecked));
+      view.trRefs.sideBtns.all.dataset.mixed = String(tf.sides.length > 0 && !allChecked);
+      for (const sKey of TR_SIDES) {
+        view.trRefs.sideBtns[sKey].setAttribute('aria-checked', String(selectedSet.has(sKey)));
+      }
+      view.trRefs.amtChk.setAttribute('aria-checked', String(Boolean(tf.amtOn)));
+      const cachedTrack = getCache(colChain, 'track');
+      const unitLabel = colChain
+        ? (CHAIN_NATIVE_UNITS[colChain] || detectChainNativeUnit('', '', null, cachedTrack) || colChain.toUpperCase())
+        : (effCf === 'all' ? (zh ? '全链' : 'ALL') : (detectChainNativeUnit(location.pathname, location.search, document, cachedTrack) || 'SOL'));
+      if (view.trRefs.unitSpan.textContent !== unitLabel) {
+        view.trRefs.unitSpan.textContent = unitLabel;
+      }
+      const minStr = tf.minAmt != null ? String(tf.minAmt) : '';
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      if (activeEl !== view.trRefs.minInput && view.trRefs.minInput.value !== minStr) {
+        view.trRefs.minInput.value = minStr;
+      }
+      view.trRefs.amtWrap.dataset.active = String(Boolean(tf.amtOn));
+      view.trRefs.clearBtn.hidden = !minStr;
+
+      const filteredActive = isTrackFilterActive(tf);
+      view.trToggleBtn._lbl.textContent = zh ? '筛选' : 'Filter';
+      view.trToggleBtn.setAttribute('aria-expanded', String(showTrDrawer));
+      view.trToggleBtn.dataset.filtered = String(filteredActive);
+      view.trToggleBtn.title = formatTrackFilterTooltip(tf, unitLabel, zh);
+      view.trToggleBtn.setAttribute('aria-label', view.trToggleBtn.title);
+    } else {
+      view.trToggleBtn.setAttribute('aria-expanded', 'false');
+      view.trToggleBtn.dataset.filtered = 'false';
+    }
+
+    view.sortbar.hidden = collapsed || !TOKEN_FEEDS.has(col.active);
+    if (!view.sortbar.hidden) {
+      ensureSortBar(view, col.id);
+      const ts = cleanColTokSort(col.tokSort);
+      for (const p of SORT_PERIODS) {
+        const btn = view.sortRefs.periodBtns[p];
+        const isAct = ts.period === p;
+        const arrow = isAct ? (ts.dir === 'desc' ? ' ↓' : (ts.dir === 'asc' ? ' ↑' : '')) : '';
+        const nextText = p + arrow;
+        if (btn.textContent !== nextText) btn.textContent = nextText;
+        btn.setAttribute('aria-pressed', String(isAct));
+        btn.dataset.sortDir = isAct ? ts.dir : 'none';
+        btn.title = zh
+          ? (p + ' 涨跌幅（点击切换降序 / 升序 / 默认）')
+          : (p + ' change (click to cycle desc / asc / default)');
+      }
+      view.sortRefs.resetBtn.setAttribute('aria-pressed', String(ts.dir === 'none'));
+    }
+
+    if (!collapsed) {
+      view._pendingRender = null;
+      const cached = getCache(colChain, fk);
+      renderColumnFeed(view, col, cached || [], '', [], colChain);
+    }
+  }
+
+  const frameObservers = new Map();
+  const warmHarvestLastAt = new Map();
+  let prewarmTimer = 0;
+  let prewarmDeferTimer = 0;
+  let prewarmDeferCount = 0;
+  let prewarmSubTimers = [];
+  let prewarmApiLastAt = 0;
+  let prewarmApiLastChain = '';
+  let prewarmIframeLastAt = 0;
+  let prewarmIframeLastChain = '';
+  let rafFlushId = 0;
+  let rafFallbackTimer = 0;
+
+  function clearPrewarmTimers() {
+    if (prewarmTimer) {
+      try { clearTimeout(prewarmTimer); } catch {}
+      prewarmTimer = 0;
+    }
+    if (prewarmDeferTimer) {
+      try { clearTimeout(prewarmDeferTimer); } catch {}
+      prewarmDeferTimer = 0;
+    }
+    prewarmDeferCount = 0;
+    if (prewarmSubTimers.length) {
+      for (const id of prewarmSubTimers) {
+        try { clearTimeout(id); } catch {}
+      }
+      prewarmSubTimers = [];
+    }
+  }
+
+  function detachFeederObserver(normUrl) {
+    warmHarvestLastAt.delete(normUrl);
+    const entry = frameObservers.get(normUrl);
+    if (!entry) return;
+    try { entry.obs?.disconnect?.(); } catch {}
+    if (entry.timer) {
+      try { clearTimeout(entry.timer); } catch {}
+    }
+    frameObservers.delete(normUrl);
+  }
+
+  function attachFeederObserver(normUrl, frame) {
+    if (!normUrl || !frame || typeof MutationObserver !== 'function') return;
+    let doc = null;
+    try { doc = frame.contentDocument; } catch { doc = null; }
+    if (!doc || String(doc.location?.href || '') === 'about:blank') return;
+    const root = doc.body || doc.documentElement;
+    if (!root) return;
+    const prev = frameObservers.get(normUrl);
+    if (prev && prev.root === root) return;
+    if (prev) {
+      try { prev.obs?.disconnect?.(); } catch {}
+      if (prev.timer) {
+        try { clearTimeout(prev.timer); } catch {}
+      }
+      frameObservers.delete(normUrl);
+    }
+    let timer = 0;
+    const triggerSoon = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = 0;
+        const cur = frameObservers.get(normUrl);
+        if (cur) cur.timer = 0;
+        const fk = frame.dataset?.xxsbFrame || '';
+        const base = feedBaseKey(fk);
+        const ch = base === 'twitter' ? '' : normChainSlug(frame.dataset?.xxsbChain || activeChain);
+        const fKey = fk ? cacheId(ch, fk) : '';
+        const st = frameState.get(normUrl);
+        const tabSettled = (base === 'twitter' || fk === 'track') ? (st?.phase === 'ready') : (st?.phase !== 'switching');
+        if (fKey && tabSettled && isTapFresh(fKey) && !feedMoreState.get(fKey)?.loading) {
+          return;
+        }
+        if (typeof document === 'undefined' || (!document.hidden && dock?.isConnected)) {
+          requestMainMetricsSync(false);
+          pollAll();
+        }
+      }, 24);
+      if (typeof timer?.unref === 'function') timer.unref();
+      const cur = frameObservers.get(normUrl);
+      if (cur) cur.timer = timer;
+    };
+    try {
+      const obs = new MutationObserver(() => triggerSoon());
+      obs.observe(root, { childList: true, subtree: true, characterData: true });
+      frameObservers.set(normUrl, { obs, root, timer: 0 });
+    } catch {}
+  }
+
+  function cancelPendingViewFlush() {
+    if (rafFlushId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafFlushId);
+    }
+    rafFlushId = 0;
+    if (rafFallbackTimer) {
+      clearTimeout(rafFallbackTimer);
+      rafFallbackTimer = 0;
+    }
+  }
+
+  function flushPendingViewRenders() {
+    rafFlushId = 0;
+    if (rafFallbackTimer) {
+      clearTimeout(rafFallbackTimer);
+      rafFallbackTimer = 0;
+    }
+    if (!dock || !dock.isConnected) return;
+    const colsById = new Map(getCols().map(c => [c.id, c]));
+    const zh = isZh();
+    for (const view of colViews.values()) {
+      const pending = view._pendingRender;
+      if (!pending) continue;
+      view._pendingRender = null;
+      const curCol = colsById.get(view.id);
+      if (!curCol || curCol.collapsed) continue;
+      const curFk = feedKeyForCol(curCol);
+      const curChain = resolveColChain(curCol);
+      if (curFk !== pending.feedKey) continue;
+      if (feedBaseKey(curFk) !== 'twitter' && curChain !== pending.targetChain) continue;
+      if (feedBaseKey(curFk) === 'twitter') updateXbarStat(view, pending.items.length, zh);
+      renderColumnFeed(view, curCol, pending.items, pending.emptyOverride, pending.newKeys, curChain);
+    }
+  }
+
+  function scheduleViewFlush() {
+    if (rafFlushId || rafFallbackTimer) return;
+    if (typeof requestAnimationFrame === 'function') {
+      rafFlushId = requestAnimationFrame(flushPendingViewRenders);
+    } else {
+      flushPendingViewRenders();
+    }
+  }
+
+  function stopAgeTimer() {
+    if (ageClock) {
+      clearInterval(ageClock);
+      ageClock = 0;
+    }
+  }
+
+  function ensureAgeTimer() {
+    if (typeof document !== 'undefined' && document.hidden) {
+      stopAgeTimer();
+      return;
+    }
+    if (!ageClock && typeof setInterval === 'function') {
+      ageClock = setInterval(() => {
+        if (!dock || !dock.isConnected || (typeof document !== 'undefined' && document.hidden)) {
+          if (typeof document !== 'undefined' && document.hidden) stopAgeTimer();
+          return;
+        }
+        refreshVisibleRelativeAges();
+      }, AGE_REFRESH_MS);
+    }
+  }
+
+  function stopTimer() {
+    clearInterval(clock);
+    clock = 0;
+    pollRate = 0;
+  }
+
+  function setTimer(ms) {
+    if (typeof document !== 'undefined' && document.hidden) {
+      stopTimer();
+      stopAgeTimer();
+      return;
+    }
+    ensureAgeTimer();
+    if (clock && pollRate === ms) return;
+    stopTimer();
+    pollRate = ms;
+    clock = setInterval(pollAll, ms);
+  }
+
+  function startBurstPolling(durationMs = 2500) {
+    burstUntil = Math.max(burstUntil, Date.now() + durationMs);
+    if (typeof document === 'undefined' || !document.hidden) {
+      setTimer(120);
+    }
+  }
+
+  function feedNormUrl(feedKey, chain = activeChain) {
+    const base = feedBaseKey(feedKey);
+    const feed = FEEDS[base];
+    const effCh = resolveFrameChain(feedKey, chain);
+    if (!feed || feed.localOnly) return '';
+    if (base !== 'twitter' && !effCh) return '';
+    return normalizeFeedUrl(feed.buildUrl(effCh || 'sol'));
+  }
+
+  function getFrameForFeed(feedKey, chain = activeChain) {
+    const norm = feedNormUrl(feedKey, chain);
+    return norm ? (frames.get(norm) || null) : null;
+  }
+
+  function hasFrameForFeed(feedKey, chain = activeChain) {
+    const f = getFrameForFeed(feedKey, chain);
+    return Boolean(f && (!f.parentElement || f.isConnected !== false));
+  }
+
+  function destroyFrames(preserveTwitter = false) {
+    stopTimer();
+    if (!preserveTwitter) {
+      stopAgeTimer();
+      clearPrewarmTimers();
+    }
+    cancelPendingViewFlush();
+    if (!preserveTwitter) burstUntil = 0;
+    for (const [normUrl, f] of [...frames.entries()]) {
+      if (preserveTwitter && String(f?.dataset?.xxsbFrame || '').startsWith('twitter')) continue;
+      detachFeederObserver(normUrl);
+      f.remove();
+      frames.delete(normUrl);
+      frameState.delete(normUrl);
+    }
+    if (typeof document?.querySelectorAll === 'function') {
+      for (const stray of document.querySelectorAll('iframe[data-xxsb-frame]') || []) {
+        if (preserveTwitter && String(stray?.dataset?.xxsbFrame || '').startsWith('twitter')) continue;
+        const u = normalizeFeedUrl(stray.getAttribute?.('src') || stray.src || '');
+        if (u) detachFeederObserver(u);
+        stray.remove();
+      }
+    }
+    if (!preserveTwitter) {
+      feedEmptyMsg.clear();
+      loadingFeeds.clear();
+      feedTries.clear();
+      tapFreshAt.clear();
+      for (const [k, st] of feedMoreState.entries()) {
+        st.loading = false;
+        st.phase = 'idle';
+        st.feederOffset = 0;
+        st.exhausted = false;
+        if (!memCache.get(k)?.length) feedMoreState.delete(k);
+      }
+    } else {
+      for (const fk of [...feedEmptyMsg.keys()]) if (!String(fk).includes(':twitter') && !String(fk).startsWith('twitter')) feedEmptyMsg.delete(fk);
+      for (const fk of [...loadingFeeds]) if (!String(fk).includes(':twitter') && !String(fk).startsWith('twitter')) loadingFeeds.delete(fk);
+      for (const fk of [...feedTries.keys()]) if (!String(fk).includes(':twitter') && !String(fk).startsWith('twitter')) feedTries.delete(fk);
+      for (const k of [...tapFreshAt.keys()]) if (!String(k).includes(':twitter') && !String(k).startsWith('twitter')) tapFreshAt.delete(k);
+      for (const [k, st] of feedMoreState.entries()) {
+        if (!String(k).includes(':twitter')) {
+          st.loading = false;
+          st.phase = 'idle';
+          st.feederOffset = 0;
+          st.exhausted = false;
+          if (!memCache.get(k)?.length) feedMoreState.delete(k);
+        }
+      }
+    }
+  }
+
+  function pruneUnusedFrames(cols = getCols()) {
+    const now = Date.now();
+    const visibleCols = cols.filter(c => !c.collapsed);
+    if (!visibleCols.length) {
+      for (const [normUrl, frame] of [...frames.entries()]) {
+        detachFeederObserver(normUrl);
+        frame?.remove();
+        frames.delete(normUrl);
+        frameState.delete(normUrl);
+      }
+      if (typeof document?.querySelectorAll === 'function') {
+        for (const el of document.querySelectorAll('iframe[data-xxsb-frame]') || []) el.remove();
+      }
+      return new Set();
+    }
+
+    const requiredUrls = new Set();
+    for (const c of visibleCols) {
+      const fk = feedKeyForCol(c);
+      const base = feedBaseKey(fk);
+      const feed = FEEDS[base];
+      if (!feed || feed.localOnly) continue;
+      const colChain = resolveColChain(c);
+      if (isGmgnApiManaged(fk, colChain)) continue;
+      const tKey = cacheId(colChain, fk);
+      const stMore = feedMoreState.get(tKey);
+      if (fk === 'track' && !stMore?.loading && canUseMainDocTrack(colChain)) {
+        if (isTapFresh(tKey)) {
+          if (!hasFrameForFeed(fk, resolveFrameChain(fk, colChain))) continue;
+        } else if (readTrack(document, colChain).length > 0) {
+          continue;
+        }
+      }
+      const frameChain = resolveFrameChain(fk, colChain);
+      const norm = feedNormUrl(fk, frameChain);
+      if (norm) requiredUrls.add(norm);
+    }
+
+    for (const normUrl of requiredUrls) {
+      const st = frameState.get(normUrl);
+      if (st) st.lastUsedAt = now;
+    }
+
+    const warmCandidates = [];
+    for (const [normUrl, frame] of [...frames.entries()]) {
+      if (requiredUrls.has(normUrl)) continue;
+      if (!frame || frame.isConnected === false) {
+        detachFeederObserver(normUrl);
+        frame?.remove?.();
+        frames.delete(normUrl);
+        frameState.delete(normUrl);
+        continue;
+      }
+      const wFk = frame.dataset?.xxsbFrame || '';
+      const wChain = wFk.startsWith('twitter') ? '' : (frame.dataset?.xxsbChain || activeChain);
+      if (wFk && isGmgnApiManaged(wFk, wChain)) {
+        detachFeederObserver(normUrl);
+        frame.remove();
+        frames.delete(normUrl);
+        frameState.delete(normUrl);
+        continue;
+      }
+      const st = frameState.get(normUrl);
+      const lastUsedAt = st?.lastUsedAt || st?.readyAt || st?.switchedSubAt || 0;
+      if (now - lastUsedAt > WARM_FRAME_TTL_MS) {
+        detachFeederObserver(normUrl);
+        frame.remove();
+        frames.delete(normUrl);
+        frameState.delete(normUrl);
+      } else {
+        warmCandidates.push({ normUrl, frame, lastUsedAt });
+      }
+    }
+
+    warmCandidates.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    const warmKeepUrls = new Set();
+    for (let i = 0; i < warmCandidates.length; i++) {
+      const cand = warmCandidates[i];
+      if (i < WARM_FRAME_MAX) {
+        warmKeepUrls.add(cand.normUrl);
+      } else {
+        detachFeederObserver(cand.normUrl);
+        cand.frame?.remove();
+        frames.delete(cand.normUrl);
+        frameState.delete(cand.normUrl);
+      }
+    }
+
+    if (typeof document?.querySelectorAll === 'function') {
+      const seenDomUrls = new Set();
+      for (const el of document.querySelectorAll('iframe[data-xxsb-frame]') || []) {
+        const u = normalizeFeedUrl(el.getAttribute?.('src') || el.src || '');
+        const keep = Boolean(u && (requiredUrls.has(u) || warmKeepUrls.has(u)));
+        if (!keep || seenDomUrls.has(u)) {
+          if (u && !keep) detachFeederObserver(u);
+          el.remove();
+        } else {
+          seenDomUrls.add(u);
+          if (!frames.has(u)) frames.set(u, el);
+        }
+      }
+    }
+    return requiredUrls;
+  }
+
+  function syncMonitorNativePeriod(period, targetChain = activeChain) {
+    const p = SORT_PERIODS.includes(period) ? period : '24h';
+    const effChain = normChainSlug(targetChain) || activeChain;
+    const frame = getFrameForFeed('monitor', effChain);
+    let doc = null;
+    try { doc = frame?.contentDocument || null; } catch { doc = null; }
+    if (!doc?.querySelector) return false;
+    const tagBtn = doc.querySelector(`[data-testid="filter-tag-${p}"]`);
+    if (!tagBtn || detectMonitorActivePeriod(doc) === p) return false;
+    const norm = feedNormUrl('monitor', effChain);
+    const st = norm ? frameState.get(norm) : null;
+    const now = Date.now();
+    if (st && st.lastMonPeriod === p && now - (st.lastMonPeriodAt || 0) < 1200) return false;
+    if (st) {
+      st.lastMonPeriod = p;
+      st.lastMonPeriodAt = now;
+    }
+    activateElementInDoc(tagBtn, doc);
+    requestMainMetricsSync(true);
+    return true;
+  }
+
+  function unmount() {
+    closeAllChainMenus();
+    closeAllTrDrawers();
+    clearPrewarmTimers();
+    prewarmApiLastAt = 0;
+    prewarmApiLastChain = '';
+    prewarmIframeLastAt = 0;
+    prewarmIframeLastChain = '';
+    gmgnApiInFlight.clear();
+    gmgnApiLastFetchAt.clear();
+    gmgnApiFallbackScopes.clear();
+    destroyFrames();
+    stopAgeTimer();
+    if (cacheDirty) flushMemCacheNow();
+    dock?.remove();
+    dock = null;
+    colViews.clear();
+    activeChain = '';
+  }
+
+  function ensureFrameForFeed(feedKey, force = false, targetChain = activeChain) {
+    const base = feedBaseKey(feedKey);
+    const feed = FEEDS[base];
+    const effChain = resolveFrameChain(feedKey, targetChain);
+    if (!feed || feed.localOnly || (!effChain && base !== 'twitter')) return null;
+    const targetHref = new URL(feed.buildUrl(effChain), location.origin).href;
+    const normUrl = normalizeFeedUrl(targetHref);
+    if (!normUrl) return null;
+    let frame = frames.get(normUrl);
+    if (!frame && typeof document?.querySelectorAll === 'function') {
+      for (const el of document.querySelectorAll('iframe[data-xxsb-frame]') || []) {
+        if (normalizeFeedUrl(el.getAttribute?.('src') || el.src || '') === normUrl) {
+          if (!frame) {
+            frame = el;
+            frames.set(normUrl, frame);
+          } else {
+            el.remove();
+          }
+        }
+      }
+    }
+    const tKey = cacheId(base === 'twitter' ? '' : effChain, feedKey);
+    if (force && frame) {
+      detachFeederObserver(normUrl);
+      frame.remove();
+      frames.delete(normUrl);
+      frameState.delete(normUrl);
+      feedEmptyMsg.delete(tKey);
+      frame = null;
+    }
+    const now = Date.now();
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.dataset.xxsbFrame = feedKey;
+      frame.dataset.xxsbChain = base === 'twitter' ? 'global' : effChain;
+      frame.dataset.xxsbUrl = normUrl;
+      frame.tabIndex = -1;
+      frame.setAttribute('aria-hidden', 'true');
+      frame.loading = 'eager';
+      const frameHeight = base === 'twitter' ? 3200 : 4800;
+      frame.style.cssText = 'position:fixed;left:0;top:0;width:1400px;height:' + frameHeight + 'px;border:0;pointer-events:none;opacity:0;z-index:-2147483647';
+      frame.src = targetHref;
+      frame.addEventListener?.('load', () => {
+        attachFeederObserver(normUrl, frame);
+        requestMainMetricsSync(true);
+        if (!document.hidden && dock?.isConnected) {
+          startBurstPolling(1500);
+          pollAll();
+        }
+      });
+      document.body.append(frame);
+      attachFeederObserver(normUrl, frame);
+      frames.set(normUrl, frame);
+      frameState.set(normUrl, {
+        phase: 'init', clicks: 0, clickedAt: 0, readyAt: 0, preSig: '',
+        currentSubKey: feedKey, switchedSubAt: now, lastUsedAt: now, reloadedAt: 0, chainReloads: 0
+      });
+    } else {
+      frame.dataset.xxsbFrame = feedKey;
+      frame.dataset.xxsbChain = base === 'twitter' ? 'global' : effChain;
+      frame.dataset.xxsbUrl = normUrl;
+      const st = frameState.get(normUrl);
+      if (st) st.lastUsedAt = now;
+    }
+    return frame;
+  }
+
+  function applyGmgnApiFeedResult(feedKey, targetChain, res, opts = {}) {
+    const base = feedBaseKey(feedKey);
+    const normTarget = base === 'twitter' ? '' : normChainSlug(targetChain);
+    const tKey = cacheId(normTarget, feedKey);
+    const isPrewarm = Boolean(opts?.prewarm);
+    const immediate = Boolean(opts?.immediate);
+    if (!isPrewarm && (!dock || !dock.isConnected)) {
+      loadingFeeds.delete(tKey);
+      return;
+    }
+    if (res && res.ok) {
+      loadingFeeds.delete(tKey);
+      feedTries.set(tKey, 0);
+      const rawItems = Array.isArray(res.items) ? res.items : [];
+      if (rawItems.length) {
+        feedEmptyMsg.delete(tKey);
+        if (base === 'twitter') {
+          const prev = getCache(normTarget, feedKey) || [];
+          const { items: merged, newKeys } = mergeStreamItems(prev, rawItems, cacheCapForFeed(feedKey), null);
+          saveCache(normTarget, feedKey, merged);
+          if (!isPrewarm) syncViewsForFeed(normTarget, feedKey, merged, '', newKeys, immediate);
+        } else {
+          const finalItems = filterCacheScopeItems(rawItems, normTarget, feedKey).slice(0, 60);
+          saveCache(normTarget, feedKey, finalItems);
+          if (!isPrewarm) syncViewsForFeed(normTarget, feedKey, finalItems, '', [], immediate);
+        }
+      } else if (!isPrewarm) {
+        const cached = getCache(normTarget, feedKey);
+        if (cached?.length && !opts?.force) {
+          syncViewsForFeed(normTarget, feedKey, cached, '', [], immediate);
+        } else {
+          const msg = feedKey === 'twitter_all'
+            ? (isZh() ? '「精选动态」暂无内容' : 'No tweets in "Featured" yet')
+            : '';
+          if (msg) feedEmptyMsg.set(tKey, msg);
+          syncViewsForFeed(normTarget, feedKey, [], msg, [], immediate);
+        }
+      }
+      if (!isPrewarm && dock?.isConnected) {
+        pruneUnusedFrames(getCols());
+      }
+      return;
+    }
+
+    gmgnApiFallbackScopes.add(tKey);
+    if (isPrewarm) return;
+    if (!dock || !dock.isConnected) {
+      loadingFeeds.delete(tKey);
+      return;
+    }
+    const stillActive = collectActiveTargets(getCols()).some(t => t.key === tKey);
+    if (!stillActive) {
+      loadingFeeds.delete(tKey);
+      return;
+    }
+    const frameChain = resolveFrameChain(feedKey, normTarget);
+    ensureFrameForFeed(feedKey, Boolean(opts?.force), frameChain);
+    startBurstPolling(2500);
+    pollAll();
+  }
+
+  function triggerFeedLoad(feedKey, force = false, targetChain = activeChain) {
+    const base = feedBaseKey(feedKey);
+    const feed = FEEDS[base];
+    if (!feed) return;
+    const normTarget = normChainSlug(targetChain);
+    if (!normTarget && !feed.localOnly && base !== 'twitter' && feedKey !== 'track') return;
+    const tKey = cacheId(normTarget, feedKey);
+    const scopeChain = resolveScopeChainForCache(normTarget, feedKey);
+    feedTries.set(tKey, 0);
+    loadingFeeds.add(tKey);
+    let hasCached = false;
+    if (force) {
+      gmgnApiFallbackScopes.delete(tKey);
+      gmgnApiLastFetchAt.delete(tKey);
+      feedMoreState.delete(tKey);
+      feedEmptyMsg.delete(tKey);
+      tapFreshAt.delete(tKey);
+      clearCache(normTarget, feedKey);
+      for (const col of getCols()) {
+        if (feedKeyForCol(col) !== feedKey) continue;
+        if (base !== 'twitter' && resolveColChain(col) !== normTarget) continue;
+        const view = colViews.get(col.id);
+        if (!view) continue;
+        view._pendingRender = null;
+        view.lastSig = '';
+        view.streamScope = '';
+        view.unreadCount = 0;
+        if (view.newPill) view.newPill.hidden = true;
+        view.aside.dataset.xxsbLoading = 'true';
+      }
+    } else {
+      const cached = getCache(normTarget, feedKey);
+      if (cached?.length) {
+        hasCached = true;
+        syncViewsForFeed(normTarget, feedKey, cached, '', [], true);
+      }
+    }
+
+    if (feed.localOnly) {
+      const live = filterCacheScopeItems(feed.read(document, normTarget), normTarget, feedKey);
+      loadingFeeds.delete(tKey);
+      if (live.length) {
+        feedEmptyMsg.delete(tKey);
+        saveCache(normTarget, feedKey, live);
+        syncViewsForFeed(normTarget, feedKey, live, '', [], true);
+      } else {
+        const cached = getCache(normTarget, feedKey);
+        if (cached?.length) {
+          syncViewsForFeed(normTarget, feedKey, cached, '', [], true);
+        } else {
+          const msg = isZh() ? '暂无最近浏览记录' : 'No recent tokens yet';
+          feedEmptyMsg.set(tKey, msg);
+          syncViewsForFeed(normTarget, feedKey, [], msg, [], true);
+        }
+      }
+      startBurstPolling(2500);
+      return;
+    }
+
+    if (feedKey === 'track' && !force && !isTapFresh(tKey) && canUseMainDocTrack(normTarget)) {
+      const live = filterCacheScopeItems(readTrack(document, normTarget), normTarget, feedKey);
+      if (live.length) {
+        const prev = getCache(normTarget, feedKey) || [];
+        const { items: merged, newKeys } = mergeStreamItems(prev, live, cacheCapForFeed(feedKey), scopeChain ? { chain: scopeChain } : null);
+        saveCache(normTarget, feedKey, merged);
+        loadingFeeds.delete(tKey);
+        syncViewsForFeed(normTarget, feedKey, merged, '', newKeys, true);
+        if (!clock) setTimer(1600);
+        return;
+      }
+    }
+
+    if (feedKey !== 'track' && !force && !isTapFresh(tKey) && canUseMainDocFeed(feedKey, normTarget)) {
+      const live = filterCacheScopeItems(feed.read(document, normTarget || activeChain), normTarget, feedKey);
+      if (live.length) {
+        let finalItems = live;
+        let newKeys = [];
+        if (base === 'twitter') {
+          const prev = getCache(normTarget, feedKey) || [];
+          const merged = mergeStreamItems(prev, live, cacheCapForFeed(feedKey), null);
+          finalItems = merged.items;
+          newKeys = merged.newKeys;
+        } else {
+          finalItems = live.slice(0, base === 'monitor' ? 48 : 60);
+        }
+        saveCache(normTarget, feedKey, finalItems);
+        loadingFeeds.delete(tKey);
+        syncViewsForFeed(normTarget, feedKey, finalItems, '', newKeys, true);
+        if (!clock) setTimer(1600);
+        return;
+      }
+    }
+
+    if (isGmgnApiManaged(feedKey, normTarget)) {
+      if (!force && !hasCached) {
+        syncViewsForFeed(normTarget, feedKey, [], '', [], true);
+      }
+      fetchGmgnFeedViaApi(feedKey, normTarget, { force }).then(res => {
+        applyGmgnApiFeedResult(feedKey, normTarget, res, { force, immediate: true });
+      }).catch(() => {
+        applyGmgnApiFeedResult(feedKey, normTarget, { ok: false, fallback: true, reason: 'exception' }, { force, immediate: true });
+      });
+      if (!clock) setTimer(1600);
+      return;
+    }
+
+    if (!force && !hasCached) {
+      syncViewsForFeed(normTarget, feedKey, [], '', [], true);
+    }
+
+    const frameChain = resolveFrameChain(feedKey, normTarget);
+    ensureFrameForFeed(feedKey, force, frameChain);
+    startBurstPolling(2500);
+    pollAll();
+  }
+
+  function syncViewsForFeed(targetChain, feedKey, items, emptyOverride = '', newKeys = [], immediate = false) {
+    const cols = getCols();
+    const zh = isZh();
+    const isTw = feedBaseKey(feedKey) === 'twitter';
+    const normTarget = normChainSlug(targetChain);
+    const tKey = cacheId(normTarget, feedKey);
+    const isLoading = loadingFeeds.has(tKey);
+    let queued = false;
+    for (const col of cols) {
+      if (col.collapsed || feedKeyForCol(col) !== feedKey) continue;
+      if (!isTw && resolveColChain(col) !== normTarget) continue;
+      const view = colViews.get(col.id);
+      if (!view) continue;
+      if (isLoading) view.aside.dataset.xxsbLoading = 'true';
+      else view.aside.removeAttribute('data-xxsb-loading');
+      if (immediate) {
+        view._pendingRender = null;
+        if (isTw) updateXbarStat(view, items.length, zh);
+        renderColumnFeed(view, col, items, emptyOverride, newKeys, normTarget);
+      } else {
+        view._pendingRender = { feedKey, targetChain: normTarget, items, emptyOverride, newKeys };
+        queued = true;
+      }
+    }
+    if (queued) scheduleViewFlush();
+  }
+
+  function collectActiveTargets(cols = getCols()) {
+    const map = new Map();
+    for (const c of cols) {
+      if (c.collapsed) continue;
+      const fk = feedKeyForCol(c);
+      const base = feedBaseKey(fk);
+      const targetChain = resolveColChain(c);
+      const key = cacheId(targetChain, fk);
+      if (!map.has(key)) {
+        map.set(key, { key, feedKey: fk, base, targetChain });
+      }
+    }
+    return [...map.values()];
+  }
+
+  function resolveTabScope(doc, tab, fallbackScope) {
+    if (fallbackScope) return fallbackScope;
+    const panelId = tab?.getAttribute?.('aria-controls');
+    if (panelId) {
+      try {
+        const panel = doc.getElementById?.(panelId);
+        if (panel && isNodeVisible(panel)) {
+          const inHeader = panel.closest?.('[data-sentry-component="XSniperHeaderTab"], [data-sentry-component="FloatWindowHeader"], [data-sentry-component="XSniperHeaderView"]');
+          const hasFeedOrEmpty = Boolean(panel.querySelector?.('[data-sentry-component="XItemCard"], [data-sentry-component="XItemCardComponent"], [data-sentry-component="XNoFollowView"], [data-sentry-component="EmptyMessageView"], [data-testid="virtuoso-item-list"], article, [role="article"], [data-recycler-key]'));
+          const hasText = Boolean(compact(panel.textContent));
+          if (!inHeader && (hasFeedOrEmpty || hasText)) return panel;
+        }
+      } catch {}
+    }
+    return getXRoot(doc) || doc;
+  }
+
+  function cardsSignature(root, readFn, chain) {
+    const sample = readFn(root, chain).slice(0, 6);
+    return sample.map(it => (it.handle || '') + '|' + (it.body || '').slice(0, 40) + '|' + (it.ago || '')).join('\n');
+  }
+
+  function isDocStillLoading(scope) {
+    if (!scope) return true;
+    const rs = scope.readyState;
+    if (rs && rs !== 'complete' && rs !== 'interactive') return true;
+    const root = scope.querySelector?.('main') || scope.body || scope;
+    if (!root?.querySelectorAll) return false;
+    for (const el of root.querySelectorAll('[aria-busy="true"], .ant-spin-spinning, .g-loading, [data-testid*="loading" i], [data-sentry-component*="Skeleton" i], [data-sentry-component*="Loading" i]') || []) {
+      if (isNodeVisible(el)) return true;
+    }
+    return false;
+  }
+
+  function hasExplicitEmptyState(scope) {
+    const xRoot = getXRoot(scope);
+    const root = xRoot || scope?.querySelector?.('main') || scope?.body || scope;
+    for (const emptyEl of root?.querySelectorAll?.('[data-sentry-component="XNoFollowView"], [data-sentry-component="EmptyMessageView"]') || []) {
+      if (isNodeVisible(emptyEl)) return true;
+    }
+    for (const el of root?.querySelectorAll?.('div, p, span') || []) {
+      if (!isNodeVisible(el)) continue;
+      const t = compact(el.innerText || el.textContent);
+      if (t.length > 0 && t.length <= 64 && /^(?:暂无数据|暂无动态|暂无关注|暂无内容|未关注|请先登录|登录后查看|No\s*data|No\s*tweets|Empty|Nothing\s*here)/i.test(t)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hasWatchlistEmptyState(scope) {
+    const root = scope?.querySelector?.('main') || scope?.body || scope;
+    if (!root) return false;
+    const wlNodes = [...(root.querySelectorAll?.('[data-sentry-component="NewWatchlist"]') || [])];
+    if (root.matches?.('[data-sentry-component="NewWatchlist"]')) wlNodes.unshift(root);
+    for (const wl of wlNodes) {
+      if (!isNodeVisible(wl)) continue;
+      if (wl.querySelector?.('a[href*="/token/"]')) continue;
+      const t = compact(wl.innerText || wl.textContent);
+      if (/(?:暂无数据|暂无收藏|暂无内容|No\s*data|No\s*watchlisted|Empty)/i.test(t)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isFavConfirmedEmpty(scope, tries = 0, doc = null) {
+    const checkDoc = doc || scope;
+    if (checkDoc?.readyState && checkDoc.readyState !== 'complete') return false;
+    if (isDocStillLoading(checkDoc) || isDocStillLoading(scope)) return false;
+    const n = Number(tries) || 0;
+    if (n >= 2 && hasWatchlistEmptyState(scope || checkDoc)) return true;
+    if (n < 4) return false;
+    return hasExplicitEmptyState(scope || checkDoc);
+  }
+
+  function resolveTwitterScopeQuick(doc, feedKey) {
+    const ctl = findXTrackerControl(doc);
+    if (feedKey === 'twitter_mine') {
+      const targetPairs = ctl.pairs.filter(p => p.mineTab);
+      return resolveTabScope(doc, targetPairs[0]?.mineTab, ctl.mineScope);
+    }
+    if (feedKey === 'twitter_rec') {
+      const targetPairs = ctl.pairs.filter(p => p.recTab);
+      return resolveTabScope(doc, targetPairs[0]?.recTab, null);
+    }
+    const allPairs = ctl.pairs.filter(p => p.allTab);
+    return resolveTabScope(doc, allPairs[0]?.allTab, ctl.allScope);
+  }
+
+  function tryScrollFeederForMore(frame, feedKey, targetChain, stMore, resolvedScope = null) {
+    if (!frame || !stMore) return false;
+    const base = feedBaseKey(feedKey);
+    const feed = FEEDS[base];
+    if (!feed || feed.localOnly) return false;
+    let doc = null;
+    try { doc = frame.contentDocument; } catch { doc = null; }
+    const readyLoc = doc && doc.location && doc.location.pathname === feed.path && feed.matchQuery(doc.location.search || '');
+    if (!readyLoc) return false;
+
+    const frameChain = resolveFrameChain(feedKey, targetChain);
+    const normUrl = feedNormUrl(feedKey, frameChain);
+    const st = normUrl ? frameState.get(normUrl) : null;
+    if (feedKey === 'track' && st && st.phase !== 'ready') return false;
+    if (base === 'twitter' && (!st || st.phase !== 'ready' || (st.currentSubKey && st.currentSubKey !== feedKey))) return false;
+
+    const scopeRoot = resolvedScope || (base === 'twitter' ? (resolveTwitterScopeQuick(doc, feedKey) || doc) : doc);
+    const scroller = findFeedScroller(doc, scopeRoot);
+    if (!scroller) {
+      if (Date.now() - (stMore.startedAt || 0) < 1500) return false;
+      stMore.preScrollHeight = 0;
+      stMore.targetTop = 0;
+      stMore.scrolledAt = Date.now();
+      stMore.readAttempts = 0;
+      stMore.phase = 'waiting_rows';
+      return true;
+    }
+
+    stMore.preScrollHeight = Number(scroller.scrollHeight) || 0;
+    const res = scrollFeederStep(scroller, 0.9, stMore.feederOffset || 0);
+    stMore.targetTop = res.targetTop;
+    stMore.scrolledAt = Date.now();
+    stMore.readAttempts = 0;
+    stMore.phase = 'waiting_rows';
+    startBurstPolling(2000);
+    return true;
+  }
+
+  function requestFeedLoadMore(col, view = null) {
+    if (!col) return false;
+    const fk = feedKeyForCol(col);
+    const base = feedBaseKey(fk);
+    const feed = FEEDS[base];
+    if (!feed || feed.localOnly) return false;
+    const normTarget = resolveColChain(col);
+    if (!normTarget && base !== 'twitter' && fk !== 'track') return false;
+    const tKey = cacheId(normTarget, fk);
+    const stMore = getFeedMoreState(tKey);
+    if (stMore.loading || stMore.exhausted) return false;
+
+    const curItems = getCache(normTarget, fk) || [];
+    const maxCap = cacheCapForFeed(fk, true);
+    if (curItems.length >= maxCap) {
+      stMore.exhausted = true;
+      syncMoreFooterForTarget(normTarget, fk);
+      return false;
+    }
+
+    if (isGmgnApiManaged(fk, normTarget)) {
+      stMore.exhausted = true;
+      if (view) syncMoreFooter(view, col);
+      else syncMoreFooterForTarget(normTarget, fk);
+      return false;
+    }
+
+    stMore.loading = true;
+    stMore.phase = 'need_scroll';
+    stMore.readAttempts = 0;
+    stMore.startedAt = Date.now();
+    if (view) syncMoreFooter(view, col);
+    else syncMoreFooterForTarget(normTarget, fk);
+
+    const frameChain = resolveFrameChain(fk, normTarget);
+    const frame = ensureFrameForFeed(fk, false, frameChain);
+    tryScrollFeederForMore(frame, fk, normTarget, stMore);
+    startBurstPolling(2000);
+    return true;
+  }
+
+  function pollAll() {
+    if (document.hidden || !dock || !dock.isConnected) {
+      if (document.hidden) {
+        stopTimer();
+        stopAgeTimer();
+      }
+      return;
+    }
+    const routeChain = matchTokenPath(location.pathname);
+    if (routeChain && activeChain && routeChain !== activeChain) {
+      globalThis.xxSidebarSync(true, currentLang, currentOpts);
+      return;
+    }
+    const cols = getCols();
+    const visibleCols = cols.filter(c => !c.collapsed);
+    const activeTargets = collectActiveTargets(cols);
+    if (!activeTargets.length) {
+      destroyFrames();
+      return;
+    }
+
+    pruneUnusedFrames(cols);
+    requestMainMetricsSync(false);
+    const activeNormUrls = new Set();
+    for (const t of activeTargets) {
+      if (isGmgnApiManaged(t.feedKey, t.targetChain)) continue;
+      const fChain = resolveFrameChain(t.feedKey, t.targetChain);
+      const u = feedNormUrl(t.feedKey, fChain);
+      if (u) activeNormUrls.add(u);
+    }
+
+    const activeTwitterSubs = activeTargets.filter(t => t.base === 'twitter').map(t => t.feedKey);
+    const zh = isZh();
+    let stillLoading = false;
+
+    for (const target of activeTargets) {
+      try {
+      const { key: tKey, feedKey, base, targetChain } = target;
+      const feed = FEEDS[base];
+      if (!feed) continue;
+      const scopeChain = resolveScopeChainForCache(targetChain, feedKey);
+
+      if (feed.localOnly) {
+        const live = filterCacheScopeItems(feed.read(document, targetChain), targetChain, feedKey);
+        feedTries.set(tKey, 0);
+        loadingFeeds.delete(tKey);
+        if (live.length) {
+          feedEmptyMsg.delete(tKey);
+          saveCache(targetChain, feedKey, live);
+          syncViewsForFeed(targetChain, feedKey, live);
+        } else {
+          const cached = getCache(targetChain, feedKey);
+          if (cached?.length) {
+            syncViewsForFeed(targetChain, feedKey, cached);
+          } else {
+            const msg = zh ? '暂无最近浏览记录' : 'No recent tokens yet';
+            feedEmptyMsg.set(tKey, msg);
+            syncViewsForFeed(targetChain, feedKey, [], msg);
+          }
+        }
+        continue;
+      }
+
+      const stMore = feedMoreState.get(tKey);
+      if (feedKey === 'track' && !stMore?.loading && canUseMainDocTrack(targetChain)) {
+        if (isTapFresh(tKey)) {
+          if (!hasFrameForFeed(feedKey, resolveFrameChain(feedKey, targetChain))) {
+            feedTries.set(tKey, 0);
+            loadingFeeds.delete(tKey);
+            continue;
+          }
+        } else {
+          const live = filterCacheScopeItems(readTrack(document, targetChain), targetChain, feedKey);
+          if (live.length) {
+            feedTries.set(tKey, 0);
+            loadingFeeds.delete(tKey);
+            const prev = getCache(targetChain, feedKey) || [];
+            const { items: merged, newKeys } = mergeStreamItems(prev, live, cacheCapForFeed(feedKey), scopeChain ? { chain: scopeChain } : null);
+            saveCache(targetChain, feedKey, merged);
+            syncViewsForFeed(targetChain, feedKey, merged, '', newKeys);
+            continue;
+          }
+        }
+      }
+
+      if (feedKey !== 'track' && !stMore?.loading && canUseMainDocFeed(feedKey, targetChain)) {
+        if (isTapFresh(tKey)) {
+          feedTries.set(tKey, 0);
+          loadingFeeds.delete(tKey);
+          continue;
+        }
+        const live = filterCacheScopeItems(feed.read(document, targetChain || activeChain), targetChain, feedKey);
+        if (live.length) {
+          feedTries.set(tKey, 0);
+          loadingFeeds.delete(tKey);
+          let finalItems = live;
+          let newKeys = [];
+          if (base === 'twitter') {
+            const prev = getCache(targetChain, feedKey) || [];
+            const merged = mergeStreamItems(prev, live, cacheCapForFeed(feedKey), null);
+            finalItems = merged.items;
+            newKeys = merged.newKeys;
+          } else {
+            finalItems = live.slice(0, base === 'monitor' ? 48 : 60);
+          }
+          saveCache(targetChain, feedKey, finalItems);
+          syncViewsForFeed(targetChain, feedKey, finalItems, '', newKeys);
+          continue;
+        }
+      }
+
+      if (isGmgnApiManaged(feedKey, targetChain)) {
+        if (feedKey === 'twitter_all' && isTapFresh(tKey)) {
+          feedTries.set(tKey, 0);
+          loadingFeeds.delete(tKey);
+          continue;
+        }
+        const refreshMs = GMGN_API_REFRESH_MS[feedKey] || 8000;
+        const lastAt = gmgnApiLastFetchAt.get(tKey) || 0;
+        const nowMs = Date.now();
+        if (!gmgnApiInFlight.has(tKey) && (lastAt === 0 || nowMs - lastAt >= refreshMs)) {
+          fetchGmgnFeedViaApi(feedKey, targetChain, {}).then(res => {
+            applyGmgnApiFeedResult(feedKey, targetChain, res, { force: false, immediate: false });
+          }).catch(() => {
+            applyGmgnApiFeedResult(feedKey, targetChain, { ok: false, fallback: true, reason: 'exception' }, { force: false, immediate: false });
+          });
+        }
+        if (loadingFeeds.has(tKey) && gmgnApiInFlight.has(tKey)) stillLoading = true;
+        continue;
+      }
+
+      const frameChain = resolveFrameChain(feedKey, targetChain);
+      const normUrl = feedNormUrl(feedKey, frameChain);
+      const frame = (normUrl && frames.get(normUrl)) || ensureFrameForFeed(feedKey, false, frameChain);
+      let doc = null;
+      try { doc = frame && frame.contentDocument; } catch { doc = null; }
+
+      if (base === 'twitter' && doc?.location?.pathname === '/follow' && !feed.matchQuery(doc.location.search || '') && (!doc.readyState || doc.readyState === 'complete')) {
+        frame.src = new URL(feed.buildUrl(frameChain), location.origin).href;
+        if (normUrl) {
+          frameState.set(normUrl, {
+            phase: 'init', clicks: 0, clickedAt: 0, readyAt: 0, preSig: '',
+            currentSubKey: feedKey, switchedSubAt: Date.now(), lastUsedAt: Date.now(), reloadedAt: Date.now(), chainReloads: 0
+          });
+        }
+        feedTries.set(tKey, 0);
+        stillLoading = true;
+        continue;
+      }
+
+      let docChain = '';
+      if (doc?.location?.search) {
+        try {
+          docChain = normChainSlug(new URLSearchParams(doc.location.search).get('chain') || '');
+        } catch {}
+      }
+      const stCur = normUrl ? frameState.get(normUrl) : null;
+      if (docChain && docChain === frameChain && stCur) stCur.chainReloads = 0;
+      const allowAllRedirectFallback = Boolean(frameChain === 'all' && stCur && (stCur.chainReloads || 0) >= 1);
+      const chainMismatch = Boolean(base !== 'twitter' && frameChain && docChain && docChain !== frameChain && !allowAllRedirectFallback);
+      if (chainMismatch) {
+        if ((!doc.readyState || doc.readyState === 'complete') && (!stCur || Date.now() - (stCur.reloadedAt || 0) > 2000)) {
+          frame.src = new URL(feed.buildUrl(frameChain), location.origin).href;
+          if (stCur) {
+            stCur.reloadedAt = Date.now();
+            stCur.chainReloads = (stCur.chainReloads || 0) + 1;
+          }
+        }
+        feedTries.set(tKey, 0);
+        stillLoading = true;
+        continue;
+      }
+
+      const readyLoc = doc && doc.location && doc.location.pathname === feed.path && feed.matchQuery(doc.location.search || '');
+      if (!readyLoc) {
+        if (isTapFresh(tKey) && !stMore?.loading) {
+          feedTries.set(tKey, 0);
+          loadingFeeds.delete(tKey);
+          continue;
+        }
+        const n = (feedTries.get(tKey) || 0) + 1;
+        feedTries.set(tKey, n);
+        if (n <= 40) { stillLoading = true; continue; }
+        loadingFeeds.delete(tKey);
+        if (stMore?.loading) {
+          stMore.loading = false;
+          stMore.phase = 'idle';
+        }
+        const cachedWait = getCache(targetChain, feedKey);
+        if (cachedWait?.length) syncViewsForFeed(targetChain, feedKey, cachedWait);
+        else syncViewsForFeed(targetChain, feedKey, []);
+        continue;
+      }
+      if (normUrl) attachFeederObserver(normUrl, frame);
+
+      let st = normUrl ? frameState.get(normUrl) : null;
+      if (!st) {
+        st = {
+          phase: 'init', clicks: 0, clickedAt: 0, readyAt: 0, preSig: '',
+          currentSubKey: feedKey, switchedSubAt: Date.now(), lastUsedAt: Date.now(), reloadedAt: 0, chainReloads: 0
+        };
+        if (normUrl) frameState.set(normUrl, st);
+      } else {
+        st.lastUsedAt = Date.now();
+      }
+
+      if (base === 'twitter' && st.currentSubKey && st.currentSubKey !== feedKey) {
+        if (activeTwitterSubs.length > 1 && Date.now() - (st.switchedSubAt || 0) < 2800) {
+          continue;
+        }
+        st.phase = 'init';
+        st.clicks = 0;
+        st.clickedAt = 0;
+        st.preSig = '';
+        st.currentSubKey = feedKey;
+        st.switchedSubAt = Date.now();
+        if (frame?.dataset) frame.dataset.xxsbFrame = feedKey;
+        feedTries.set(tKey, 0);
+      } else if (base === 'twitter' && !st.currentSubKey) {
+        st.currentSubKey = feedKey;
+        if (frame?.dataset) frame.dataset.xxsbFrame = feedKey;
+      }
+
+      if (st.phase === 'failed') {
+        loadingFeeds.delete(tKey);
+        continue;
+      }
+
+      if (base === 'monitor') {
+        const monCol = visibleCols.find(c => c.active === 'monitor' && resolveColChain(c) === targetChain);
+        if (monCol) {
+          const wantedPeriod = cleanColTokSort(monCol.tokSort).period;
+          syncMonitorNativePeriod(wantedPeriod, targetChain);
+        }
+      }
+
+      if (feedKey === 'track' && st.phase !== 'ready') {
+        const native = [...(doc.querySelectorAll?.('[role=tab]') || [])].find(b => /-tab-tracking$/.test(b.id || '') || /^(追踪|Tracking)$/i.test(compact(b.textContent)));
+        if (native) {
+          st.phase = 'ready';
+          st.readyAt = Date.now();
+          if (native.getAttribute('aria-selected') !== 'true') {
+            activateElementInDoc(native, doc);
+            stillLoading = true;
+            continue;
+          }
+        } else if (doc.querySelector?.('a[data-sentry-component=TrackerListItem], a:has([data-testid="follow-tracking-row-maker"])')) {
+          st.phase = 'ready';
+          st.readyAt = Date.now();
+        } else {
+          const n = (feedTries.get(tKey) || 0) + 1;
+          feedTries.set(tKey, n);
+          if (n <= 24) { stillLoading = true; continue; }
+          st.phase = 'ready';
+          st.readyAt = Date.now();
+        }
+      }
+
+      let scopeRoot = doc;
+      if (base === 'twitter') {
+        dismissFramePopups(doc);
+        const ctl = findXTrackerControl(doc);
+        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+
+        if (feedKey === 'twitter_mine' || feedKey === 'twitter_rec') {
+          const isMine = feedKey === 'twitter_mine';
+          const tabProp = isMine ? 'mineTab' : 'recTab';
+          const otherProps = isMine ? ['allTab', 'recTab'] : ['allTab', 'mineTab'];
+          const scopeOverride = isMine ? ctl.mineScope : null;
+          const targetPairs = ctl.pairs.filter(p => p[tabProp]);
+          const hasTarget = Boolean(scopeOverride || targetPairs.length);
+          const othersFor = p => otherProps.map(k => p[k]).filter(Boolean);
+
+          if (st.phase === 'init') {
+            if (!hasTarget) {
+              const n = (feedTries.get(tKey) || 0) + 1;
+              feedTries.set(tKey, n);
+              if (n <= 48) { stillLoading = true; continue; }
+              st.phase = 'failed';
+              loadingFeeds.delete(tKey);
+              clearCache(targetChain, feedKey);
+              const msg = isMine
+                ? (zh ? '未定位到 GMGN「我的关注」标签（请确认已登录 GMGN，或点上方「配置账号 ↗」检查）' : 'GMGN "Following/Mine" tab not found (check login or click Setup ↗)')
+                : (zh ? '未定位到 GMGN「推荐」标签（请点上方「配置账号 ↗」检查）' : 'GMGN "Recommended" tab not found (click Setup ↗)');
+              feedEmptyMsg.set(tKey, msg);
+              syncViewsForFeed(targetChain, feedKey, [], msg);
+              continue;
+            }
+            if (scopeOverride) {
+              st.phase = 'ready';
+              st.readyAt = Date.now();
+            } else {
+              const allActive = targetPairs.every(p => isXTabActive(p[tabProp], othersFor(p), win) === true);
+              if (allActive) {
+                st.phase = 'ready';
+                st.readyAt = Date.now();
+              } else {
+                st.preSig = cardsSignature(doc, feed.read, frameChain);
+                for (const p of targetPairs) {
+                  if (isXTabActive(p[tabProp], othersFor(p), win) !== true) activateElementInDoc(p[tabProp], doc);
+                }
+                st.phase = 'switching';
+                st.clicks = 1;
+                st.clickedAt = Date.now();
+                stillLoading = true;
+                continue;
+              }
+            }
+          }
+
+          if (st.phase === 'switching') {
+            const elapsed = Date.now() - st.clickedAt;
+            if (elapsed < 500) { stillLoading = true; continue; }
+            const candidateScope = resolveTabScope(doc, targetPairs[0]?.[tabProp], scopeOverride);
+            const anyActive = targetPairs.some(p => isXTabActive(p[tabProp], othersFor(p), win) === true);
+            const allFalse = targetPairs.length > 0 && targetPairs.every(p => isXTabActive(p[tabProp], othersFor(p), win) === false);
+            const curSig = cardsSignature(candidateScope, feed.read, frameChain);
+
+            if (allFalse) {
+              if (elapsed < 750) { stillLoading = true; continue; }
+              if (st.clicks < 5) {
+                for (const p of targetPairs) {
+                  if (isXTabActive(p[tabProp], othersFor(p), win) !== true) activateElementInDoc(p[tabProp], doc);
+                }
+                st.clicks += 1;
+                st.clickedAt = Date.now();
+                stillLoading = true;
+                continue;
+              }
+              st.phase = 'failed';
+              loadingFeeds.delete(tKey);
+              clearCache(targetChain, feedKey);
+              const msg = isMine
+                ? (zh ? '无法切换到 GMGN「我的关注」（可能需要先登录 GMGN，点右上「配置账号 ↗」查看）' : 'Could not switch to "Following/Mine" (GMGN login may be required — click Setup ↗)')
+                : (zh ? '无法切换到 GMGN「推荐」标签（请点右上「配置账号 ↗」查看）' : 'Could not switch to "Recommended" tab (click Setup ↗)');
+              feedEmptyMsg.set(tKey, msg);
+              syncViewsForFeed(targetChain, feedKey, [], msg);
+              continue;
+            }
+
+            if (st.preSig && curSig === st.preSig && !anyActive && elapsed < 2500) {
+              stillLoading = true;
+              continue;
+            }
+
+            st.phase = 'ready';
+            st.readyAt = Date.now();
+            feedTries.set(tKey, 0);
+          }
+
+          scopeRoot = resolveTabScope(doc, targetPairs[0]?.[tabProp], scopeOverride);
+        } else {
+          const allPairs = ctl.pairs.filter(p => p.allTab);
+          if (st.phase === 'init') {
+            if (ctl.allScope) {
+              st.phase = 'ready';
+              st.readyAt = Date.now();
+            } else if (allPairs.some(p => isXTabActive(p.allTab, [p.mineTab, p.recTab], win) !== null)) {
+              const allActive = allPairs.every(p => isXTabActive(p.allTab, [p.mineTab, p.recTab], win) === true);
+              if (allActive) {
+                st.phase = 'ready';
+                st.readyAt = Date.now();
+              } else {
+                st.preSig = cardsSignature(doc, feed.read, frameChain);
+                for (const p of allPairs) {
+                  if (isXTabActive(p.allTab, [p.mineTab, p.recTab], win) !== true) activateElementInDoc(p.allTab, doc);
+                }
+                st.phase = 'switching';
+                st.clicks = 1;
+                st.clickedAt = Date.now();
+                stillLoading = true;
+                continue;
+              }
+            } else {
+              const n = (feedTries.get(tKey) || 0) + 1;
+              feedTries.set(tKey, n);
+              if (!ctl.pairs.length && n <= 16) { stillLoading = true; continue; }
+              st.phase = 'ready';
+              st.readyAt = Date.now();
+            }
+          }
+
+          if (st.phase === 'switching') {
+            const elapsed = Date.now() - st.clickedAt;
+            if (elapsed < 500) { stillLoading = true; continue; }
+            const allInactive = allPairs.length > 0 && allPairs.every(p => isXTabActive(p.allTab, [p.mineTab, p.recTab], win) === false);
+            if (allInactive) {
+              if (elapsed < 750) { stillLoading = true; continue; }
+              if (st.clicks < 4) {
+                for (const p of allPairs) {
+                  if (isXTabActive(p.allTab, [p.mineTab, p.recTab], win) !== true) activateElementInDoc(p.allTab, doc);
+                }
+                st.clicks += 1;
+                st.clickedAt = Date.now();
+                stillLoading = true;
+                continue;
+              }
+              st.phase = 'failed';
+              loadingFeeds.delete(tKey);
+              clearCache(targetChain, feedKey);
+              const msg = zh
+                ? '无法切换到 GMGN「精选动态」标签（请点右上「配置账号 ↗」查看）'
+                : 'Could not switch to GMGN "Featured" tab (click Setup ↗)';
+              feedEmptyMsg.set(tKey, msg);
+              syncViewsForFeed(targetChain, feedKey, [], msg);
+              continue;
+            }
+            st.phase = 'ready';
+            st.readyAt = Date.now();
+            feedTries.set(tKey, 0);
+          }
+
+          scopeRoot = resolveTabScope(doc, allPairs[0]?.allTab, ctl.allScope);
+        }
+      }
+
+      if (stMore?.loading && Date.now() - (stMore.startedAt || 0) > 12000) {
+        const timeoutScroller = findFeedScroller(doc, scopeRoot);
+        if (timeoutScroller) resetFeederScrollTop(timeoutScroller);
+        stMore.loading = false;
+        stMore.phase = 'idle';
+        syncMoreFooterForTarget(targetChain, feedKey);
+      }
+
+      if (stMore?.loading && stMore.phase === 'need_scroll') {
+        tryScrollFeederForMore(frame, feedKey, targetChain, stMore, scopeRoot);
+        stillLoading = true;
+        continue;
+      }
+
+      if (stMore?.loading && stMore.phase === 'waiting_rows') {
+        const expandedCap = cacheCapForFeed(feedKey, true);
+        const olderCand = filterCacheScopeItems(feed.read(scopeRoot, targetChain, expandedCap), targetChain, feedKey);
+        const prev = getCache(targetChain, feedKey) || [];
+        const { items: merged, addedCount } = mergeOlderItems(prev, olderCand, expandedCap, scopeChain ? { chain: scopeChain } : null);
+        const scroller = findFeedScroller(doc, scopeRoot);
+        const curScrollH = Number(scroller?.scrollHeight) || 0;
+        if (addedCount > 0) {
+          stMore.hasMoreLoaded = true;
+          stMore.noGrowthCount = 0;
+          stMore.feederOffset = Math.max(stMore.feederOffset || 0, Number(scroller?.scrollTop) || stMore.targetTop || 0);
+          if (merged.length >= expandedCap) stMore.exhausted = true;
+          if (scroller) resetFeederScrollTop(scroller);
+          stMore.loading = false;
+          stMore.phase = 'idle';
+          feedTries.set(tKey, 0);
+          loadingFeeds.delete(tKey);
+          feedEmptyMsg.delete(tKey);
+          saveCache(targetChain, feedKey, merged, true);
+          syncViewsForFeed(targetChain, feedKey, merged, '', []);
+          continue;
+        }
+        stMore.readAttempts = (stMore.readAttempts || 0) + 1;
+        if (curScrollH > (stMore.preScrollHeight || 0) + 8 && stMore.readAttempts < 8) {
+          stMore.preScrollHeight = curScrollH;
+          if (scroller) {
+            const nextStep = scrollFeederStep(scroller, 0.9, stMore.targetTop || stMore.feederOffset || 0);
+            stMore.targetTop = nextStep.targetTop;
+          }
+          stillLoading = true;
+          continue;
+        }
+        if (stMore.readAttempts < 6 && Date.now() - (stMore.scrolledAt || 0) < 900) {
+          stillLoading = true;
+          continue;
+        }
+        const maxScroll = scroller ? Math.max(0, curScrollH - (Number(scroller.clientHeight) || 0)) : 0;
+        const atFeederBottom = !scroller
+          || maxScroll <= 4
+          || (stMore.targetTop >= maxScroll - 4 && curScrollH <= (stMore.preScrollHeight || 0) + 8);
+        stMore.feederOffset = Math.max(stMore.feederOffset || 0, stMore.targetTop || 0);
+        if (scroller) resetFeederScrollTop(scroller);
+        if (atFeederBottom || stMore.noGrowthCount >= 1) stMore.exhausted = true;
+        else stMore.noGrowthCount = (stMore.noGrowthCount || 0) + 1;
+        stMore.loading = false;
+        stMore.phase = 'idle';
+        syncMoreFooterForTarget(targetChain, feedKey);
+        continue;
+      }
+
+      if (!stMore?.loading && isTapFresh(tKey)) {
+        feedTries.set(tKey, 0);
+        loadingFeeds.delete(tKey);
+        continue;
+      }
+
+      const items = filterCacheScopeItems(
+        stMore?.hasMoreLoaded
+          ? feed.read(scopeRoot, targetChain, cacheCapForFeed(feedKey, true))
+          : feed.read(scopeRoot, targetChain),
+        targetChain,
+        feedKey
+      );
+      if (items.length) {
+        feedTries.set(tKey, 0);
+        loadingFeeds.delete(tKey);
+        feedEmptyMsg.delete(tKey);
+        const isStream = base === 'twitter' || feedKey === 'track';
+        let finalItems = items;
+        let newKeys = [];
+        if (isStream) {
+          const prev = getCache(targetChain, feedKey) || [];
+          const res = mergeStreamItems(prev, items, cacheCapForFeed(feedKey), scopeChain ? { chain: scopeChain } : null);
+          finalItems = res.items;
+          newKeys = res.newKeys;
+        } else if (stMore?.hasMoreLoaded) {
+          const prev = getCache(targetChain, feedKey) || [];
+          finalItems = mergeOlderItems(items, prev, cacheCapForFeed(feedKey, true), scopeChain ? { chain: scopeChain } : null).items;
+        }
+        saveCache(targetChain, feedKey, finalItems, Boolean(stMore?.hasMoreLoaded));
+        syncViewsForFeed(targetChain, feedKey, finalItems, '', newKeys);
+      } else {
+        const n = (feedTries.get(tKey) || 0) + 1;
+        feedTries.set(tKey, n);
+        const explicitEmpty = base === 'twitter' && hasExplicitEmptyState(scopeRoot);
+        if (feedKey === 'twitter_mine') {
+          const confirmedEmpty = (explicitEmpty && n >= 4) || n > 14;
+          if (!confirmedEmpty) { stillLoading = true; continue; }
+          loadingFeeds.delete(tKey);
+          clearCache(targetChain, feedKey);
+          const msg = zh
+            ? '「我的关注」暂无动态（若还没关注博主，请点上方「配置账号 ↗」添加）'
+            : 'No tweets in "Following/Mine" yet (click Setup ↗ to add accounts)';
+          feedEmptyMsg.set(tKey, msg);
+          syncViewsForFeed(targetChain, feedKey, [], msg);
+        } else if (base === 'twitter' && explicitEmpty && n >= 4) {
+          loadingFeeds.delete(tKey);
+          clearCache(targetChain, feedKey);
+          const msg = feedKey === 'twitter_rec'
+            ? (zh ? '「推荐动态」暂无内容' : 'No tweets in "Recommended" yet')
+            : (zh ? '「精选动态」暂无内容' : 'No tweets in "Featured" yet');
+          feedEmptyMsg.set(tKey, msg);
+          syncViewsForFeed(targetChain, feedKey, [], msg);
+        } else if (base === 'fav') {
+          if (isFavConfirmedEmpty(scopeRoot, n, doc)) {
+            loadingFeeds.delete(tKey);
+            clearCache(targetChain, feedKey);
+            const msg = zh ? '暂无收藏代币' : 'No watchlisted tokens';
+            feedEmptyMsg.set(tKey, msg);
+            syncViewsForFeed(targetChain, feedKey, [], msg);
+          } else if (n <= 40) {
+            stillLoading = true;
+            continue;
+          } else {
+            loadingFeeds.delete(tKey);
+            const cachedFav = getCache(targetChain, feedKey);
+            if (cachedFav?.length) syncViewsForFeed(targetChain, feedKey, cachedFav);
+            else syncViewsForFeed(targetChain, feedKey, []);
+          }
+        } else {
+          if (n <= 40) { stillLoading = true; continue; }
+          loadingFeeds.delete(tKey);
+          const cachedOther = getCache(targetChain, feedKey);
+          if (cachedOther?.length) syncViewsForFeed(targetChain, feedKey, cachedOther);
+          else syncViewsForFeed(targetChain, feedKey, []);
+        }
+      }
+      } catch {}
+    }
+
+    const harvestNow = Date.now();
+    for (const [normUrl, wFrame] of frames.entries()) {
+      try {
+      if (activeNormUrls.has(normUrl)) continue;
+      if (!wFrame || wFrame.isConnected === false) continue;
+      if (harvestNow - (warmHarvestLastAt.get(normUrl) || 0) < 12000) continue;
+      const wFk = wFrame.dataset?.xxsbFrame || '';
+      const wBase = feedBaseKey(wFk);
+      const wFeed = FEEDS[wBase];
+      if (!wFeed || wFeed.localOnly) continue;
+      const wChain = wBase === 'twitter' ? '' : normChainSlug(wFrame.dataset?.xxsbChain || activeChain);
+      if (isGmgnApiManaged(wFk, wChain)) continue;
+      if (isTapFresh(cacheId(wChain, wFk))) continue;
+      let wDoc = null;
+      try { wDoc = wFrame.contentDocument; } catch { wDoc = null; }
+      if (!wDoc || !wDoc.location || wDoc.location.pathname !== wFeed.path || !wFeed.matchQuery(wDoc.location.search || '')) continue;
+      let wDocChain = '';
+      if (wDoc.location.search) {
+        try { wDocChain = normChainSlug(new URLSearchParams(wDoc.location.search).get('chain') || ''); } catch {}
+      }
+      if (wBase !== 'twitter' && wChain && wChain !== 'all' && wDocChain && wDocChain !== wChain) continue;
+      attachFeederObserver(normUrl, wFrame);
+      const wSt = frameState.get(normUrl);
+      if (wBase === 'twitter' && wFk !== 'twitter_all' && !(wSt?.phase === 'ready' && wSt?.currentSubKey === wFk)) continue;
+      let harvestRoot = wDoc;
+      if (wFk === 'twitter_mine') {
+        const ctl = findXTrackerControl(wDoc);
+        if (ctl?.mineScope) harvestRoot = ctl.mineScope;
+      }
+      const rawItems = wFeed.read(harvestRoot, wChain || activeChain);
+      const wScopeChain = resolveScopeChainForCache(wChain, wFk);
+      const items = filterCacheScopeItems(rawItems, wChain, wFk);
+      if (!items.length) continue;
+      warmHarvestLastAt.set(normUrl, harvestNow);
+      const isStream = wBase === 'twitter' || wFk === 'track';
+      const cap = isStream ? cacheCapForFeed(wFk) : (wBase === 'monitor' ? 48 : 60);
+      if (isStream) {
+        const prev = getCache(wChain, wFk) || [];
+        const merged = mergeStreamItems(prev, items, cap, wScopeChain ? { chain: wScopeChain } : null);
+        saveCache(wChain, wFk, merged.items);
+      } else {
+        saveCache(wChain, wFk, items.slice(0, cap));
+      }
+      } catch {}
+    }
+
+    const nextMs = Date.now() < burstUntil ? 120 : (stillLoading ? 280 : 1600);
+    setTimer(nextMs);
+  }
+
+  function ensureDock() {
+    const main = document.querySelector('main');
+    if (!main || main.clientWidth < 760) return false;
+    for (const n of document.querySelectorAll?.('[data-xxsb-dock]') || []) {
+      if (n !== dock) n.remove();
+    }
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.dataset.xxsbDock = '';
+    }
+    if (dock.parentElement !== main || main.firstElementChild !== dock) {
+      main.insertBefore(dock, main.firstChild);
+    }
+    return true;
+  }
+
+  globalThis.xxSidebarSync = function (on, lang = 'zh', opts = {}) {
+    currentLang = lang;
+    currentOpts = opts || {};
+    const chain = on ? matchTokenPath(location.pathname) : null;
+
+    if (!on || !chain) {
+      unmount();
+      return;
+    }
+
+    const chainChanged = Boolean(activeChain && chain !== activeChain);
+    if (chainChanged) {
+      const colById = new Map(getCols().map(c => [c.id, c]));
+      for (const [colId, view] of colViews.entries()) {
+        const col = colById.get(colId);
+        if (!col || col.active === 'twitter') continue;
+        const cf = cleanColChainFilter(col.chainFilter);
+        if (cf !== 'auto' && !(cf === 'all' && !MULTI_CHAIN_FEEDS.has(col.active))) continue;
+        view._pendingRender = null;
+        view.lastSig = '';
+        view.lastFilterSig = '';
+        view.streamScope = '';
+        view.unreadCount = 0;
+        if (view.newPill) view.newPill.hidden = true;
+      }
+    }
+
+    if (!ensureDock()) return;
+    activeChain = chain;
+
+    const cols = getCols();
+    const keepIds = new Set(cols.map(c => c.id));
+    for (const [id, view] of colViews) {
+      if (!keepIds.has(id)) {
+        view.aside.remove();
+        colViews.delete(id);
+      }
+    }
+
+    for (const col of cols) {
+      let view = colViews.get(col.id);
+      if (!view) view = createColView(col);
+      if (view.aside.parentElement !== dock) dock.append(view.aside);
+      paintColumnView(view, col, cols.length);
+    }
+
+    const activeTargets = collectActiveTargets(cols);
+    if (!activeTargets.length) {
+      destroyFrames();
+      return;
+    }
+
+    pruneUnusedFrames(cols);
+    ensureAgeTimer();
+
+    let needsFast = false;
+    const toTrigger = [];
+    for (const t of activeTargets) {
+      const { feedKey: fk, base, targetChain } = t;
+      const isLocal = Boolean(FEEDS[base]?.localOnly);
+      const isApi = isGmgnApiManaged(fk, targetChain);
+      const frameChain = resolveFrameChain(fk, targetChain);
+      if (isLocal) {
+        toTrigger.push(t);
+      } else if (isApi) {
+        const tKey = cacheId(targetChain, fk);
+        const lastAt = gmgnApiLastFetchAt.get(tKey) || 0;
+        const refreshMs = GMGN_API_REFRESH_MS[fk] || 8000;
+        if (!gmgnApiInFlight.has(tKey) && (!lastAt || Date.now() - lastAt >= refreshMs || !getCache(targetChain, fk)?.length || (chainChanged && (!targetChain || targetChain === activeChain)))) {
+          toTrigger.push(t);
+        }
+      } else if (fk === 'track') {
+        toTrigger.push(t);
+        if (!hasFrameForFeed(fk, frameChain) && (canUseMainDocTrack(targetChain) ? !readTrack(document, targetChain).length : true)) {
+          needsFast = true;
+        }
+      } else if (!hasFrameForFeed(fk, frameChain)) {
+        toTrigger.push(t);
+        needsFast = true;
+      } else if (chainChanged && (!targetChain || targetChain === activeChain)) {
+        toTrigger.push(t);
+      }
+    }
+    for (const t of toTrigger) triggerFeedLoad(t.feedKey, false, t.targetChain);
+    if (needsFast) startBurstPolling(2500);
+    else if (!clock) setTimer(1600);
+    scheduleGmgnTabPrewarm(cols);
+  };
+
+  function runDeferredGmgnIframePrewarm(targetChain) {
+    if (typeof fetch !== 'function' || typeof setTimeout !== 'function') return;
+    if (!dock || !dock.isConnected || activeChain !== targetChain || (typeof document !== 'undefined' && document.hidden)) return;
+    if (loadingFeeds.size > 0) {
+      if (!prewarmDeferTimer && prewarmDeferCount < 20) {
+        prewarmDeferCount++;
+        prewarmDeferTimer = setTimeout(() => {
+          prewarmDeferTimer = 0;
+          runDeferredGmgnIframePrewarm(targetChain);
+        }, 900);
+        if (typeof prewarmDeferTimer?.unref === 'function') prewarmDeferTimer.unref();
+      }
+      return;
+    }
+    prewarmDeferCount = 0;
+    const now = Date.now();
+    if (prewarmIframeLastChain === targetChain && now - prewarmIframeLastAt < 45000) return;
+    if (frames.size >= 3) return;
+    const latestCols = getCols();
+    const tabSet = new Set();
+    for (const c of latestCols) {
+      for (const tab of (Array.isArray(c?.tabs) ? c.tabs : [])) tabSet.add(tab);
+    }
+    const activeKeys = new Set(collectActiveTargets(latestCols).map(t => t.key));
+    const iframeCandidates = ['track', 'fav', 'monitor'].filter(fk => {
+      if (tabSet.size > 0 && !tabSet.has(feedBaseKey(fk))) return false;
+      const tKey = cacheId(targetChain, fk);
+      if (activeKeys.has(tKey)) return false;
+      const fChain = resolveFrameChain(fk, targetChain);
+      if (hasFrameForFeed(fk, fChain)) return false;
+      if (fk === 'track' && canUseMainDocTrack(targetChain) && readTrack(document, targetChain).length > 0) return false;
+      const lastCacheTs = memCacheTs.get(tKey) || 0;
+      if (lastCacheTs > 0 && now - lastCacheTs < 90000) return false;
+      return true;
+    });
+    if (!iframeCandidates.length) return;
+    prewarmIframeLastAt = now;
+    prewarmIframeLastChain = targetChain;
+
+    let lastSpawnedFrame = null;
+    let waitBusyTicks = 0;
+    const spawnAt = idx => {
+      if (idx >= iframeCandidates.length) return;
+      const subId = setTimeout(() => {
+        prewarmSubTimers = prewarmSubTimers.filter(id => id !== subId);
+        if (!dock || !dock.isConnected || activeChain !== targetChain || (typeof document !== 'undefined' && document.hidden)) return;
+        if (loadingFeeds.size > 0) {
+          prewarmIframeLastAt = 0;
+          runDeferredGmgnIframePrewarm(targetChain);
+          return;
+        }
+        if (frames.size >= 3) return;
+        if (lastSpawnedFrame && lastSpawnedFrame.isConnected !== false) {
+          let prevReady = false;
+          try { prevReady = lastSpawnedFrame.contentDocument?.readyState === 'complete'; } catch { prevReady = true; }
+          if (!prevReady && waitBusyTicks < 3) {
+            waitBusyTicks++;
+            spawnAt(idx);
+            return;
+          }
+        }
+        waitBusyTicks = 0;
+        const fk = iframeCandidates[idx];
+        const effChain = resolveFrameChain(fk, targetChain);
+        if (!hasFrameForFeed(fk, effChain)) {
+          lastSpawnedFrame = ensureFrameForFeed(fk, false, effChain);
+        }
+        if (idx + 1 < iframeCandidates.length && frames.size < 3) {
+          spawnAt(idx + 1);
+        }
+      }, 1800);
+      if (typeof subId?.unref === 'function') subId.unref();
+      prewarmSubTimers.push(subId);
+    };
+    spawnAt(0);
+  }
+
+  function scheduleGmgnTabPrewarm(cols = getCols()) {
+    if (typeof fetch !== 'function' || typeof setTimeout !== 'function') return;
+    if (!dock || !dock.isConnected || !activeChain || (typeof document !== 'undefined' && document.hidden)) return;
+    const curChain = activeChain;
+    const now = Date.now();
+    const apiDue = !(prewarmApiLastChain === curChain && now - prewarmApiLastAt < 45000);
+    const iframeDue = !(prewarmIframeLastChain === curChain && now - prewarmIframeLastAt < 45000);
+    if ((!apiDue && !iframeDue) || prewarmTimer) return;
+    prewarmTimer = setTimeout(() => {
+      prewarmTimer = 0;
+      if (!dock || !dock.isConnected || !activeChain || (typeof document !== 'undefined' && document.hidden)) return;
+      const targetChain = activeChain;
+      const latestCols = Array.isArray(cols) && cols.length ? cols : getCols();
+      const tabSet = new Set();
+      for (const c of latestCols) {
+        for (const tab of (Array.isArray(c?.tabs) ? c.tabs : [])) tabSet.add(tab);
+      }
+      const activeKeys = new Set(collectActiveTargets(latestCols).map(t => t.key));
+
+      if (!(prewarmApiLastChain === targetChain && Date.now() - prewarmApiLastAt < 45000)) {
+        prewarmApiLastAt = Date.now();
+        prewarmApiLastChain = targetChain;
+        for (const fk of ['trending', 'twitter_all']) {
+          if (tabSet.size > 0 && !tabSet.has(feedBaseKey(fk))) continue;
+          if (!isGmgnApiManaged(fk, targetChain)) continue;
+          const normTarget = fk === 'twitter_all' ? '' : targetChain;
+          const tKey = cacheId(normTarget, fk);
+          if (activeKeys.has(tKey) || gmgnApiInFlight.has(tKey)) continue;
+          const lastAt = gmgnApiLastFetchAt.get(tKey) || 0;
+          const lastCacheTs = memCacheTs.get(tKey) || 0;
+          if ((lastAt > 0 && Date.now() - lastAt < 45000) || (lastCacheTs > 0 && Date.now() - lastCacheTs < 45000)) continue;
+          fetchGmgnFeedViaApi(fk, targetChain, {}).then(res => {
+            applyGmgnApiFeedResult(fk, targetChain, res, { prewarm: true });
+          }).catch(() => {});
+        }
+      }
+
+      runDeferredGmgnIframePrewarm(targetChain);
+    }, 450);
+    if (typeof prewarmTimer?.unref === 'function') prewarmTimer.unref();
+  }
+
+  window.addEventListener('xxyy:remarks-updated', () => {
+    let updatedTrack = false;
+    let updatedMonitor = false;
+    for (const [k, list] of memCache.entries()) {
+      if (!Array.isArray(list)) continue;
+      if (k.endsWith(':track')) {
+        if (applyWalletRemarksToItems(list)) updatedTrack = true;
+      } else if (k.endsWith(':monitor')) {
+        if (applyWalletRemarksToItems(list)) updatedMonitor = true;
+      }
+    }
+    if (updatedTrack || updatedMonitor) persistMemCache(false);
+    if (!dock || !dock.isConnected || !activeChain) return;
+    const cols = getCols();
+    const seenTrackChains = new Set();
+    const seenMonChains = new Set();
+    for (const c of cols) {
+      if (c.collapsed) continue;
+      const fk = feedKeyForCol(c);
+      const colChain = resolveColChain(c);
+      if (fk === 'track' && !seenTrackChains.has(colChain)) {
+        seenTrackChains.add(colChain);
+        const cached = getCache(colChain, 'track');
+        if (updatedTrack && cached?.length) syncViewsForFeed(colChain, 'track', cached, '', [], true);
+        const canMainDoc = canUseMainDocTrack(colChain) && readTrack(document, colChain).length > 0;
+        if (canMainDoc || hasFrameForFeed('track', resolveFrameChain('track', colChain))) pollAll();
+        else triggerFeedLoad('track', false, colChain);
+      } else if (fk === 'monitor' && !seenMonChains.has(colChain)) {
+        seenMonChains.add(colChain);
+        const cachedMon = getCache(colChain, 'monitor');
+        if (updatedMonitor && cachedMon?.length) syncViewsForFeed(colChain, 'monitor', cachedMon, '', [], true);
+        else if (hasFrameForFeed('monitor', resolveFrameChain('monitor', colChain))) pollAll();
+      }
+    }
+  });
+
+  if (typeof document?.addEventListener === 'function') {
+    document.addEventListener('click', e => {
+      if (openChainMenuColId) {
+        const openView = colViews.get(openChainMenuColId);
+        if (!openView || (!openView.chainBtn?.contains?.(e.target) && !openView.chainMenu?.contains?.(e.target))) {
+          closeAllChainMenus();
+        }
+      }
+      if (openTrDrawerColId) {
+        const openTrView = colViews.get(openTrDrawerColId);
+        if (!openTrView || (!openTrView.trToggleBtn?.contains?.(e.target) && !openTrView.trbar?.contains?.(e.target))) {
+          closeAllTrDrawers();
+        }
+      }
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        if (openChainMenuColId) closeAllChainMenus();
+        if (openTrDrawerColId) closeAllTrDrawers();
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopTimer();
+        stopAgeTimer();
+        cancelPendingViewFlush();
+        if (cacheDirty) flushMemCacheNow();
+      } else if (dock && dock.isConnected && activeChain) {
+        ensureAgeTimer();
+        refreshVisibleRelativeAges();
+        requestMainMetricsSync(true);
+        pollAll();
+      }
+    });
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('message', e => {
+      try {
+        const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
+        if (!expectedOrigin || expectedOrigin === 'null' || !e || e.origin !== expectedOrigin) return;
+        handleGmgnTapMessage(e.data, e.source, e.origin);
+      } catch {}
+    });
+    window.addEventListener('pagehide', unmount);
+  }
+})();

@@ -1,0 +1,457 @@
+/* Scoped XXYY dark palette & Liquid Glass chrome for DeBot (https://debot.ai).
+   Strictly gated on html[data-xxyy-debot-*="xxyy"] so native DeBot mode restores 1:1. */
+
+@media (forced-colors: none) {
+  html[data-xxyy-debot-mode="xxyy"] {
+    --xx-font: "XXYY Inter", system-ui, -apple-system, sans-serif;
+    --xx-surface: #111114;
+    --xx-panel: #18181A;
+    --xx-chip: #27272B;
+    --xx-hover: #1B1B20;
+    --xx-ink: #FDFBFC;
+    --xx-muted: #8D8F9E;
+    --xx-line: #18181A;
+    --xx-edge: #27272B;
+    --xx-up: #25AD75;
+    --xx-down: #F0616D;
+    --xx-selected: #568AFA;
+    --xx-glass-bg: linear-gradient(180deg, rgba(26, 27, 32, 0.88), rgba(17, 17, 20, 0.90));
+    --xx-glass-rim: rgba(255, 255, 255, 0.10);
+    --xx-glass-spec: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+
+  /* 1. Global surface & DeBot custom property mapping */
+  html[data-xxyy-debot-surface="xxyy"],
+  html[data-xxyy-debot-surface="xxyy"] body,
+  html[data-xxyy-debot-surface="xxyy"] [data-theme="dark"] {
+    --dt-font-sans: "XXYY Inter", system-ui, -apple-system, sans-serif !important;
+    --dt-bg-primary: #111114 !important;
+    --bg-base: #111114 !important;
+    --dt-bg-page: #111114 !important;
+    --bg-page: #111114 !important;
+    --dt-bg-secondary: #18181A !important;
+    --bg-dialog: #18181A !important;
+    --dt-bg-subtle: #18181A !important;
+    --bg-page-card: #18181A !important;
+    --bg-surface: #18181A !important;
+    --bg-page-component: #202025 !important;
+    --color-bg-page-component: #202025 !important;
+    --bg-component: #202025 !important;
+    --dt-bg-muted: #27272B !important;
+    --bg-page-component-selected: #27272B !important;
+    --dt-bg-table-hover: #1B1B20 !important;
+    --bg-table-hover: #1B1B20 !important;
+    --dt-text-primary: #FDFBFC !important;
+    --text-primary: #FDFBFC !important;
+    --dt-text-secondary: #C8C9D2 !important;
+    --text-secondary: #C8C9D2 !important;
+    --dt-text-tertiary: #8D8F9E !important;
+    --text-tertiary: #8D8F9E !important;
+    --text-muted: #6C6E7C !important;
+    --dt-border-default: #27272B !important;
+    --dt-border-muted: #27272B !important;
+    --border-default: #27272B !important;
+    --border-subtle: #202025 !important;
+    --border-muted: #18181A !important;
+    --dt-buy-base-ink: #25AD75 !important;
+    --success-10: #25AD75 !important;
+    --dt-sell-base-ink: #F0616D !important;
+    --error-10: #F0616D !important;
+    background-color: #111114 !important;
+    color: #FDFBFC !important;
+    font-family: "XXYY Inter", system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-xxyy-debot-surface="xxyy"] #root,
+  html[data-xxyy-debot-surface="xxyy"] .page-wrapper {
+    background-color: var(--xx-surface, #111114) !important;
+    color: var(--xx-ink, #FDFBFC);
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Header & favorite ticker strip */
+  html[data-xxyy-debot-surface="xxyy"] header.MuiAppBar-root {
+    background: var(--xx-glass-bg, rgba(17, 17, 20, 0.90)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14)) !important;
+    color: var(--xx-ink, #FDFBFC) !important;
+  }
+
+  html[data-xxyy-debot-surface="xxyy"] header.MuiAppBar-root .MuiToolbar-root {
+    background: transparent !important;
+  }
+
+  html[data-xxyy-debot-surface="xxyy"] :has(> .favorite-bar-virtual-scroller),
+  html[data-xxyy-debot-surface="xxyy"] .favorite-bar-virtual-scroller {
+    background-color: var(--xx-surface, #111114) !important;
+    border-color: var(--xx-edge, #27272B) !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-debot-surface="xxyy"] .favorite-bar-virtual-scroller a:hover,
+  html[data-xxyy-debot-surface="xxyy"] .favorite-bar-virtual-scroller button:hover {
+    background-color: var(--xx-hover, #1B1B20) !important;
+  }
+
+  /* Hide redundant 28px secondary top strip when quickNav is off / sidebar is active (never detaches React node or <header>) */
+  html[data-xxyy-debot-mode="xxyy"] :not(header)[data-xxdb-topstrip-hidden="true"],
+  html[data-xxyy-debot-sidebar="xxyy"] :not(header)[data-xxdb-topstrip-hidden="true"] {
+    display: none !important;
+  }
+
+  html[data-xxyy-debot-sidebar="xxyy"] [data-xxdb-quicknav],
+  html[data-xxyy-debot-sidebar="xxyy"] [data-xxdb-quicknav-pop] {
+    display: none !important;
+  }
+
+  /* Token info strip above chart */
+  html[data-xxyy-debot-surface="xxyy"] .page-wrapper [data-xxdb-token-bar="true"] {
+    background-color: var(--xx-surface, #111114) !important;
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 2. Below-chart dashboard: tabs, filter chips, table & buy/sell tape */
+  html[data-xxyy-debot-dashboard="xxyy"] [data-xxdb-dashboard] {
+    background-color: var(--xx-surface, #111114) !important;
+    color: var(--xx-ink, #FDFBFC);
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-debot-dashboard="xxyy"] [data-xxdb-dashboard] [role="tablist"] {
+    min-height: 35px !important;
+    height: 35px !important;
+    background: var(--xx-surface, #111114) !important;
+    border-bottom: 1px solid var(--xx-chip, #27272B) !important;
+    gap: 0 !important;
+    padding-inline: 4px !important;
+  }
+
+  html[data-xxyy-debot-dashboard="xxyy"] [data-xxdb-dashboard] [role="tab"] {
+    min-height: 35px !important;
+    height: 35px !important;
+    padding: 0 12px !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    color: var(--xx-muted, #8D8F9E) !important;
+    background: transparent !important;
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif) !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    line-height: 20px !important;
+    text-transform: none !important;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  html[data-xxyy-debot-dashboard="xxyy"] [data-xxdb-dashboard] [role="tab"]:hover {
+    background-color: var(--xx-hover, #1B1B20) !important;
+    color: var(--xx-ink, #FDFBFC) !important;
+  }
+
+  html[data-xxyy-debot-dashboard="xxyy"] [data-xxdb-dashboard] [role="tab"][aria-selected="true"] {
+    background-color: var(--xx-panel, #18181A) !important;
+    color: var(--xx-ink, #FDFBFC) !important;
+    font-weight: 700 !important;
+    box-shadow: inset 0 -1px 0 var(--xx-ink, #FDFBFC) !important;
+  }
+
+  html[data-xxyy-debot-dashboard="xxyy"] [data-xxdb-dashboard] .MuiTabs-indicator {
+    background-color: var(--xx-ink, #FDFBFC) !important;
+    height: 1px !important;
+  }
+
+  /* 3. Panels: header, bottom quick-launch bar, right trade ticket, drawers & modals */
+  html[data-xxyy-debot-panels="xxyy"] header.MuiAppBar-root {
+    background: var(--xx-glass-bg, rgba(17, 17, 20, 0.90)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14)) !important;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-footer] {
+    background: var(--xx-glass-bg, rgba(17, 17, 20, 0.92)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-top: 1px solid var(--xx-edge, #27272B) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14)) !important;
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-footer] :is(button, a) {
+    color: #C8C9D2;
+    border-radius: 5px;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-footer] :is(button, a):hover {
+    background-color: var(--xx-chip, #27272B) !important;
+    color: var(--xx-ink, #FDFBFC) !important;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-trade-pane] {
+    background-color: var(--xx-surface, #111114) !important;
+    border-left: 1px solid var(--xx-edge, #27272B) !important;
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-trade-pane] [role="tablist"] {
+    background-color: var(--xx-panel, #18181A) !important;
+    border: 1px solid var(--xx-edge, #27272B) !important;
+    border-radius: 7px !important;
+    padding: 2px !important;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-trade-pane] [role="tab"] {
+    border-radius: 5px !important;
+    color: var(--xx-muted, #8D8F9E);
+    font-weight: 600;
+    text-transform: none;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-trade-pane] [role="tab"][aria-selected="true"] {
+    color: var(--xx-ink, #FDFBFC);
+    background-color: var(--xx-chip, #27272B);
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] [data-xxdb-trade-pane] :is(.MuiOutlinedInput-root, input[type="text"], input[type="number"]) {
+    background-color: var(--xx-panel, #18181A);
+    border-color: var(--xx-edge, #27272B);
+    color: var(--xx-ink, #FDFBFC);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] :is(.MuiDrawer-paper, .MuiDialog-paper, .MuiPopover-paper) {
+    background: linear-gradient(180deg, rgba(25, 26, 31, 0.94), rgba(17, 17, 20, 0.96)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid var(--xx-glass-rim, rgba(255, 255, 255, 0.10)) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14)), 0 18px 48px rgba(0, 0, 0, 0.65) !important;
+    color: var(--xx-ink, #FDFBFC) !important;
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-debot-panels="xxyy"] :is(.MuiDrawer-paper, .MuiDialog-paper) > :is(header, .MuiDialogTitle-root, div:first-child:has(button)) {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-bottom: 1px solid var(--xx-edge, #27272B);
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14));
+  }
+
+  /* 4. Compact Liquid Glass 1-click QuickNav bar & recent-history / picker popover */
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 3px;
+    height: 24px;
+    padding: 2px 4px;
+    margin-inline: 8px 6px;
+    border-radius: 7px;
+    background: linear-gradient(180deg, rgba(32, 33, 40, 0.78), rgba(18, 19, 24, 0.86));
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 10px rgba(0, 0, 0, 0.35);
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    white-space: nowrap;
+    z-index: 4;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] .xxdb-qn-group {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] button {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 20px;
+    padding: 0 7px;
+    margin: 0;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #C8C9D2;
+    font: 600 10.5px/1 var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] button:hover {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: var(--xx-ink, #FDFBFC);
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] button[aria-pressed="true"] {
+    background: rgba(86, 138, 250, 0.22);
+    border-color: rgba(86, 138, 250, 0.62);
+    color: var(--xx-ink, #FDFBFC);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] button:focus-visible {
+    outline: 2px solid var(--xx-selected, #568AFA);
+    outline-offset: 1px;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] .xxdb-qn-group > button:first-child {
+    border-radius: 5px 0 0 5px;
+    padding: 0 6px;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] button.xxdb-qn-drop {
+    border-radius: 0 5px 5px 0;
+    border-left: 0;
+    padding: 0 4px;
+    font-size: 9px;
+    color: var(--xx-muted, #8D8F9E);
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav] button.xxdb-qn-cfg {
+    width: 20px;
+    padding: 0;
+    color: var(--xx-muted, #8D8F9E);
+    font-size: 11px;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] {
+    position: fixed;
+    z-index: 2147483645;
+    min-width: 224px;
+    max-width: 296px;
+    max-height: 360px;
+    overflow: auto;
+    padding: 8px;
+    border-radius: 12px;
+    background: linear-gradient(180deg, rgba(24, 25, 30, 0.94), rgba(14, 15, 18, 0.96));
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 44px rgba(0, 0, 0, 0.68);
+    color: var(--xx-ink, #FDFBFC);
+    font-family: var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--xx-muted, #8D8F9E);
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-pop-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-pop-chip {
+    appearance: none;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--xx-muted, #8D8F9E);
+    font: 600 11px/1.3 var(--xx-font, "XXYY Inter", system-ui, sans-serif);
+    cursor: pointer;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-pop-chip[aria-pressed="true"] {
+    background: rgba(86, 138, 250, 0.20);
+    border-color: var(--xx-selected, #568AFA);
+    color: #DCE6FF;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-rec-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] a.xxdb-rec-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 6px;
+    border-radius: 7px;
+    text-decoration: none;
+    color: var(--xx-ink, #FDFBFC);
+    transition: background-color 110ms ease;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] a.xxdb-rec-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-rec-av {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--xx-chip, #27272B);
+    display: grid;
+    place-items: center;
+    flex: none;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--xx-ink, #FDFBFC);
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-rec-av img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-rec-sym {
+    font-size: 12px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-rec-chain {
+    font-size: 10px;
+    color: var(--xx-muted, #8D8F9E);
+    text-transform: uppercase;
+    flex: none;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-rec-mc {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--xx-up, #25AD75);
+    flex: none;
+  }
+
+  html[data-xxyy-debot-mode="xxyy"] [data-xxdb-quicknav-pop] .xxdb-rec-empty {
+    padding: 12px 6px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--xx-muted, #8D8F9E);
+  }
+}

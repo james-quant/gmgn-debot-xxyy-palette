@@ -1,0 +1,126 @@
+{
+  "manifest_version": 3,
+  "name": "GMGN & DeBot · XXYY Palette",
+  "description": "Source-mapped XXYY dark palette, K-line labels, below-chart dashboard, wallet monitor, sidebar and in-page quick settings (Alt+X) for GMGN & DeBot.",
+  "version": "1.3.0",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "24": "icons/icon-24.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "64": "icons/icon-64.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": [
+    "storage"
+  ],
+  "action": {
+    "default_title": "GMGN & DeBot / XXYY · v1.3.0",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "24": "icons/icon-24.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    },
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gmgn.ai/*"
+      ],
+      "js": [
+        "gmgn-tap.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://gmgn.ai/*"
+      ],
+      "css": [
+        "font-faces.css",
+        "reference.css",
+        "theme.css",
+        "dashboard.css",
+        "wallet-reference.css",
+        "wallet.css",
+        "subview-reference.css",
+        "subviews.css",
+        "sidebar.css"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://gmgn.ai/*"
+      ],
+      "js": [
+        "prefs.js",
+        "contract.js",
+        "subview-contract.js",
+        "subviews.js",
+        "monitor-list.js",
+        "dashboard.js",
+        "wallet.js",
+        "sidebar.js",
+        "ui.js",
+        "labels.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://gmgn.ai/*"
+      ],
+      "js": [
+        "chart.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://debot.ai/*",
+        "https://*.debot.ai/*"
+      ],
+      "css": [
+        "font-faces.css",
+        "debot.css",
+        "debot-sidebar.css"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://debot.ai/*",
+        "https://*.debot.ai/*"
+      ],
+      "js": [
+        "debot-prefs.js",
+        "debot-sidebar.js",
+        "debot.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://debot.ai/*",
+        "https://*.debot.ai/*"
+      ],
+      "js": [
+        "debot-chart.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": false
+    }
+  ]
+}
