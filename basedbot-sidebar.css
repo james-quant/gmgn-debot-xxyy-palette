@@ -1448,8 +1448,14 @@ aside[data-xxbb-sb] {
     flex: 0 0 auto;
   }
 
-  aside[data-xxbb-sb] .xxbb-sb-av-wallet[data-empty="true"] {
-    display: none;
+  aside[data-xxbb-sb] .xxbb-sb-av-wallet[data-default="true"] {
+    background: transparent;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-av-wallet svg {
+    width: 100%;
+    height: 100%;
+    display: block;
   }
 
   aside[data-xxbb-sb] .xxbb-sb-wallet-btn {

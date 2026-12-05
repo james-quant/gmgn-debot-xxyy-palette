@@ -201,11 +201,12 @@
     const xhrMeta = new WeakMap();
 
     if (typeof origOpen === 'function' && typeof origSend === 'function') {
-      XHR.prototype.open = function (_method, url) {
+      XHR.prototype.open = function (method, url) {
         try {
           if (isEligibleFrame()) {
             const prev = xhrMeta.get(this);
             xhrMeta.set(this, {
+              method: String(method || 'GET').toUpperCase(),
               url: url == null ? '' : String(url),
               listening: Boolean(prev && prev.listening),
               done: false
@@ -221,28 +222,35 @@
           if (!meta || meta.done) return;
           if (typeof this.readyState === 'number' && this.readyState !== 4) return;
           meta.done = true;
-          if (this.status !== 200) return;
           if (!isEligibleFrame()) return;
           const u = parseTapUrl(meta.url);
           if (!u) return;
+          const p = String(u.pathname || '');
+          const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
+          const isMut = !isReadPost && ((meta.method && meta.method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet')));
+          if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
 
           const rt = String(this.responseType || '').toLowerCase();
           let body = null;
           if (rt === '' || rt === 'text') {
             const txt = this.responseText;
-            if (typeof txt !== 'string' || !txt || txt.length > MAX_TAP_BYTES) return;
-            body = JSON.parse(txt);
+            if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+              try { body = JSON.parse(txt); } catch {}
+            }
           } else if (rt === 'json') {
             const resp = this.response;
-            if (!resp || typeof resp !== 'object') return;
-            const serialized = JSON.stringify(resp);
-            if (!serialized || serialized.length > MAX_TAP_BYTES) return;
-            body = resp;
-          } else {
+            if (resp && typeof resp === 'object') {
+              try {
+                const serialized = JSON.stringify(resp);
+                if (serialized && serialized.length <= MAX_TAP_BYTES) body = resp;
+              } catch {}
+            }
+          } else if (!isMut) {
             return;
           }
+          if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
           if (!body || typeof body !== 'object') return;
-          emitTap(u, body);
+          emitTap(u, body, 'http', isMut ? 'mutation' : '');
         } catch {}
       };
 
@@ -281,7 +289,7 @@
     ? window.fetch
     : (typeof fetch === 'function' ? fetch : null);
   if (typeof origFetch === 'function') {
-    const wrappedFetch = function (input) {
+    const wrappedFetch = function (input, init) {
       const promise = origFetch.apply(this, arguments);
       try {
         if (!isEligibleFrame()) return promise;
@@ -290,30 +298,53 @@
           : (input && typeof input === 'object' && input.url ? String(input.url) : '');
         const u = parseTapUrl(rawUrl);
         if (!u || !promise || typeof promise.then !== 'function') return promise;
+        const method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
+        const p = String(u.pathname || '');
+        const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
+        const isMut = !isReadPost && (method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet'));
         promise.then(res => {
           try {
-            if (!res || !res.ok || res.status !== 200) return;
-            if (typeof res.clone !== 'function') return;
+            if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
+            if (typeof res.clone !== 'function') {
+              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              return;
+            }
             const cloned = res.clone();
-            if (!cloned) return;
+            if (!cloned) {
+              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              return;
+            }
             if (typeof cloned.text === 'function') {
               cloned.text().then(txt => {
                 try {
-                  if (typeof txt !== 'string' || !txt || txt.length > MAX_TAP_BYTES) return;
-                  const body = JSON.parse(txt);
+                  let body = null;
+                  if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+                    try { body = JSON.parse(txt); } catch {}
+                  }
+                  if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
                   if (!body || typeof body !== 'object') return;
-                  emitTap(u, body);
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
-              }, () => {});
+              }, () => {
+                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              });
             } else if (typeof cloned.json === 'function') {
               cloned.json().then(obj => {
                 try {
-                  if (!obj || typeof obj !== 'object') return;
-                  const serialized = JSON.stringify(obj);
-                  if (!serialized || serialized.length > MAX_TAP_BYTES) return;
-                  emitTap(u, obj);
+                  let body = (obj && typeof obj === 'object') ? obj : null;
+                  if (body) {
+                    const serialized = JSON.stringify(body);
+                    if (!serialized || serialized.length > MAX_TAP_BYTES) body = null;
+                  }
+                  if (!body && isMut) body = { ok: true };
+                  if (!body) return;
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
-              }, () => {});
+              }, () => {
+                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              });
+            } else if (isMut) {
+              emitTap(u, { ok: true }, 'http', 'mutation');
             }
           } catch {}
         }, () => {});
@@ -385,6 +416,7 @@
     if (!hasValidatedWsInit) {
       const looksLikeStream = Boolean(
         rawData.data != null || rawData.payload != null || rawData.batch != null
+        || rawData.socials != null || rawData.posts != null || rawData.tweets != null
         || rawData.address != null || rawData.token_address != null || rawData.tokenAddress != null
         || rawData.pool_address != null || rawData.market_cap_usd != null
       );

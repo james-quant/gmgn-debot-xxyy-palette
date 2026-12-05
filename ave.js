@@ -167,7 +167,7 @@
   const XX_UI_FONT = '"XXYY Inter","Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif';
 
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.1';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.2';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };

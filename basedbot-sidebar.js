@@ -676,6 +676,161 @@
     return { addresses: [], walletMap: new Map() };
   }
 
+  const X_HANDLE_NON_KEYS = new Set([
+    'version', 'v', 'updatedat', 'updated_at', 'enabled', 'paused', 'filters', 'mode',
+    'view', 'quickbuy', 'quick_buy', 'quickbuymode', 'quick_buy_mode', 'handles',
+    'followedhandles', 'followinghandles', 'accounts', 'socials', 'followedaccounts',
+    'xhandles', 'default', 'defaults', 'settings', 'prefs', 'config'
+  ]);
+  const X_HANDLE_ARRAY_FIELDS = ['handles', 'followedHandles', 'followingHandles', 'accounts', 'socials', 'followedAccounts', 'xHandles'];
+  const runtimeFollowedXHandles = new Set();
+  let runtimeFollowedXHandlesKnown = false;
+  let runtimeFollowedXHandlesAuthoritative = false;
+
+  function normalizeXHandle(raw) {
+    let s = '';
+    if (raw && typeof raw === 'object') {
+      s = String(raw.handle || raw.username || raw.screenName || raw.screen_name || raw.account || raw.xHandle || '');
+    } else if (typeof raw === 'string') {
+      s = raw;
+    }
+    s = s.trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) {
+      const m = s.match(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,30})(?:\/|$|\?)/i);
+      s = m ? m[1] : '';
+    }
+    s = s.replace(/^@+/, '').trim().toLowerCase();
+    if (!s || s.length > 30) return '';
+    if (!/^[a-z0-9_.-]+$/i.test(s)) return '';
+    if (/^0x[0-9a-f]{16,}$/i.test(s) || /^[1-9a-hj-np-za-km-z]{31,}$/i.test(s)) return '';
+    return s;
+  }
+
+  function extractNormalizedItemHandle(item) {
+    if (!item || typeof item !== 'object') return '';
+    const direct = normalizeXHandle(item.handle || item.username || item.screenName || item.screen_name || '');
+    if (direct) return direct;
+    if (item.tweetUrl) return normalizeXHandle(item.tweetUrl);
+    return '';
+  }
+
+  function extractFollowedXHandlesFromBody(body) {
+    if (!body || typeof body !== 'object') return null;
+    const sources = [body, body.data, body.result, body.payload].filter(x => x && typeof x === 'object');
+    for (const src of sources) {
+      if (Array.isArray(src)) continue;
+      for (const field of X_HANDLE_ARRAY_FIELDS) {
+        if (Array.isArray(src[field])) {
+          return src[field].map(normalizeXHandle).filter(Boolean);
+        }
+      }
+    }
+    return null;
+  }
+
+  function recordFollowedXHandles(list, opts = {}) {
+    const replace = Boolean(opts?.replace);
+    const known = opts?.known !== false;
+    if (replace) {
+      runtimeFollowedXHandles.clear();
+      runtimeFollowedXHandlesAuthoritative = true;
+    }
+    if (Array.isArray(list)) {
+      for (const entry of list) {
+        const h = normalizeXHandle(entry);
+        if (h) runtimeFollowedXHandles.add(h);
+      }
+    }
+    if (known) runtimeFollowedXHandlesKnown = true;
+    return [...runtimeFollowedXHandles];
+  }
+
+  function readBasedbotFollowedXHandles() {
+    if (runtimeFollowedXHandlesAuthoritative) {
+      return {
+        handles: [...runtimeFollowedXHandles],
+        handleSet: new Set(runtimeFollowedXHandles),
+        hasKnown: true
+      };
+    }
+    const handleSet = new Set(runtimeFollowedXHandles);
+    let hasStorageList = false;
+    try {
+      if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+        const prefsRaw = localStorage.getItem('x_tracker_handle_prefs');
+        if (prefsRaw) {
+          const parsed = JSON.parse(prefsRaw);
+          if (Array.isArray(parsed)) {
+            hasStorageList = true;
+            for (const entry of parsed) {
+              const h = normalizeXHandle(entry);
+              if (h) handleSet.add(h);
+            }
+          } else if (parsed && typeof parsed === 'object') {
+            let foundExplicitArr = false;
+            for (const field of X_HANDLE_ARRAY_FIELDS) {
+              if (Array.isArray(parsed[field])) {
+                foundExplicitArr = true;
+                hasStorageList = true;
+                for (const entry of parsed[field]) {
+                  const h = normalizeXHandle(entry);
+                  if (h) handleSet.add(h);
+                }
+              }
+            }
+            if (!foundExplicitArr) {
+              for (const [k, v] of Object.entries(parsed)) {
+                const h = normalizeXHandle(k);
+                if (!h || X_HANDLE_NON_KEYS.has(h)) continue;
+                if (v && typeof v === 'object' && (v.followed === false || v.following === false || v.unfollowed === true || v.hidden === true || v.muted === true)) {
+                  continue;
+                }
+                if (v === false) continue;
+                hasStorageList = true;
+                handleSet.add(h);
+              }
+            }
+          }
+        }
+        const filtersRaw = localStorage.getItem('x_tracker_filters_v2');
+        if (filtersRaw) {
+          const parsedFilters = JSON.parse(filtersRaw);
+          if (parsedFilters && typeof parsedFilters === 'object' && !Array.isArray(parsedFilters)) {
+            for (const field of X_HANDLE_ARRAY_FIELDS) {
+              if (Array.isArray(parsedFilters[field])) {
+                hasStorageList = true;
+                for (const entry of parsedFilters[field]) {
+                  const h = normalizeXHandle(entry);
+                  if (h) handleSet.add(h);
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+    return {
+      handles: [...handleSet],
+      handleSet,
+      hasKnown: Boolean(runtimeFollowedXHandlesKnown || hasStorageList || handleSet.size > 0)
+    };
+  }
+
+  function filterTwitterMineItems(items, handleSetOverride = null) {
+    if (!Array.isArray(items) || !items.length) return [];
+    const hSet = handleSetOverride || readBasedbotFollowedXHandles().handleSet;
+    const hasHandles = Boolean(hSet && hSet.size > 0);
+    return items.filter(it => {
+      if (!it || typeof it !== 'object' || it.kind !== 'twitter') return false;
+      const h = extractNormalizedItemHandle(it);
+      if (hasHandles && h && hSet.has(h)) return true;
+      const src = String(it.followedSource || '');
+      if (it.mineVerified === true && (src === 'wallets' || src === 'dom' || src === 'followed_api')) return true;
+      return false;
+    });
+  }
+
   const LIVE_META_FRESH_MS = 20000;
   const basedbotTokenMeta = new Map();
   const basedbotPoolToToken = new Map();
@@ -1219,9 +1374,9 @@
   const memCache = new Map();
   const warmCacheTs = new Map();
 
-  function sanitizeCachedItems(items) {
+  function sanitizeCachedItems(items, cacheKey = '') {
     if (!Array.isArray(items)) return [];
-    return items.filter(it => {
+    const cleaned = items.filter(it => {
       if (!it || typeof it !== 'object') return false;
       if (String(it.id || '').startsWith('dom:') && it.maker === 'Tracker') return false;
       return true;
@@ -1235,6 +1390,11 @@
       if (next.tweetUrl) next.tweetUrl = sanitizeUrl(next.tweetUrl);
       return next;
     });
+    const ck = String(cacheKey || '');
+    if (ck.endsWith(':twitter_mine') || ck.endsWith(':twitter:mine') || ck === 'twitter_mine') {
+      return filterTwitterMineItems(cleaned);
+    }
+    return cleaned;
   }
 
   try {
@@ -1244,7 +1404,7 @@
       if (entry && typeof entry === 'object' && Array.isArray(entry.items) && entry.items.length) {
         const ts = Number(entry.ts) || 0;
         if (!ts || now - ts < WARM_CACHE_TTL_MS) {
-          const cleanItems = sanitizeCachedItems(entry.items);
+          const cleanItems = sanitizeCachedItems(entry.items, k);
           if (cleanItems.length) {
             memCache.set(k, cleanItems);
             if (ts) warmCacheTs.set(k, ts);
@@ -1258,7 +1418,7 @@
     const saved = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem(CACHE_KEY) || '{}') : {};
     for (const [k, v] of Object.entries(saved || {})) {
       if (Array.isArray(v)) {
-        const cleanItems = sanitizeCachedItems(v);
+        const cleanItems = sanitizeCachedItems(v, k);
         if (cleanItems.length) memCache.set(k, cleanItems);
       }
     }
@@ -1280,10 +1440,38 @@
   function getCache(chain, fk) {
     const altFk = String(fk || '').replace('_', ':');
     if (!isChainDependentFeed(fk)) {
-      const globalHit = memCache.get('all:' + fk) || memCache.get('all:' + altFk) || memCache.get(cacheId(chain, fk));
-      if (globalHit) return globalHit;
+      const isMineTw = fk === 'twitter_mine' || fk === 'twitter:mine';
+      const hitKey = memCache.has('all:' + fk)
+        ? ('all:' + fk)
+        : (memCache.has('all:' + altFk) ? ('all:' + altFk) : (memCache.has(cacheId(chain, fk)) ? cacheId(chain, fk) : ''));
+      const globalHit = hitKey ? memCache.get(hitKey) : null;
+      if (globalHit) {
+        if (isMineTw) {
+          const cleanMine = filterTwitterMineItems(globalHit);
+          if (!cleanMine.length) {
+            memCache.delete(hitKey);
+            warmCacheTs.delete(hitKey);
+            return null;
+          }
+          if (cleanMine.length !== globalHit.length) memCache.set(hitKey, cleanMine);
+          return cleanMine;
+        }
+        return globalHit;
+      }
       for (const [k, v] of memCache.entries()) {
-        if ((k.endsWith(':' + fk) || k.endsWith(':' + altFk)) && Array.isArray(v) && v.length) return v;
+        if ((k.endsWith(':' + fk) || k.endsWith(':' + altFk)) && Array.isArray(v) && v.length) {
+          if (isMineTw) {
+            const cleanMine = filterTwitterMineItems(v);
+            if (!cleanMine.length) {
+              memCache.delete(k);
+              warmCacheTs.delete(k);
+              continue;
+            }
+            if (cleanMine.length !== v.length) memCache.set(k, cleanMine);
+            return cleanMine;
+          }
+          return v;
+        }
       }
       return null;
     }
@@ -1377,12 +1565,37 @@
       ? filterItemsByBasedbotChain(items, targetChain)
       : items;
     if (!scopedItems.length) return;
-    const sliced = sanitizeCachedItems(scopedItems.slice(0, cacheCapForFeed(fk)));
     const key = isChainDep ? cacheId(targetChain, fk) : ('all:' + fk);
+    const sliced = sanitizeCachedItems(scopedItems.slice(0, cacheCapForFeed(fk)), key);
+    if (!sliced.length) {
+      clearCache(targetChain, fk);
+      return;
+    }
     const now = Date.now();
     memCache.set(key, sliced);
     warmCacheTs.set(key, now);
     persistMemCache(opts?.immediate !== false);
+  }
+
+  function purgeUnfollowedFromTwitterMineCache(handleSetOverride = null) {
+    let changed = false;
+    for (const k of ['all:twitter_mine', 'all:twitter:mine']) {
+      const prev = memCache.get(k);
+      if (!Array.isArray(prev) || !prev.length) continue;
+      const cleaned = filterTwitterMineItems(prev, handleSetOverride);
+      if (cleaned.length !== prev.length) {
+        changed = true;
+        if (cleaned.length) {
+          memCache.set(k, cleaned);
+          warmCacheTs.set(k, Date.now());
+        } else {
+          memCache.delete(k);
+          warmCacheTs.delete(k);
+        }
+      }
+    }
+    if (changed) persistMemCache(false);
+    return changed;
   }
 
   function clearCache(chain, fk) {
@@ -1928,11 +2141,154 @@
     return rawItems.map(it => enrichTokenItem(it));
   }
 
-  function readBasedbotTwitterDom(doc) {
+  const X_RESERVED_PATHS = new Set(['i', 'home', 'search', 'explore', 'intent', 'hashtag', 'settings', 'notifications', 'messages', 'compose', 'tos', 'privacy']);
+
+  function findNativeXTrackerRoot(doc) {
+    if (!doc?.querySelectorAll) return null;
+    const explicit = doc.querySelectorAll('[data-testid*="x-tracker"], [data-x-tracker], [aria-label*="X 追踪"], [aria-label*="X Tracker"]') || [];
+    for (const el of explicit) {
+      if (!isExcludedChromeEl(el, false)) return el;
+    }
+    const candidates = doc.querySelectorAll('h1, h2, h3, h4, span, div, p') || [];
+    for (const el of candidates) {
+      if (isExcludedChromeEl(el, false)) continue;
+      const t = compact(el.textContent || '');
+      if (!/^(?:X\s*追踪器|X\s*Tracker)$/i.test(t)) continue;
+      let cur = el.parentElement;
+      for (let depth = 0; cur && depth < 5; depth++, cur = cur.parentElement) {
+        if (isExcludedChromeEl(cur, false)) break;
+        if (cur === doc.body || cur === doc.documentElement || cur.id === '__next') break;
+        if (cur.querySelector?.('[data-xxbb-sb-dock]')) break;
+        const txt = compact(cur.textContent || '');
+        const hasTrackerChrome = /你关注的\s*X\s*账号|Tweets\s+from\s+X\s+accounts\s+you\s+follow|x\.com\/|twitter\.com\//i.test(txt)
+          || Boolean(cur.querySelector?.('article, [data-tweet-id], [data-post-id], a[href*="x.com/"], a[href*="twitter.com/"]'));
+        if (hasTrackerChrome) return cur;
+      }
+      if (el.parentElement && !isExcludedChromeEl(el.parentElement, false)) return el.parentElement;
+    }
+    return null;
+  }
+
+  function readBasedbotTwitterDom(doc, fk = '') {
     if (!doc) return [];
-    const p = typeof location !== 'undefined' ? String(location.pathname || '') : '';
+    const p = doc?.location?.pathname ? String(doc.location.pathname) : (typeof location !== 'undefined' ? String(location.pathname || '') : '');
     if (!/^\/trackers\b/i.test(p)) return [];
-    return [];
+    if (fk && fk !== 'twitter_mine') return [];
+    const root = findNativeXTrackerRoot(doc);
+    if (!root || !root.querySelectorAll) return [];
+
+    const cards = [];
+    const seenEl = new Set();
+    const structured = root.querySelectorAll('article, [data-tweet-id], [data-post-id], [data-index], li') || [];
+    for (const el of structured) {
+      if (!el || isExcludedChromeEl(el, false) || seenEl.has(el)) continue;
+      if (el.querySelector?.('article, [data-tweet-id], [data-post-id]')) continue;
+      seenEl.add(el);
+      cards.push(el);
+    }
+    if (!cards.length) {
+      const xLinks = root.querySelectorAll('a[href*="x.com/"], a[href*="twitter.com/"]') || [];
+      for (const a of xLinks) {
+        if (!a || isExcludedChromeEl(a, false)) continue;
+        const card = a.closest?.('article, [data-tweet-id], [data-post-id], [data-index], li, div') || null;
+        if (!card || card === root || isExcludedChromeEl(card, false) || seenEl.has(card)) continue;
+        if (card.querySelector?.('[data-xxbb-sb-dock]')) continue;
+        seenEl.add(card);
+        cards.push(card);
+      }
+    }
+    if (!cards.length) return [];
+
+    const out = [];
+    const seenKeys = new Set();
+    const learnedHandles = [];
+    for (const card of cards) {
+      const links = card.querySelectorAll?.('a[href*="x.com/"], a[href*="twitter.com/"]') || [];
+      let tweetUrl = '';
+      let handle = '';
+      for (const a of links) {
+        const href = sanitizeUrl(a.getAttribute?.('href') || '');
+        if (!href) continue;
+        const hm = href.match(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,30})(?:\/status\/(\d+)|\/|$)/i);
+        if (!hm) continue;
+        const candidateH = hm[1];
+        if (X_RESERVED_PATHS.has(candidateH.toLowerCase())) continue;
+        if (!handle) handle = candidateH;
+        if (hm[2] && !tweetUrl) tweetUrl = href;
+        else if (!tweetUrl) tweetUrl = href;
+      }
+      const rawCardTxt = compact(card.textContent || '');
+      if (!rawCardTxt || /^(?:X\s*追踪器|X\s*Tracker|连接|Connect|切换\s*X\s*追踪面板)$/i.test(rawCardTxt)) continue;
+      if (!handle) {
+        const atM = rawCardTxt.match(/(?:^|\s)@([A-Za-z0-9_]{1,30})\b/);
+        if (atM) handle = atM[1];
+      }
+      const normH = normalizeXHandle(handle);
+      if (!normH) continue;
+
+      const textEl = card.querySelector?.('[data-testid="tweetText"], [data-tweet-text], p') || null;
+      let body = compact(textEl?.textContent || '');
+      if (!body) {
+        body = rawCardTxt
+          .replace(new RegExp('@' + normH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ')
+          .trim();
+      }
+      body = compact(body);
+      if (!body || body.length < 2) continue;
+      if (/^(?:连接|Connect|关注|Following|X\s*追踪器|X\s*Tracker)$/i.test(body)) continue;
+
+      const authorEl = card.querySelector?.('[data-testid="User-Name"] span, strong, b') || null;
+      let author = compact(authorEl?.textContent || '');
+      if (!author || /^@/.test(author) || /^0x[0-9a-f]{12,}$/i.test(author) || /^[1-9A-HJ-NP-Za-km-z]{31,}$/.test(author)) {
+        author = normH;
+      }
+
+      const tokens = [];
+      const seenTok = new Set();
+      for (const ta of card.querySelectorAll?.('a[href*="/token/"]') || []) {
+        const parsed = parseTokenHref(ta.getAttribute?.('href') || '', '');
+        if (!parsed.chain || !parsed.addr || seenTok.has(parsed.key)) continue;
+        seenTok.add(parsed.key);
+        tokens.push({
+          symbol: compact(ta.textContent || '').split(/\s+/)[0] || shortAddr(parsed.addr),
+          href: `/token/${encodeURIComponent(parsed.chain)}/${encodeURIComponent(parsed.addr)}`,
+          avatar: ''
+        });
+      }
+
+      const imgs = card.querySelectorAll?.('img') || [];
+      const authorAvatar = imgs[0] ? sanitizeUrl(imgs[0].getAttribute?.('src') || imgs[0].src || '') : '';
+      const mediaUrl = imgs[1] ? sanitizeUrl(imgs[1].getAttribute?.('src') || imgs[1].src || '') : '';
+      const timeEl = card.querySelector?.('time') || null;
+      const tsMs = parseTimestampMs(timeEl?.getAttribute?.('datetime') || timeEl?.textContent || '');
+      const dedupeKey = tweetUrl || `${normH}:${body.slice(0, 40)}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+      learnedHandles.push(normH);
+
+      out.push({
+        kind: 'twitter',
+        id: 'domtw:' + dedupeKey,
+        author,
+        handle: '@' + normH,
+        authorAvatar,
+        action: '',
+        body,
+        translation: '',
+        mediaUrl,
+        tweetUrl: tweetUrl || `https://x.com/${normH}`,
+        tokens,
+        featured: false,
+        tsMs,
+        age: tsMs ? formatAgeFromTimestamp(tsMs) : '',
+        mineVerified: true,
+        followedSource: 'dom'
+      });
+    }
+    if (learnedHandles.length) {
+      recordFollowedXHandles(learnedHandles, { replace: false, known: true });
+    }
+    return out;
   }
 
   // Adaptive chainId discovery from explicit DOM [data-chain-id][data-chain] attributes only
@@ -1950,6 +2306,7 @@
 
   // Direct API fetchers for BasedBot Trending, Monitor, Track, Fav, and Social
   const apiInFlight = new Map();
+  const apiPendingRerun = new Set();
   const lastApiPollAt = new Map();
   const lastLiveFeedAt = new Map();
   const lastEnrichAt = new Map();
@@ -2183,26 +2540,42 @@
   }
 
   async function fetchBasedbotTwitterApi(subKey = 'all', cursor = '') {
-    if (typeof fetch !== 'function') return { ok: false, items: [], nextCursor: '' };
+    if (typeof fetch !== 'function') return { ok: false, items: [], nextCursor: '', hasFollowed: false };
     const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : BASEDBOT_ORIGIN;
     try {
       if (subKey === 'mine') {
         const { addresses } = readBasedbotTrackedWallets();
-        if (addresses.length) {
-          const res = await fetch(`${origin}/api/social-posts/wallets`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ wallets: addresses.slice(0, 80), platform: 'fomo', limit: 40, cursor: cursor || null })
-          });
-          if (res && res.ok) {
-            const json = await res.json();
-            const parsed = parseBasedbotTwitterPayload(json) || [];
-            if (parsed.length) {
-              return { ok: true, items: parsed, nextCursor: String(json?.nextCursor || '') };
-            }
-          }
+        const { handles } = readBasedbotFollowedXHandles();
+        const hasFollowed = addresses.length > 0 || handles.length > 0;
+        if (!addresses.length) {
+          return {
+            ok: true,
+            items: [],
+            nextCursor: '',
+            confirmedEmpty: handles.length === 0,
+            hasFollowed,
+            noWalletApi: true
+          };
         }
+        const res = await fetch(`${origin}/api/social-posts/wallets`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ wallets: addresses.slice(0, 80), platform: 'fomo', limit: 40, cursor: cursor || null })
+        });
+        if (!res || !res.ok) {
+          return { ok: false, items: [], nextCursor: '', confirmedEmpty: false, hasFollowed };
+        }
+        const json = await res.json();
+        const parsed = (parseBasedbotTwitterPayload(json) || [])
+          .map(it => ({ ...it, mineVerified: true, followedSource: 'wallets' }));
+        return {
+          ok: true,
+          items: parsed,
+          nextCursor: String(json?.nextCursor || ''),
+          confirmedEmpty: parsed.length === 0 && handles.length === 0,
+          hasFollowed
+        };
       }
       const sp = new URLSearchParams({ platform: 'fomo', limit: '40' });
       if (cursor) sp.set('cursor', cursor);
@@ -2232,7 +2605,7 @@
 
   function readAndSyncBasedbotFeederFrame(frameKey, baseFeed, colChain, fDoc) {
     if (!fDoc) return false;
-    const scraped = FEEDS[baseFeed]?.read?.(fDoc, colChain) || [];
+    const scraped = FEEDS[baseFeed]?.read?.(fDoc, colChain, baseFeed) || [];
     if (!scraped.length) return false;
     const scopeKey = scopeIdFor(colChain, baseFeed);
     lastLiveFeedAt.set(scopeKey, Date.now());
@@ -2536,6 +2909,10 @@
       if ((isSocialEvent || node.tweetUrl || node.tweetText || node.platform === 'twitter' || node.platform === 'fomo' || node.platform === 'x' || node.postedAt || (node.author && (node.text || node.content || node.body))) && (node.text || node.body || node.content || node.tweetText)) {
         out.socialRecords.push(node);
       }
+      if (Array.isArray(node.socials) && (ownType.includes('SUBSCRIBED') || typeof node.social_all === 'boolean' || typeof node.socialAll === 'boolean' || node.event === 'bb:subscribed' || node.type === 'bb:subscribed')) {
+        out.hasSubscribedSocials = true;
+        for (const s of node.socials) out.subscribedSocials.push(s);
+      }
 
       const nextEnvType = (node.type || node.event) ? ownType : envType;
       for (const k of WS_CHILD_KEYS) {
@@ -2549,7 +2926,9 @@
       tokenRecords: [],
       tradeRecords: [],
       monitorRecords: [],
-      socialRecords: []
+      socialRecords: [],
+      subscribedSocials: [],
+      hasSubscribedSocials: false
     };
     const trackedWalletMap = readBasedbotTrackedWallets().walletMap;
     if (body && typeof body === 'object' && body.t === 'messages' && Array.isArray(body.batch)) {
@@ -2581,7 +2960,7 @@
     return true;
   }
 
-  const NATIVE_POLL_DEBOUNCE_MS = 1200;
+  const NATIVE_POLL_DEBOUNCE_MS = 300;
   const WS_LAG_RETRY_MS = 450;
   const bbNativePollState = new Map();
 
@@ -2649,6 +3028,8 @@
         const fk = feedKeyForCol(col);
         if (feedBaseKey(fk) !== base) continue;
         const scKey = scopeIdFor(resolveColEffectiveChain(col), fk);
+        const apiKey = (base === 'monitor' ? 'mon:' : 'tr:') + scKey;
+        if (apiInFlight.has(apiKey)) apiPendingRerun.add(apiKey);
         lastApiPollAt.delete(scKey);
         lastLiveFeedAt.delete(scKey);
       }
@@ -2732,9 +3113,18 @@
       const targetChain = normalizeBasedbotChainKey(qChain || srcFrameChain || pageChain) || pageChain;
 
       if (data.transport === 'ws' || data.transport === 'sse') {
-        const { tokenRecords, tradeRecords, monitorRecords, socialRecords } = extractWsRecordsFromBody(data.body);
+        const { tokenRecords, tradeRecords, monitorRecords, socialRecords, subscribedSocials, hasSubscribedSocials } = extractWsRecordsFromBody(data.body);
         let handled = false;
         const now = Date.now();
+        if (hasSubscribedSocials) {
+          recordFollowedXHandles(subscribedSocials, { replace: true, known: true });
+          const purged = purgeUnfollowedFromTwitterMineCache();
+          if (purged && isDomConnected(dock)) {
+            const cleanedMine = getCache('all', 'twitter_mine') || [];
+            syncViewsForScope('twitter_mine', 'all', cleanedMine, cleanedMine.length ? '' : (isZh() ? '暂无已关注的推特动态' : 'No followed X posts'));
+          }
+          handled = true;
+        }
         if (tokenRecords.length) {
           const touched = new Set();
           const updated = ingestBasedbotTokenMeta(tokenRecords, targetChain, { immediate: false, touched });
@@ -2757,14 +3147,59 @@
           if (twItems.length) {
             lastLiveFeedAt.set(scopeIdFor('all', 'twitter_all'), now);
             feedEmptyMsg.delete(scopeIdFor('all', 'twitter_all'));
-            const prev = getCache('all', 'twitter_all') || [];
-            const { items: merged, newKeys } = mergeStreamItems(prev, twItems, cacheCapForFeed('twitter_all'), {});
-            saveCache('all', 'twitter_all', merged, { immediate: false });
-            if (isDomConnected(dock)) syncViewsForScope('twitter_all', 'all', merged, '', newKeys);
+            const prevAll = getCache('all', 'twitter_all') || [];
+            const { items: mergedAll, newKeys: newAllKeys } = mergeStreamItems(prevAll, twItems, cacheCapForFeed('twitter_all'), {});
+            saveCache('all', 'twitter_all', mergedAll, { immediate: false });
+            if (isDomConnected(dock)) syncViewsForScope('twitter_all', 'all', mergedAll, '', newAllKeys);
+
+            const { handleSet } = readBasedbotFollowedXHandles();
+            if (handleSet.size > 0) {
+              const mineItems = twItems
+                .filter(it => {
+                  const h = extractNormalizedItemHandle(it);
+                  return Boolean(h && handleSet.has(h));
+                })
+                .map(it => ({ ...it, mineVerified: true, followedSource: 'handle' }));
+              if (mineItems.length) {
+                lastLiveFeedAt.set(scopeIdFor('all', 'twitter_mine'), now);
+                feedEmptyMsg.delete(scopeIdFor('all', 'twitter_mine'));
+                const prevMine = getCache('all', 'twitter_mine') || [];
+                const { items: mergedMine, newKeys: newMineKeys } = mergeStreamItems(prevMine, mineItems, cacheCapForFeed('twitter_mine'), {});
+                saveCache('all', 'twitter_mine', mergedMine, { immediate: false });
+                if (isDomConnected(dock)) syncViewsForScope('twitter_mine', 'all', mergedMine, '', newMineKeys);
+              }
+            }
             handled = true;
           }
         }
         return handled;
+      }
+
+      if (data.event === 'mutation') {
+        if (path.startsWith('/api/watchlist')) {
+          for (const k of lastApiPollAt.keys()) {
+            if (String(k).endsWith(':fav')) lastApiPollAt.delete(k);
+          }
+          if (isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
+            for (const col of getCols()) {
+              if (!col.collapsed && feedBaseKey(feedKeyForCol(col)) === 'fav') {
+                triggerColFeedLoad(col, true);
+              }
+            }
+          }
+          return true;
+        }
+        if (path.startsWith('/api/tracker/') || path.startsWith('/api/track') || path.startsWith('/api/wallet')) {
+          invalidateTrackedWalletsCache();
+          for (const k of lastApiPollAt.keys()) {
+            if (String(k).endsWith(':track') || String(k).endsWith(':monitor')) lastApiPollAt.delete(k);
+          }
+          if (isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
+            scheduleBasedbotNativePoll('track');
+            scheduleBasedbotNativePoll('monitor');
+          }
+          return true;
+        }
       }
 
       if (path.startsWith('/api/tokens/metadata') || path.startsWith('/api/tokens/metrics') || path.startsWith('/api/token/')) {
@@ -2814,12 +3249,27 @@
 
       if (path.startsWith('/api/watchlist')) {
         const items = parseBasedbotTokensPayload(data.body, targetChain, tapTf);
-        if (!items) return false;
+        if (!items) {
+          if (isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
+            for (const col of getCols()) {
+              if (!col.collapsed && feedBaseKey(feedKeyForCol(col)) === 'fav') triggerColFeedLoad(col, true);
+            }
+          }
+          return true;
+        }
         loadingFeeds.delete(scopeIdFor(targetChain, 'fav'));
+        loadingFeeds.delete(scopeIdFor('all', 'fav'));
         if (items.length > 0) {
           feedEmptyMsg.delete(scopeIdFor(targetChain, 'fav'));
+          feedEmptyMsg.delete(scopeIdFor('all', 'fav'));
           saveCache(targetChain, 'fav', items, { immediate: false });
           if (isDomConnected(dock)) syncViewsForScope('fav', targetChain, items);
+        } else {
+          clearCache(targetChain, 'fav');
+          clearCache('all', 'fav');
+          const msg = isZh() ? '暂无自选代币（可在页面收藏按钮添加）' : 'Watchlist is empty';
+          feedEmptyMsg.set(scopeIdFor('all', 'fav'), msg);
+          if (isDomConnected(dock)) syncViewsForScope('fav', 'all', [], msg);
         }
         return true;
       }
@@ -2837,38 +3287,140 @@
             syncViewsForScope('monitor', scChain, items);
             if (isMon) syncViewsForScope('monitor', pageChain, items);
           }
+          return true;
         }
-        return true;
       }
 
       if (path.startsWith('/api/tracker/trades') || path.startsWith('/api/track') || path.startsWith('/api/wallet')) {
         const isTr = path.startsWith('/api/tracker/trades');
         const items = parseBasedbotTrackPayload(data.body, isTr ? '' : targetChain);
-        if (!items) return false;
-        const scChain = isTr ? 'all' : (targetChain || 'all');
-        loadingFeeds.delete(scopeIdFor(scChain, 'track'));
-        if (items.length > 0) {
+        if (items && items.length > 0) {
+          const scChain = isTr ? 'all' : (targetChain || 'all');
+          loadingFeeds.delete(scopeIdFor(scChain, 'track'));
           feedEmptyMsg.delete(scopeIdFor(scChain, 'track'));
           const prev = getCache(scChain, 'track') || [];
           const { items: merged, newKeys } = mergeStreamItems(prev, items, cacheCapForFeed('track'), scChain !== 'all' ? { chain: scChain } : {});
           saveCache(scChain, 'track', merged, { immediate: false });
           if (isDomConnected(dock)) syncViewsForScope('track', scChain, merged, '', newKeys);
+          return true;
+        }
+        invalidateTrackedWalletsCache();
+        for (const k of lastApiPollAt.keys()) {
+          if (String(k).endsWith(':track') || String(k).endsWith(':monitor')) lastApiPollAt.delete(k);
+        }
+        if (isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
+          scheduleBasedbotNativePoll('track');
+          scheduleBasedbotNativePoll('monitor');
         }
         return true;
+      }
+
+      if (path.startsWith('/api/x-tracker/')) {
+        const twItems = parseBasedbotTwitterPayload(data.body);
+        if (twItems) {
+          const isFollowedXPath = /\/(?:following|followed|subscribed|handles|mine)\b/i.test(path);
+          if (isFollowedXPath) {
+            const tagged = twItems.map(it => ({ ...it, mineVerified: true, followedSource: 'followed_api' }));
+            loadingFeeds.delete(scopeIdFor('all', 'twitter_mine'));
+            if (tagged.length > 0) {
+              feedEmptyMsg.delete(scopeIdFor('all', 'twitter_mine'));
+              const prev = getCache('all', 'twitter_mine') || [];
+              const { items: merged, newKeys } = mergeStreamItems(prev, tagged, cacheCapForFeed('twitter_mine'), {});
+              saveCache('all', 'twitter_mine', merged, { immediate: false });
+              if (isDomConnected(dock)) syncViewsForScope('twitter_mine', 'all', merged, '', newKeys);
+            }
+          } else {
+            loadingFeeds.delete(scopeIdFor('all', 'twitter_all'));
+            if (twItems.length > 0) {
+              feedEmptyMsg.delete(scopeIdFor('all', 'twitter_all'));
+              const prevAll = getCache('all', 'twitter_all') || [];
+              const { items: mergedAll, newKeys: newAllKeys } = mergeStreamItems(prevAll, twItems, cacheCapForFeed('twitter_all'), {});
+              saveCache('all', 'twitter_all', mergedAll, { immediate: false });
+              if (isDomConnected(dock)) syncViewsForScope('twitter_all', 'all', mergedAll, '', newAllKeys);
+
+              const { handleSet } = readBasedbotFollowedXHandles();
+              if (handleSet.size > 0) {
+                const mineItems = twItems
+                  .filter(it => {
+                    const h = extractNormalizedItemHandle(it);
+                    return Boolean(h && handleSet.has(h));
+                  })
+                  .map(it => ({ ...it, mineVerified: true, followedSource: 'handle' }));
+                if (mineItems.length) {
+                  feedEmptyMsg.delete(scopeIdFor('all', 'twitter_mine'));
+                  const prevMine = getCache('all', 'twitter_mine') || [];
+                  const { items: mergedMine, newKeys: newMineKeys } = mergeStreamItems(prevMine, mineItems, cacheCapForFeed('twitter_mine'), {});
+                  saveCache('all', 'twitter_mine', mergedMine, { immediate: false });
+                  if (isDomConnected(dock)) syncViewsForScope('twitter_mine', 'all', mergedMine, '', newMineKeys);
+                }
+              }
+            }
+          }
+          return true;
+        }
+        const rawHandles = extractFollowedXHandlesFromBody(data.body);
+        if (rawHandles !== null) {
+          recordFollowedXHandles(rawHandles, { replace: true, known: true });
+          const purged = purgeUnfollowedFromTwitterMineCache();
+          if (purged && isDomConnected(dock)) {
+            const cleanedMine = getCache('all', 'twitter_mine') || [];
+            syncViewsForScope('twitter_mine', 'all', cleanedMine, cleanedMine.length ? '' : (isZh() ? '暂无已关注的推特动态' : 'No followed X posts'));
+          }
+          return true;
+        }
+        const updatedMeta = ingestBasedbotTokenMeta(data.body, targetChain);
+        if (updatedMeta > 0) refreshAllOpenTokenViews();
+        return updatedMeta > 0;
       }
 
       if (path.startsWith('/api/twitter') || path.startsWith('/api/social') || /\/social-posts\b/.test(path)) {
         const items = parseBasedbotTwitterPayload(data.body);
         if (!items) return false;
-        const isWalletsFeed = path.includes('/social-posts/wallets');
-        const fkTarget = isWalletsFeed ? 'twitter_mine' : 'twitter_all';
-        loadingFeeds.delete(scopeIdFor('all', fkTarget));
+        const isWalletsFeed = path.includes('/social-posts/wallets') && !path.includes('/counts');
+        const isGlobalFeed = path.includes('/social-posts/feed');
+        if (isWalletsFeed) {
+          const tagged = items.map(it => ({ ...it, mineVerified: true, followedSource: 'wallets' }));
+          loadingFeeds.delete(scopeIdFor('all', 'twitter_mine'));
+          if (tagged.length > 0) {
+            feedEmptyMsg.delete(scopeIdFor('all', 'twitter_mine'));
+            const prev = getCache('all', 'twitter_mine') || [];
+            const { items: merged, newKeys } = mergeStreamItems(prev, tagged, cacheCapForFeed('twitter_mine'), {});
+            saveCache('all', 'twitter_mine', merged, { immediate: false });
+            if (isDomConnected(dock)) syncViewsForScope('twitter_mine', 'all', merged, '', newKeys);
+          } else if (readBasedbotFollowedXHandles().handles.length === 0) {
+            clearCache('all', 'twitter_mine');
+            const msg = isZh() ? '暂无已关注的推特动态' : 'No followed X posts';
+            feedEmptyMsg.set(scopeIdFor('all', 'twitter_mine'), msg);
+            if (isDomConnected(dock)) syncViewsForScope('twitter_mine', 'all', [], msg);
+          }
+          return true;
+        }
+        loadingFeeds.delete(scopeIdFor('all', 'twitter_all'));
         if (items.length > 0) {
-          feedEmptyMsg.delete(scopeIdFor('all', fkTarget));
-          const prev = getCache('all', fkTarget) || [];
-          const { items: merged, newKeys } = mergeStreamItems(prev, items, cacheCapForFeed(fkTarget), {});
-          saveCache('all', fkTarget, merged, { immediate: false });
-          if (isDomConnected(dock)) syncViewsForScope(fkTarget, 'all', merged, '', newKeys);
+          feedEmptyMsg.delete(scopeIdFor('all', 'twitter_all'));
+          const prev = getCache('all', 'twitter_all') || [];
+          const { items: merged, newKeys } = mergeStreamItems(prev, items, cacheCapForFeed('twitter_all'), {});
+          saveCache('all', 'twitter_all', merged, { immediate: false });
+          if (isDomConnected(dock)) syncViewsForScope('twitter_all', 'all', merged, '', newKeys);
+
+          if (!isGlobalFeed) {
+            const { handleSet } = readBasedbotFollowedXHandles();
+            if (handleSet.size > 0) {
+              const mineItems = items
+                .filter(it => {
+                  const h = extractNormalizedItemHandle(it);
+                  return Boolean(h && handleSet.has(h));
+                })
+                .map(it => ({ ...it, mineVerified: true, followedSource: 'handle' }));
+              if (mineItems.length) {
+                feedEmptyMsg.delete(scopeIdFor('all', 'twitter_mine'));
+                const prevMine = getCache('all', 'twitter_mine') || [];
+                const { items: mergedMine, newKeys: newMineKeys } = mergeStreamItems(prevMine, mineItems, cacheCapForFeed('twitter_mine'), {});
+                saveCache('all', 'twitter_mine', mergedMine, { immediate: false });
+                if (isDomConnected(dock)) syncViewsForScope('twitter_mine', 'all', mergedMine, '', newMineKeys);
+              }
+            }
+          }
         }
         return true;
       }
@@ -2897,7 +3449,7 @@
     twitter: {
       key: 'twitter', zh: '推特', en: 'X Feed', titleZh: '推特', titleEn: 'X Feed',
       buildUrl: () => '/trackers',
-      read: doc => readBasedbotTwitterDom(doc)
+      read: (doc, _ch, fk) => readBasedbotTwitterDom(doc, fk)
     },
     trending: {
       key: 'trending', zh: '热门', en: 'Hot', titleZh: '热门', titleEn: 'Hot',
@@ -3065,9 +3617,63 @@
     return box;
   }
 
-  function makeWalletAvatarBox(url) {
+  function hashWalletSeed(raw) {
+    const s = String(raw || '').trim() || 'wallet';
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function makeSvgEl(tag, attrs) {
+    const el = typeof document.createElementNS === 'function'
+      ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+      : document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+    }
+    return el;
+  }
+
+  function makeBasedbotDefaultWalletSvg(seed) {
+    const h = hashWalletSeed(seed);
+    const palette = ['#2dd4bf', '#38bdf8', '#a78bfa', '#fb923c', '#4ade80', '#f472b6', '#facc15', '#818cf8'];
+    const c1 = palette[h % palette.length];
+    const c2 = palette[(h + 3) % palette.length];
+    const rot = ((h >>> 6) % 4) * 45 + 15;
+    const svg = makeSvgEl('svg', {
+      viewBox: '0 0 24 24',
+      width: '16',
+      height: '16',
+      'aria-hidden': 'true',
+      class: 'xxbb-sb-av-default'
+    });
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '12', fill: '#111827' }));
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '11', fill: 'none', stroke: c1, 'stroke-opacity': '0.35', 'stroke-width': '1.2' }));
+    svg.append(makeSvgEl('rect', {
+      x: '5', y: '5', width: '14', height: '14', rx: '3.2', fill: c1, 'fill-opacity': '0.88',
+      transform: `rotate(${rot} 12 12)`
+    }));
+    svg.append(makeSvgEl('rect', {
+      x: '7.5', y: '7.5', width: '9', height: '9', rx: '2', fill: c2,
+      transform: `rotate(${rot + 45} 12 12)`
+    }));
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '2.2', fill: '#0b0f17' }));
+    return svg;
+  }
+
+  function makeWalletAvatarBox(url, seed = '') {
     const box = document.createElement('span');
     box.className = 'xxbb-sb-av-wallet';
+    const attachDefault = () => {
+      delete box.dataset.empty;
+      box.dataset.default = 'true';
+      box.append(makeBasedbotDefaultWalletSvg(seed));
+    };
     const safeUrl = sanitizeUrl(url);
     if (safeUrl) {
       const img = document.createElement('img');
@@ -3077,11 +3683,11 @@
       img.referrerPolicy = 'no-referrer';
       img.onerror = () => {
         img.remove();
-        box.dataset.empty = 'true';
+        attachDefault();
       };
       box.append(img);
     } else {
-      box.dataset.empty = 'true';
+      attachDefault();
     }
     return box;
   }
@@ -3347,7 +3953,8 @@
 
       const r2 = document.createElement('div');
       r2.className = 'xxbb-sb-tr-maker';
-      const avW = makeWalletAvatarBox(item.walletAvatar);
+      const avSeed = String(item.walletAddress || item.makerHref || item.maker || '').trim();
+      const avW = makeWalletAvatarBox(item.walletAvatar, avSeed);
       const wBtn = document.createElement('button');
       wBtn.type = 'button';
       wBtn.className = 'xxbb-sb-wallet-btn';
@@ -3524,6 +4131,14 @@
       displayItems = filterTrackItems(displayItems, tf, expectedUnit);
     } else {
       view.lastFilterSig = '';
+      if (fk === 'twitter_mine') {
+        const rawLen = displayItems.length;
+        displayItems = filterTwitterMineItems(displayItems);
+        if (displayItems.length < rawLen) {
+          if (displayItems.length) saveCache('all', 'twitter_mine', displayItems, { immediate: false });
+          else clearCache('all', 'twitter_mine');
+        }
+      }
       if (isTokenFeed) displayItems = sortTokenItems(displayItems, tokSort);
     }
 
@@ -3535,6 +4150,8 @@
       effectiveEmpty = zh
         ? `当前过滤无匹配交易（共 ${items.length} 条缓存，可调整方向或最小金额）`
         : `No trades match filter (${items.length} buffered)`;
+    } else if (!displayItems.length && fk === 'twitter_mine' && (!effectiveEmpty || /正在读取|Loading/i.test(effectiveEmpty))) {
+      effectiveEmpty = zh ? '暂无已关注的推特动态' : 'No followed X posts';
     }
 
     const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', displayItems, newTab, currentLang, effectiveEmpty]);
@@ -3691,7 +4308,8 @@
       const rowKey = dupCount === 0 ? baseKey : (baseKey + '#' + dupCount);
       const itemSig = JSON.stringify([
         item.kind, item.title, item.mc, item.pct5m, item.pct1h, item.pct24h, item.pct, item.value, item.down,
-        item.symbol, item.amount, item.sideText, item.maker, item.body, item.wallets, zh, newTab, displayPeriod
+        item.symbol, item.amount, item.sideText, item.maker, item.walletAvatar, item.walletAddress, item.makerHref,
+        item.body, item.wallets, zh, newTab, displayPeriod
       ]);
       const prevEntry = view.rowMap.get(rowKey);
       const isNewItem = Boolean(newKeySet && newKeySet.has(baseKey));
@@ -4566,9 +5184,14 @@
         renderItemsIntoView(view, col, cached);
       } else {
         const unauth = isBasedbotUnauthenticated(typeof document !== 'undefined' ? document : null);
-        const defaultEmpty = (fk !== 'trending' && fk !== 'recent' && fk !== 'twitter' && unauth)
-          ? (zh ? '请先点击页面右上角「连接」登录钱包以加载实时数据' : 'Connect wallet ("连接" / Connect) to load feed')
-          : (zh ? ('正在读取 BasedBot ' + activeFeed.zh + '…') : ('Loading BasedBot ' + activeFeed.en + '…'));
+        const hasFollowedMine = fk === 'twitter_mine'
+          ? (readBasedbotTrackedWallets().addresses.length > 0 || readBasedbotFollowedXHandles().handles.length > 0)
+          : false;
+        const defaultEmpty = (fk === 'twitter_mine' && !hasFollowedMine)
+          ? (zh ? '暂无已关注的推特动态' : 'No followed X posts')
+          : ((fk !== 'trending' && fk !== 'recent' && fk !== 'twitter' && unauth)
+            ? (zh ? '请先点击页面右上角「连接」登录钱包以加载实时数据' : 'Connect wallet ("连接" / Connect) to load feed')
+            : (zh ? ('正在读取 BasedBot ' + activeFeed.zh + '…') : ('Loading BasedBot ' + activeFeed.en + '…')));
         renderItemsIntoView(view, col, [], feedEmptyMsg.get(scopeKey) || defaultEmpty);
       }
     }
@@ -4764,7 +5387,10 @@
 
     if (base === 'monitor') {
       const apiKey = 'mon:' + scopeKey;
-      if (apiInFlight.has(apiKey) && !force) return;
+      if (apiInFlight.has(apiKey)) {
+        if (force) apiPendingRerun.add(apiKey);
+        return;
+      }
       loadingFeeds.add(scopeKey);
       const p = fetchBasedbotMonitorApi(colChain).then(res => {
         loadingFeeds.delete(scopeKey);
@@ -4811,14 +5437,22 @@
             }
           }
         }
-      }).finally(() => apiInFlight.delete(apiKey));
+      }).finally(() => {
+        apiInFlight.delete(apiKey);
+        if (apiPendingRerun.delete(apiKey) && isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
+          triggerColFeedLoad(colOrKey, true, explicitChain);
+        }
+      });
       apiInFlight.set(apiKey, p);
       return;
     }
 
     if (base === 'track') {
       const apiKey = 'tr:' + scopeKey;
-      if (apiInFlight.has(apiKey) && !force) return;
+      if (apiInFlight.has(apiKey)) {
+        if (force) apiPendingRerun.add(apiKey);
+        return;
+      }
       loadingFeeds.add(scopeKey);
       const p = fetchBasedbotTrackApi(colChain, '').then(res => {
         loadingFeeds.delete(scopeKey);
@@ -4850,7 +5484,12 @@
             }
           }
         }
-      }).finally(() => apiInFlight.delete(apiKey));
+      }).finally(() => {
+        apiInFlight.delete(apiKey);
+        if (apiPendingRerun.delete(apiKey) && isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
+          triggerColFeedLoad(colOrKey, true, explicitChain);
+        }
+      });
       apiInFlight.set(apiKey, p);
       return;
     }
@@ -4885,12 +5524,13 @@
       const subKey = col?.xSub === 'mine' ? 'mine' : (col?.xSub === 'rec' ? 'rec' : 'all');
       const apiKey = 'tw:' + fk;
       if (apiInFlight.has(apiKey) && !force) return;
-      loadingFeeds.add(scopeIdFor('all', fk));
+      const twScope = scopeIdFor('all', fk);
+      loadingFeeds.add(twScope);
       const p = fetchBasedbotTwitterApi(subKey, '').then(res => {
-        loadingFeeds.delete(scopeIdFor('all', fk));
+        loadingFeeds.delete(twScope);
         if (res.ok && res.items.length) {
-          feedEmptyMsg.delete(scopeIdFor('all', fk));
-          const st = getLoadMoreState(scopeIdFor('all', fk));
+          feedEmptyMsg.delete(twScope);
+          const st = getLoadMoreState(twScope);
           st.cursor = res.nextCursor || '';
           st.ended = !st.cursor;
           const prev = getCache('all', fk) || [];
@@ -4899,8 +5539,38 @@
           if (isDomConnected(dock)) syncViewsForScope(fk, 'all', merged, '', newKeys);
           return;
         }
+        if (subKey === 'mine') {
+          const domTw = readBasedbotTwitterDom(typeof document !== 'undefined' ? document : null, 'twitter_mine');
+          if (domTw.length) {
+            feedEmptyMsg.delete(twScope);
+            const prev = getCache('all', fk) || [];
+            const { items: merged, newKeys } = mergeStreamItems(prev, domTw, cacheCapForFeed(fk), {});
+            saveCache('all', fk, merged);
+            if (isDomConnected(dock)) syncViewsForScope(fk, 'all', merged, '', newKeys);
+            return;
+          }
+          if (res.confirmedEmpty) {
+            clearCache('all', fk);
+            const st = getLoadMoreState(twScope);
+            st.cursor = '';
+            st.ended = true;
+          }
+          if (isDomConnected(dock)) {
+            const remaining = filterTwitterMineItems(getCache('all', fk) || []);
+            if (!remaining.length) {
+              clearCache('all', fk);
+              const msg = zh ? '暂无已关注的推特动态' : 'No followed X posts';
+              if (feedEmptyMsg.get(twScope) !== msg) {
+                feedEmptyMsg.set(twScope, msg);
+                syncViewsForScope(fk, 'all', [], msg);
+              }
+            } else {
+              syncViewsForScope(fk, 'all', remaining);
+            }
+          }
+          return;
+        }
         if (isDomConnected(dock)) {
-          const twScope = scopeIdFor('all', fk);
           const hasWarm = Boolean(getCache('all', fk)?.length);
           if (!hasWarm) {
             const msg = zh ? '暂无社媒动态' : 'No social feed items';
@@ -5000,9 +5670,12 @@
       const base = feedBaseKey(fk);
       if (base === 'recent' || base === 'fav') continue;
       const colChain = resolveColEffectiveChain(col);
-      const domItems = FEEDS[base]?.read?.(doc, colChain) || [];
+      const scopeKey = scopeIdFor(colChain, fk);
+      if (base !== 'track' && base !== 'twitter' && (lastApiPollAt.get(scopeKey) || 0) > 0 && getCache(colChain, fk)?.length) {
+        continue;
+      }
+      const domItems = FEEDS[base]?.read?.(doc, colChain, fk) || [];
       if (domItems.length) {
-        lastLiveFeedAt.set(scopeIdFor(colChain, fk), Date.now());
         if (base === 'track' || base === 'twitter') {
           const prev = getCache(colChain, fk) || [];
           const { items: merged, newKeys } = mergeStreamItems(prev, domItems, cacheCapForFeed(fk), colChain !== 'all' ? { chain: colChain } : {});
@@ -5063,16 +5736,17 @@
           }
         }
       } else {
-        let domItems = FEEDS[base]?.read?.(doc, colChain) || [];
-        if (!domItems.length) {
+        const lastAt = lastApiPollAt.get(scopeKey) || 0;
+        const preserveApiRows = base !== 'track' && base !== 'twitter' && lastAt > 0 && Boolean(getCache(colChain, fk)?.length);
+        let domItems = preserveApiRows ? [] : (FEEDS[base]?.read?.(doc, colChain, fk) || []);
+        if (!domItems.length && !preserveApiRows) {
           const frameKey = base + ':' + (colChain || 'all');
           const f = framesByUrl.get(frameKey);
           try {
-            if (f?.contentDocument) domItems = FEEDS[base]?.read?.(f.contentDocument, colChain) || [];
+            if (f?.contentDocument) domItems = FEEDS[base]?.read?.(f.contentDocument, colChain, fk) || [];
           } catch {}
         }
         if (domItems.length) {
-          lastLiveFeedAt.set(scopeKey, now);
           if (base === 'track' || base === 'twitter') {
             const prev = getCache(colChain, fk) || [];
             const { items: merged, newKeys } = mergeStreamItems(prev, domItems, cacheCapForFeed(fk), colChain !== 'all' ? { chain: colChain } : {});
@@ -5083,10 +5757,8 @@
             syncViewsForScope(fk, colChain, domItems);
           }
         }
-        const lastAt = lastApiPollAt.get(scopeKey) || 0;
-        const lastLiveAt = lastLiveFeedAt.get(scopeKey) || 0;
         const pollInterval = base === 'track' ? 2500 : (base === 'monitor' ? 3000 : (base === 'twitter' ? 4000 : 5000));
-        if ((now - lastLiveAt >= pollInterval) && (now - lastAt >= pollInterval)) {
+        if (now - lastAt >= pollInterval) {
           triggerColFeedLoad(col, false);
         }
       }
@@ -5416,6 +6088,13 @@
     parseBasedbotMonitorPayload,
     parseBasedbotTrackPayload,
     parseBasedbotTwitterPayload,
+    normalizeXHandle,
+    readBasedbotFollowedXHandles,
+    recordFollowedXHandles,
+    filterTwitterMineItems,
+    purgeUnfollowedFromTwitterMineCache,
+    fetchBasedbotTwitterApi,
+    readBasedbotTwitterDom,
     readBasedbotTrackedWallets,
     readNativeBasedbotWatchlist,
     resolveBasedbotTokenIcon,
@@ -5464,6 +6143,12 @@
     window.addEventListener('storage', ev => {
       if (!ev || ev.key === null || (typeof ev.key === 'string' && ev.key.startsWith('trackerBoot:w:'))) {
         invalidateTrackedWalletsCache();
+      }
+      if (!ev || ev.key === null || (typeof ev.key === 'string' && ev.key.startsWith('x_tracker_'))) {
+        if (purgeUnfollowedFromTwitterMineCache() && isDomConnected(dock)) {
+          const cleanedMine = getCache('all', 'twitter_mine') || [];
+          syncViewsForScope('twitter_mine', 'all', cleanedMine, cleanedMine.length ? '' : (isZh() ? '暂无已关注的推特动态' : 'No followed X posts'));
+        }
       }
     });
     window.addEventListener('pageshow', () => {

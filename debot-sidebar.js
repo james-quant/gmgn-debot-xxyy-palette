@@ -919,7 +919,7 @@
     return true;
   }
 
-  const NATIVE_FEED_DEBOUNCE_MS = 1200;
+  const NATIVE_FEED_DEBOUNCE_MS = 300;
   const WS_LAG_RETRY_MS = 450;
   const nativeFeedRefreshState = new Map();
 
@@ -943,7 +943,7 @@
 
     let st = nativeFeedRefreshState.get(base);
     if (!st) {
-      st = { inFlight: false, lastFiredAt: 0, pending: false, timer: 0, retryTimer: 0 };
+      st = { inFlight: false, lastFiredAt: 0, pending: false, timer: 0, retryTimer: 0, burstSnaps: null };
       nativeFeedRefreshState.set(base, st);
     }
 
@@ -953,7 +953,7 @@
       return `${list.length}:${top?.id || top?.txHash || top?.href || top?.symbol || ''}:${top?.ts || ''}`;
     };
 
-    const fireOnce = (isRetry = false) => {
+    const fireOnce = (isRetry = false, isTrailing = false) => {
       if (st.timer && typeof clearTimeout === 'function') {
         try { clearTimeout(st.timer); } catch {}
       }
@@ -964,10 +964,24 @@
       st.retryTimer = 0;
       st.pending = false;
       if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return;
+      const cols = getCols();
+      if (!isRetry && !st.burstSnaps) {
+        const initSnaps = [];
+        const seenInit = new Set();
+        for (const col of cols) {
+          if (col.collapsed) continue;
+          const fk = feedKeyForCol(col);
+          if (feedBaseKey(fk) !== base) continue;
+          const colChain = resolveColEffectiveChain(col);
+          const scopeKey = scopeIdFor(colChain, fk);
+          if (seenInit.has(scopeKey)) continue;
+          seenInit.add(scopeKey);
+          initSnaps.push({ fk, colChain, sig: sigForList(getCache(colChain, fk)) });
+        }
+        st.burstSnaps = initSnaps;
+      }
       const seenScopes = new Set();
       const promises = [];
-      const scopeSnaps = [];
-      const cols = getCols();
       st.lastFiredAt = Date.now();
       for (const col of cols) {
         if (col.collapsed) continue;
@@ -977,34 +991,41 @@
         const scopeKey = scopeIdFor(colChain, fk);
         if (seenScopes.has(scopeKey)) continue;
         seenScopes.add(scopeKey);
-        if (!isRetry) scopeSnaps.push({ fk, colChain, sig: sigForList(getCache(colChain, fk)) });
-        const res = triggerColFeedLoad(col, false);
+        const res = triggerColFeedLoad(col, false, '', { bypassInFlight: true });
         if (res && typeof res.then === 'function') promises.push(res);
       }
-      if (!promises.length) return;
+      if (!promises.length) {
+        st.burstSnaps = null;
+        return;
+      }
       st.inFlight = true;
       Promise.allSettled(promises).then(() => {
         st.inFlight = false;
-        if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return;
+        if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) {
+          st.burstSnaps = null;
+          return;
+        }
         if (st.pending) {
           const wait = Math.max(0, NATIVE_FEED_DEBOUNCE_MS - (Date.now() - st.lastFiredAt));
           if (wait === 0) {
-            if (!st.timer) fireOnce(false);
+            if (!st.timer) fireOnce(false, true);
           } else if (!st.timer && typeof setTimeout === 'function') {
             st.timer = setTimeout(() => {
               st.timer = 0;
-              if (!st.inFlight && st.pending && isDomConnected(dock)) fireOnce(false);
+              if (!st.inFlight && st.pending && isDomConnected(dock)) fireOnce(false, true);
             }, wait);
             if (typeof st.timer?.unref === 'function') st.timer.unref();
           }
           return;
         }
-        if (!isRetry && !st.timer && !st.retryTimer && typeof setTimeout === 'function') {
-          const unchanged = scopeSnaps.length > 0 && scopeSnaps.every(s => sigForList(getCache(s.colChain, s.fk)) === s.sig);
+        const checkSnaps = st.burstSnaps || [];
+        st.burstSnaps = null;
+        if (!isRetry && !isTrailing && !st.timer && !st.retryTimer && typeof setTimeout === 'function') {
+          const unchanged = checkSnaps.length > 0 && checkSnaps.every(s => sigForList(getCache(s.colChain, s.fk)) === s.sig);
           if (unchanged) {
             st.retryTimer = setTimeout(() => {
               st.retryTimer = 0;
-              if (!st.inFlight && !st.pending && !st.timer && isDomConnected(dock)) fireOnce(true);
+              if (!st.inFlight && !st.pending && !st.timer && isDomConnected(dock)) fireOnce(true, false);
             }, WS_LAG_RETRY_MS);
             if (typeof st.retryTimer?.unref === 'function') st.retryTimer.unref();
           }
@@ -1014,7 +1035,7 @@
 
     const now = Date.now();
     if (!st.inFlight && (!st.lastFiredAt || (now - st.lastFiredAt) >= NATIVE_FEED_DEBOUNCE_MS)) {
-      fireOnce(false);
+      fireOnce(false, false);
       return true;
     }
     st.pending = true;
@@ -1022,7 +1043,7 @@
       const wait = Math.max(1, NATIVE_FEED_DEBOUNCE_MS - (now - st.lastFiredAt));
       st.timer = setTimeout(() => {
         st.timer = 0;
-        if (!st.inFlight && st.pending && isDomConnected(dock)) fireOnce(false);
+        if (!st.inFlight && st.pending && isDomConnected(dock)) fireOnce(false, true);
       }, wait);
       if (typeof st.timer?.unref === 'function') st.timer.unref();
     }
@@ -3515,10 +3536,11 @@
 
   // Direct JSON API Fast-Path (6s timeout, credentials: 'include', single-flight dedupe)
   const API_TIMEOUT_MS = 6000;
-  const REMARKS_API_TTL_MS = 60000;
-  const FAV_GROUPS_TTL_MS = 10 * 60 * 1000;
-  const WALLET_GROUPS_TTL_MS = 10 * 60 * 1000;
-  const TWITTER_SUBS_TTL_MS = 5 * 60 * 1000;
+  const REMARKS_API_TTL_MS = 20000;
+  const FAV_GROUPS_TTL_MS = 60000;
+  const WALLET_GROUPS_TTL_MS = 60000;
+  const TWITTER_SUBS_TTL_MS = 60000;
+  const API_FALLBACK_COOLDOWN_MS = 20000;
   const OWN_WALLETS_TTL_MS = 60000;
   const OWN_WALLETS_EMPTY_TTL_MS = 120000;
   const OWN_WALLETS_COOLDOWN_MS = 60000;
@@ -3530,7 +3552,27 @@
   const TWITTER_TIMELINE_TYPES = 'tweet|retweet|quote|reName|reImage|reDescription|delTweet|follow|unfollow|reply';
   const apiInFlight = new Map();
   const apiLastFetchedAt = new Map();
-  const apiFallbackScopes = new Set();
+  const apiFallbackScopes = new Map();
+  let apiReqSeq = 0;
+  const apiLatestCompletedSeq = new Map();
+
+  function isApiFallbackActive(scopeKey) {
+    const failedAt = apiFallbackScopes.get(scopeKey) || 0;
+    if (!failedAt) return false;
+    if (Date.now() - failedAt >= API_FALLBACK_COOLDOWN_MS) {
+      apiFallbackScopes.delete(scopeKey);
+      return false;
+    }
+    return true;
+  }
+
+  function markApiFallback(scopeKey) {
+    if (scopeKey) apiFallbackScopes.set(scopeKey, Date.now());
+  }
+
+  function clearApiFallback(scopeKey) {
+    if (scopeKey) apiFallbackScopes.delete(scopeKey);
+  }
 
   let remarkApiMap = new Map();
   let remarkApiCacheTs = 0;
@@ -4565,6 +4607,8 @@
         makerColor,
         makerHref,
         walletAvatar,
+        fromRemark: Boolean(remarkHit?.remark),
+        kolName: rawKolName,
         pnl,
         pnlDown,
         side,
@@ -5268,9 +5312,19 @@
     const cursor = opts?.cursor ? String(opts.cursor) : '';
     const subTag = base === 'twitter' ? String(feedKey || 'twitter_all') : base;
     const scopeKey = chain + ':' + subTag + (page > 1 ? ':p' + page : '') + (cursor ? ':c:' + cursor.slice(0, 24) : '');
-    if (apiInFlight.has(scopeKey) && !opts?.force) {
+    if (apiInFlight.has(scopeKey) && !opts?.force && !opts?.bypassInFlight) {
       return apiInFlight.get(scopeKey);
     }
+    const mySeq = ++apiReqSeq;
+    const isFreshSnapshotReq = !cursor && page === 1;
+    const finishSnapshot = resObj => {
+      if (isFreshSnapshotReq) {
+        const latestSeq = apiLatestCompletedSeq.get(scopeKey) || 0;
+        if (mySeq < latestSeq) return { ok: true, superseded: true };
+        apiLatestCompletedSeq.set(scopeKey, mySeq);
+      }
+      return resObj;
+    };
 
     const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://debot.ai';
     const run = (async () => {
@@ -5294,7 +5348,7 @@
           }
           if (feedKey === 'twitter_mine' && Array.isArray(configIds) && configIds.length === 0) {
             apiLastFetchedAt.set(apiKey, Date.now());
-            apiFallbackScopes.delete(scopeIdFor('all', feedKey));
+            clearApiFallback(scopeIdFor('all', feedKey));
             return { ok: true, items: [], next: '', hasMore: false, noSubs: true, chain: 'all' };
           }
           const cidParam = encodeURIComponent(Array.isArray(configIds) ? configIds.join('|') : '');
@@ -5308,9 +5362,9 @@
         if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_twitter_shape' };
         if (!cursor) {
           apiLastFetchedAt.set(apiKey, Date.now());
-          apiFallbackScopes.delete(scopeIdFor('all', feedKey));
+          clearApiFallback(scopeIdFor('all', feedKey));
         }
-        return { ok: true, items: parsed.items.slice(0, 300), next: parsed.next || '', hasMore: parsed.hasMore, chain: 'all' };
+        return finishSnapshot({ ok: true, items: parsed.items.slice(0, 300), next: parsed.next || '', hasMore: parsed.hasMore, chain: 'all' });
       }
 
       if (base === 'track') {
@@ -5362,9 +5416,9 @@
         }
         if (!cursor) {
           apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
-          apiFallbackScopes.delete(scopeIdFor(chain, feedKey));
+          clearApiFallback(scopeIdFor(chain, feedKey));
         }
-        return { ok: true, items: items.slice(0, 300), next: parsed.next || '', trackedCount, chain };
+        return finishSnapshot({ ok: true, items: items.slice(0, 300), next: parsed.next || '', trackedCount, chain });
       }
 
       if (base === 'trending') {
@@ -5376,8 +5430,8 @@
         if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
         const items = filterItemsByDebotChain(parsed, chain).slice(0, 60);
         apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
-        apiFallbackScopes.delete(scopeIdFor(chain, feedKey));
-        return { ok: true, items, chain };
+        clearApiFallback(scopeIdFor(chain, feedKey));
+        return finishSnapshot({ ok: true, items, chain });
       }
 
       if (base === 'monitor') {
@@ -5415,7 +5469,7 @@
         const items = filterItemsByDebotChain(parsed, chain).slice(0, page > 1 ? 120 : 48);
         if (page === 1) {
           apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
-          apiFallbackScopes.delete(scopeIdFor(chain, feedKey));
+          clearApiFallback(scopeIdFor(chain, feedKey));
           // If heatmap finishes after 40ms grace, merge signal counts seamlessly into live cache & view
           if (!heatDone) {
             monitoredHeat.then(lateHeat => {
@@ -5441,7 +5495,7 @@
             }).catch(() => {});
           }
         }
-        return { ok: true, items, chain, page };
+        return finishSnapshot({ ok: true, items, chain, page });
       }
 
       if (base === 'fav') {
@@ -5468,7 +5522,7 @@
           const fastMerged = mergeFavRankResponses(fastResponses, syncKnownIds, chain, baseOrigin);
           if (fastMerged.ok && fastMerged.items.length > 0) {
             apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
-            apiFallbackScopes.delete(scopeIdFor(chain, feedKey));
+            clearApiFallback(scopeIdFor(chain, feedKey));
             // Quietly inspect any extra server-discovered groups not yet queried
             groupsPromise.then(gRes => {
               if (!gRes?.ok || !Array.isArray(gRes.groups)) return;
@@ -5482,7 +5536,7 @@
                 }
               }).catch(() => {});
             }).catch(() => {});
-            return { ok: true, items: fastMerged.items, chain };
+            return finishSnapshot({ ok: true, items: fastMerged.items, chain });
           }
         }
 
@@ -5520,8 +5574,8 @@
           return { ok: false, fallback: true, reason: 'empty_fav_api' };
         }
         apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
-        apiFallbackScopes.delete(scopeIdFor(chain, feedKey));
-        return { ok: true, items: finalMerged.items, chain };
+        clearApiFallback(scopeIdFor(chain, feedKey));
+        return finishSnapshot({ ok: true, items: finalMerged.items, chain });
       }
 
       return { ok: false, fallback: true, reason: 'unknown' };
@@ -5657,22 +5711,88 @@
     return box;
   }
 
-  function makeWalletAvatarBox(url) {
+  function hashWalletSeed(raw) {
+    const s = String(raw || '').trim() || 'wallet';
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function makeSvgEl(tag, attrs) {
+    const el = typeof document.createElementNS === 'function'
+      ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+      : document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+    }
+    return el;
+  }
+
+  function makeDeBotDefaultWalletSvg(seed) {
+    const h = hashWalletSeed(seed);
+    const palette = ['#22c55e', '#06b6d4', '#8b5cf6', '#f59e0b', '#3b82f6', '#ec4899', '#10b981', '#eab308'];
+    const fg = palette[h % palette.length];
+    const accent = palette[(h >>> 5) % palette.length];
+    const svg = makeSvgEl('svg', {
+      viewBox: '0 0 24 24',
+      width: '16',
+      height: '16',
+      'aria-hidden': 'true',
+      class: 'xxdb-sb-av-default'
+    });
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '12', fill: '#161b22' }));
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '11.2', fill: 'none', stroke: fg, 'stroke-opacity': '0.28', 'stroke-width': '1' }));
+    let lit = 0;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 3; c++) {
+        const bit = (h >>> ((r * 3 + c) % 24)) & 1;
+        if (!bit && !(r === 2 && c === 2 && lit === 0)) continue;
+        lit++;
+        const fill = (r === 2 && c === 2) ? accent : fg;
+        const y = 4.5 + r * 3;
+        const xLeft = 4.5 + c * 3;
+        svg.append(makeSvgEl('rect', { x: xLeft, y, width: '2.7', height: '2.7', rx: '0.6', fill }));
+        if (c < 2) {
+          const xRight = 4.5 + (4 - c) * 3;
+          svg.append(makeSvgEl('rect', { x: xRight, y, width: '2.7', height: '2.7', rx: '0.6', fill }));
+        }
+      }
+    }
+    return svg;
+  }
+
+  function makeWalletAvatarBox(url, seed = '') {
     const box = document.createElement('span');
     box.className = 'xxdb-sb-av-wallet';
-    if (url) {
+    const attachDefault = () => {
+      delete box.dataset.empty;
+      box.dataset.default = 'true';
+      box.append(makeDeBotDefaultWalletSvg(seed));
+    };
+    const rawUrl = String(url || '').trim();
+    const isSafeUrl = Boolean(rawUrl && (
+      isValidWalletDataAvatar(rawUrl)
+      || /^https?:\/\//i.test(rawUrl)
+      || (/^\//.test(rawUrl) && !/^\/(?:null|undefined)$/i.test(rawUrl))
+    ));
+    if (isSafeUrl) {
       const img = document.createElement('img');
-      img.src = url;
+      img.src = rawUrl;
       img.alt = '';
       img.loading = 'lazy';
-      if (!url.startsWith('data:')) img.referrerPolicy = 'no-referrer';
+      if (!rawUrl.startsWith('data:')) img.referrerPolicy = 'no-referrer';
       img.onerror = () => {
         img.remove();
-        box.dataset.empty = 'true';
+        attachDefault();
       };
       box.append(img);
     } else {
-      box.dataset.empty = 'true';
+      attachDefault();
     }
     return box;
   }
@@ -5925,8 +6045,10 @@
 
       const r2 = document.createElement('div');
       r2.className = 'xxdb-sb-tr-maker';
+      const avSeed = String(item.walletAddress || item.makerHref || item.maker || '').trim();
       card._walletAvUrl = item.walletAvatar || '';
-      const avW = makeWalletAvatarBox(item.walletAvatar);
+      card._walletAvSeed = avSeed;
+      const avW = makeWalletAvatarBox(item.walletAvatar, avSeed);
       const cleanMaker = stripOuterRemarkBrackets(item.maker || '');
       const wBtn = document.createElement('button');
       wBtn.type = 'button';
@@ -6574,10 +6696,12 @@
       const makerRow = node.querySelector('.xxdb-sb-tr-maker');
       if (makerRow) {
         const nextWalletAv = item.walletAvatar || '';
-        if ((node._walletAvUrl || '') !== nextWalletAv) {
+        const nextWalletSeed = String(item.walletAddress || item.makerHref || item.maker || '').trim();
+        if ((node._walletAvUrl || '') !== nextWalletAv || (!nextWalletAv && (node._walletAvSeed || '') !== nextWalletSeed)) {
           node._walletAvUrl = nextWalletAv;
+          node._walletAvSeed = nextWalletSeed;
           const oldAv = makerRow.querySelector('.xxdb-sb-av-wallet');
-          const freshAv = makeWalletAvatarBox(nextWalletAv);
+          const freshAv = makeWalletAvatarBox(nextWalletAv, nextWalletSeed);
           if (oldAv) {
             makerRow.insertBefore(freshAv, oldAv);
             oldAv.remove();
@@ -6842,7 +6966,7 @@
     const st = getLoadMoreState(scopeKey);
     if (st.loading || st.ended) return { ok: false, skipped: true, ended: st.ended };
 
-    const isApiActive = API_FEED_SET.has(base) && hasFetchImpl(opts) && !apiFallbackScopes.has(scopeKey);
+    const isApiActive = API_FEED_SET.has(base) && hasFetchImpl(opts) && !isApiFallbackActive(scopeKey);
     if (isApiActive) {
       if (base === 'track' || base === 'twitter') {
         if (!st.nextCursor) {
@@ -8156,7 +8280,7 @@
     for (const sc of collectActiveScopes(cols)) {
       const feed = FEEDS[sc.base];
       if (!feed || feed.localOnly) continue;
-      if (API_FEED_SET.has(sc.base) && fetchAvailable && !apiFallbackScopes.has(sc.scopeKey)) continue;
+      if (API_FEED_SET.has(sc.base) && fetchAvailable && !isApiFallbackActive(sc.scopeKey)) continue;
       const u = targetNormalizedUrlForScope(sc.fk, sc.colChain);
       if (u) wanted.add(u);
     }
@@ -8597,7 +8721,7 @@
   }
 
   function applyRemarksToCachedFeeds(remarks) {
-    if (!remarks || !(remarks instanceof Map) || !remarks.size) return;
+    const rMap = (remarks instanceof Map) ? remarks : new Map();
     let touchedTrack = false;
     let touchedMon = false;
     const touchedScopes = [];
@@ -8609,21 +8733,33 @@
       if (fk === 'track') {
         let hitThis = false;
         for (const item of list) {
-          const hit = resolveDeBotWalletRemark(item?.makerHref || item?.walletAddress || item?.maker, remarks);
-          if (hit && (hit.remark !== item.maker || hit.color !== item.makerColor)) {
-            item.maker = stripOuterRemarkBrackets(hit.remark);
-            item.makerColor = hit.color || '';
+          const hit = rMap.size ? resolveDeBotWalletRemark(item?.makerHref || item?.walletAddress || item?.maker, rMap) : null;
+          if (hit) {
+            if (hit.remark !== item.maker || hit.color !== item.makerColor || (hit.avatarUrl && hit.avatarUrl !== item.walletAvatar) || (hit.emoji && hit.emoji !== item.makerEmoji)) {
+              item.maker = stripOuterRemarkBrackets(hit.remark);
+              item.makerColor = hit.color || '';
+              item.fromRemark = true;
+              if (hit.avatarUrl) item.walletAvatar = hit.avatarUrl;
+              if (hit.emoji) item.makerEmoji = hit.emoji;
+              touchedTrack = true;
+              hitThis = true;
+            }
+          } else if (item?.fromRemark) {
+            const fallbackName = item.kolName || (item.walletAddress ? shortAddr(item.walletAddress) : '');
+            if (fallbackName && fallbackName !== item.maker) item.maker = fallbackName;
+            item.makerColor = '';
+            item.fromRemark = false;
             touchedTrack = true;
             hitThis = true;
           }
         }
         if (hitThis) touchedScopes.push({ ch, fk, list });
-      } else if (fk === 'monitor') {
+      } else if (fk === 'monitor' && rMap.size) {
         let hitThis = false;
         for (const item of list) {
           if (!Array.isArray(item?.wallets)) continue;
           for (const w of item.wallets) {
-            const hit = resolveDeBotWalletRemark(w.href || w.address || w.remark, remarks);
+            const hit = resolveDeBotWalletRemark(w.href || w.address || w.remark, rMap);
             if (hit && (hit.remark !== w.remark || hit.color !== w.color)) {
               w.remark = stripOuterRemarkBrackets(hit.remark);
               w.color = hit.color || '';
@@ -8641,7 +8777,7 @@
     }
   }
 
-  function triggerColFeedLoad(colOrFeedKey, force = false, chainOverride = '') {
+  function triggerColFeedLoad(colOrFeedKey, force = false, chainOverride = '', loadOpts = null) {
     const isColObj = colOrFeedKey && typeof colOrFeedKey === 'object';
     const feedKey = isColObj ? feedKeyForCol(colOrFeedKey) : String(colOrFeedKey || '');
     const colChain = isColObj
@@ -8657,7 +8793,7 @@
     if (force) {
       feedEmptyMsg.delete(scopeKey);
       apiLastFetchedAt.delete(apiKeyForScope(colChain, feedKey));
-      apiFallbackScopes.delete(scopeKey);
+      clearApiFallback(scopeKey);
       loadMoreState.delete(scopeKey);
       if (base !== 'fav') clearCache(colChain, feedKey);
       for (const col of getCols()) {
@@ -8689,15 +8825,19 @@
       return;
     }
 
-    if (API_FEED_SET.has(base) && !apiFallbackScopes.has(scopeKey)) {
+    if (API_FEED_SET.has(base) && !isApiFallbackActive(scopeKey)) {
       if (!hasFetchImpl()) {
-        apiFallbackScopes.add(scopeKey);
+        markApiFallback(scopeKey);
         ensureFrameForScope(feedKey, colChain, force);
         setTimer(300);
         pollAll();
         return;
       }
-      return fetchDeBotFeedViaApi(feedKey, colChain, { force }).then(res => {
+      return fetchDeBotFeedViaApi(feedKey, colChain, { force, ...(loadOpts && typeof loadOpts === 'object' ? loadOpts : {}) }).then(res => {
+        if (res && res.superseded) {
+          loadingFeeds.delete(scopeKey);
+          return;
+        }
         if (res && res.ok && base === 'twitter') {
           feedTries.set(scopeKey, 0);
           loadingFeeds.delete(scopeKey);
@@ -8807,7 +8947,7 @@
           pruneUnusedFeederFrames(collectActiveWantedUrls(getCols()));
           if (!clock) setTimer(1800);
         } else {
-          apiFallbackScopes.add(scopeKey);
+          markApiFallback(scopeKey);
           if (isDomConnected(dock)) {
             const live = !force ? readLiveDocumentFastPath(feedKey, colChain) : [];
             if (live.length) {
@@ -8823,7 +8963,7 @@
           }
         }
       }).catch(() => {
-        apiFallbackScopes.add(scopeKey);
+        markApiFallback(scopeKey);
         if (isDomConnected(dock)) {
           ensureFrameForScope(feedKey, colChain, force);
           setTimer(300);
@@ -9073,9 +9213,15 @@
     let changed = false;
     if (readCurrentDeBotTokenDomMeta(document)) changed = true;
     const cols = getCols();
+    const fetchAvailable = hasFetchImpl();
     for (const sc of collectActiveScopes(cols)) {
-      const { fk: feedKey, base, colChain } = sc;
+      const { fk: feedKey, base, colChain, scopeKey } = sc;
       if (FEEDS[base]?.localOnly) continue;
+      if (API_FEED_SET.has(base) && fetchAvailable && !isApiFallbackActive(scopeKey)
+        && (base === 'fav' || base === 'monitor' || base === 'trending')
+        && (apiLastFetchedAt.has(apiKeyForScope(colChain, feedKey)) || getCache(colChain, feedKey)?.length)) {
+        continue;
+      }
       const live = readLiveDocumentFastPath(feedKey, colChain);
       if (live.length) {
         const isStream = base === 'twitter' || base === 'track';
@@ -9151,13 +9297,182 @@
       if (!data || typeof data !== 'object' || data.__xxdbTap !== 1 || data.v !== 1 || data.status !== 200) return false;
       const body = data.body;
       if (!body || typeof body !== 'object') return false;
+      const pageChain = normalizeDebotChainKey(activeChain || 'solana') || 'solana';
+      if (data.transport === 'http') {
+        const tapPath = String(data.path || '');
+        const tapSearch = String(data.search || '');
+        const isReadPath = tapPath.startsWith('/api/wallet/track/transactions')
+          || tapPath.startsWith('/api/wallet/remark/list')
+          || tapPath.startsWith('/api/wallet/group/list')
+          || tapPath.startsWith('/api/self-select/token/group/list')
+          || tapPath.startsWith('/api/self-select/token/group/rank')
+          || tapPath.startsWith('/api/token/group/list')
+          || tapPath.startsWith('/api/token/group/rank')
+          || tapPath.startsWith('/api/social/subscribe/list');
+        const isMutation = !isReadPath && (
+          data.event === 'mutation'
+          || /^\/api\/(?:wallet\/(?:remark|track|group)\/|self-select\/|token\/group\/|social\/subscribe\/)/.test(tapPath)
+        );
+        if (isMutation) {
+          if (tapPath.startsWith('/api/wallet/remark/') || tapPath.startsWith('/api/wallet/track/') || tapPath.startsWith('/api/wallet/group/')) {
+            remarkApiCacheTs = 0;
+            walletGroupsCache = null;
+            walletGroupsCacheTs = 0;
+            try { localStorage?.removeItem?.(WALLET_GROUPS_LS_KEY); } catch {}
+            ensureWalletRemarksLoaded({ force: true }).catch(() => {});
+          }
+          if (tapPath.startsWith('/api/self-select/') || tapPath.startsWith('/api/token/group/')) {
+            favGroupsCache = null;
+            favGroupsCacheTs = 0;
+            try { localStorage?.removeItem?.(FAV_GROUPS_LS_KEY); } catch {}
+          }
+          if (tapPath.startsWith('/api/social/subscribe/')) {
+            twitterSubsCache = null;
+            twitterSubsCacheTs = 0;
+            try { localStorage?.removeItem?.(TW_SUBS_LS_KEY); } catch {}
+          }
+          if (isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
+            const targetBases = new Set();
+            if (tapPath.startsWith('/api/wallet/')) { targetBases.add('track'); targetBases.add('monitor'); }
+            if (tapPath.startsWith('/api/self-select/') || tapPath.startsWith('/api/token/group/')) targetBases.add('fav');
+            if (tapPath.startsWith('/api/social/')) targetBases.add('twitter');
+            for (const sc of collectActiveScopes(getCols())) {
+              if (!targetBases.has(sc.base)) continue;
+              clearApiFallback(sc.scopeKey);
+              apiLastFetchedAt.delete(apiKeyForScope(sc.colChain, sc.fk));
+              triggerColFeedLoad(sc.fk, false, sc.colChain, { bypassInFlight: true });
+            }
+          }
+          return true;
+        }
+        const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://debot.ai';
+        const sp = (() => { try { return new URLSearchParams(tapSearch); } catch { return new URLSearchParams(); } })();
+        const tapChain = normalizeDebotChainKey(sp.get('chain') || pageChain) || pageChain;
+        if (tapPath.startsWith('/api/wallet/remark/list')) {
+          const parsedMap = parseWalletRemarksPayload(body, baseOrigin);
+          if (parsedMap && parsedMap.size >= 0) {
+            remarkApiMap = parsedMap;
+            remarkApiCacheTs = Date.now();
+            applyRemarksToCachedFeeds(getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null));
+            return true;
+          }
+        } else if (tapPath.startsWith('/api/wallet/group/list')) {
+          const wg = parseWalletGroupListPayload(body);
+          if (wg) {
+            walletGroupsCache = wg;
+            walletGroupsCacheTs = Date.now();
+            persistGroupCache(WALLET_GROUPS_LS_KEY, wg, 'groups');
+            return true;
+          }
+        } else if (tapPath.startsWith('/api/self-select/token/group/list') || tapPath.startsWith('/api/token/group/list')) {
+          const fg = parseFavGroupListPayload(body);
+          if (fg) {
+            favGroupsCache = fg;
+            favGroupsCacheTs = Date.now();
+            persistGroupCache(FAV_GROUPS_LS_KEY, fg, 'groups');
+            return true;
+          }
+        } else if (tapPath.startsWith('/api/social/subscribe/list')) {
+          const subIds = parseTwitterSubListPayload(body);
+          if (subIds) {
+            twitterSubsCache = subIds;
+            twitterSubsCacheTs = Date.now();
+            persistGroupCache(TW_SUBS_LS_KEY, subIds, 'ids');
+            return true;
+          }
+        } else if (tapPath.startsWith('/api/wallet/track/transactions') && isDomConnected(dock)) {
+          const remarks = getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null);
+          const parsedTr = parseTrackTransactionsApiPayload(body, tapChain, remarks, baseOrigin);
+          if (parsedTr && parsedTr.items.length) {
+            for (const sc of collectActiveScopes(getCols())) {
+              if (sc.base !== 'track') continue;
+              const items = sc.colChain === 'all' ? parsedTr.items : filterItemsByDebotChain(parsedTr.items, sc.colChain);
+              if (!items.length) continue;
+              clearApiFallback(sc.scopeKey);
+              apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
+              const prev = getCache(sc.colChain, sc.fk) || [];
+              const merged = mergeStreamItems(prev, items, cacheCapForFeed(sc.fk), sc.colChain !== 'all' ? { chain: sc.colChain } : {});
+              saveCache(sc.colChain, sc.fk, merged.items, { immediate: false });
+              syncViewsForScope(sc.fk, sc.colChain, merged.items, '', merged.newKeys);
+            }
+            return true;
+          }
+        } else if (tapPath.startsWith('/api/official/signal/channel/list') && isDomConnected(dock)) {
+          const remarks = getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null);
+          const parsedMon = parseMonitorChannelApiPayload(body, monitorHeatmapCache.get(tapChain) || null, tapChain, remarks, baseOrigin, { maxRows: 48 });
+          if (parsedMon && parsedMon.length) {
+            for (const sc of collectActiveScopes(getCols())) {
+              if (sc.base !== 'monitor' || sc.colChain !== tapChain) continue;
+              const lm = getLoadMoreState(sc.scopeKey);
+              if (lm && (lm.hasPaged || (lm.page || 1) > 1)) continue;
+              const items = filterItemsByDebotChain(parsedMon, sc.colChain).slice(0, 48);
+              clearApiFallback(sc.scopeKey);
+              apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
+              saveCache(sc.colChain, sc.fk, items, { immediate: false });
+              syncViewsForScope(sc.fk, sc.colChain, items);
+            }
+            return true;
+          }
+        } else if (tapPath.startsWith('/api/dashboard/chain/recommend/hot_token') && isDomConnected(dock)) {
+          const parsedHot = parseHotTokenApiPayload(body, tapChain, baseOrigin);
+          if (parsedHot && parsedHot.length) {
+            for (const sc of collectActiveScopes(getCols())) {
+              if (sc.base !== 'trending' || sc.colChain !== tapChain) continue;
+              const items = filterItemsByDebotChain(parsedHot, sc.colChain).slice(0, 60);
+              clearApiFallback(sc.scopeKey);
+              apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
+              saveCache(sc.colChain, sc.fk, items, { immediate: false });
+              syncViewsForScope(sc.fk, sc.colChain, items);
+            }
+            return true;
+          }
+        } else if ((tapPath.startsWith('/api/self-select/token/group/rank') || tapPath.startsWith('/api/token/group/rank')) && isDomConnected(dock)) {
+          const parsedFav = parseFavRankApiPayload(body, tapChain, baseOrigin);
+          if (parsedFav) {
+            const singleGroup = !Array.isArray(favGroupsCache) || favGroupsCache.length <= 1;
+            if (parsedFav.length > 0 && singleGroup) {
+              for (const sc of collectActiveScopes(getCols())) {
+                if (sc.base !== 'fav' || sc.colChain !== tapChain) continue;
+                const items = filterItemsByDebotChain(parsedFav, sc.colChain).slice(0, 60);
+                clearApiFallback(sc.scopeKey);
+                apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
+                saveCache(sc.colChain, sc.fk, items, { immediate: false });
+                syncViewsForScope(sc.fk, sc.colChain, items);
+              }
+            } else {
+              for (const sc of collectActiveScopes(getCols())) {
+                if (sc.base !== 'fav' || sc.colChain !== tapChain) continue;
+                clearApiFallback(sc.scopeKey);
+                apiLastFetchedAt.delete(apiKeyForScope(sc.colChain, sc.fk));
+                triggerColFeedLoad(sc.fk, false, sc.colChain, { bypassInFlight: true });
+              }
+            }
+            return true;
+          }
+        } else if (tapPath.startsWith('/api/social/twitter/') && isDomConnected(dock)) {
+          const targetFk = tapPath.includes('/hot/') ? 'twitter_rec'
+            : (tapPath.includes('/all/') ? 'twitter_all' : 'twitter_mine');
+          const parsedTw = parseTwitterTimelineApiPayload(body, pageChain, baseOrigin, typeof localStorage !== 'undefined' ? localStorage : null);
+          if (parsedTw && parsedTw.items.length) {
+            for (const sc of collectActiveScopes(getCols())) {
+              if (sc.fk !== targetFk) continue;
+              clearApiFallback(sc.scopeKey);
+              apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
+              const prev = getCache(sc.colChain, sc.fk) || [];
+              const merged = mergeStreamItems(prev, parsedTw.items, cacheCapForFeed(sc.fk), {});
+              saveCache(sc.colChain, sc.fk, merged.items, { immediate: false });
+              syncViewsForScope(sc.fk, sc.colChain, merged.items, '', merged.newKeys);
+            }
+            return true;
+          }
+        }
+      }
       const seen = new Set();
       let updated = false;
       const touchedMetricsKeys = new Set();
       const wsTxs = [];
       const wsMonitorResults = [];
       const wsTweets = [];
-      const pageChain = normalizeDebotChainKey(activeChain || 'solana') || 'solana';
       const DEBOT_MAIN_LIST_KEYS = new Set([
         'args', 'data', 'payload', 'Payload', 'list', 'items', 'results',
         'records', 'updates', 'prices', 'transactions', 'feeds', 'msg', 'tokens'
@@ -9210,7 +9525,7 @@
             if (mk) touchedMetricsKeys.add(mk);
           }
         }
-        if ((node.trader || node.wallet) && addr && (node.op || node.position_action)) {
+        if ((node.trader || node.wallet || node.wallet_address || node.maker || node.from_address) && addr && (node.op || node.position_action || node.side || node.action)) {
           wsTxs.push(node);
         }
         if (node.monitor_data?.record_data || (node.record_data && (node.record_data.token || node.record_data.address))) {
@@ -9389,28 +9704,31 @@
         continue;
       }
 
-      if (API_FEED_SET.has(base) && fetchAvailable && !apiFallbackScopes.has(scopeKey)) {
+      if (API_FEED_SET.has(base) && fetchAvailable && !isApiFallbackActive(scopeKey)) {
+        const apiKey = apiKeyForScope(colChain, feedKey);
+        const lastAt = apiLastFetchedAt.get(apiKey) || 0;
+        const interval = API_REFRESH_INTERVAL_MS[base] || 4000;
         const fastDom = readLiveDocumentFastPath(feedKey, colChain);
         if (fastDom.length) {
           feedTries.set(scopeKey, 0);
           loadingFeeds.delete(scopeKey);
           const isStream = base === 'twitter' || base === 'track';
-          let finalItems = fastDom;
-          let newKeys = [];
-          if (isStream) {
-            const prev = getCache(colChain, feedKey) || [];
-            const merged = mergeStreamItems(prev, fastDom, cacheCapForFeed(feedKey), isChainDependentFeed(feedKey) ? { chain: colChain } : {});
-            finalItems = merged.items;
-            newKeys = merged.newKeys;
+          const skipPartialStrip = (base === 'fav' || base === 'monitor' || base === 'trending')
+            && (lastAt > 0 || Boolean(getCache(colChain, feedKey)?.length));
+          if (!skipPartialStrip) {
+            let finalItems = fastDom;
+            let newKeys = [];
+            if (isStream) {
+              const prev = getCache(colChain, feedKey) || [];
+              const merged = mergeStreamItems(prev, fastDom, cacheCapForFeed(feedKey), isChainDependentFeed(feedKey) ? { chain: colChain } : {});
+              finalItems = merged.items;
+              newKeys = merged.newKeys;
+            }
+            saveCache(colChain, feedKey, finalItems, { immediate: false });
+            syncViewsForScope(feedKey, colChain, finalItems, '', newKeys);
+            scheduleTokenMetricsEnrichment(feedKey, finalItems, colChain);
           }
-          saveCache(colChain, feedKey, finalItems, { immediate: false });
-          syncViewsForScope(feedKey, colChain, finalItems, '', newKeys);
-          scheduleTokenMetricsEnrichment(feedKey, finalItems, colChain);
-          continue;
         }
-        const apiKey = apiKeyForScope(colChain, feedKey);
-        const lastAt = apiLastFetchedAt.get(apiKey) || 0;
-        const interval = API_REFRESH_INTERVAL_MS[base] || 4000;
         if (!apiInFlight.has(apiKey) && (lastAt === 0 || now - lastAt >= interval)) {
           triggerColFeedLoad(feedKey, false, colChain);
         }
@@ -10058,7 +10376,7 @@
     for (const sc of activeScopes) {
       const { scopeKey, fk, base, colChain } = sc;
       const isLocal = Boolean(FEEDS[base]?.localOnly);
-      const isApiManaged = API_FEED_SET.has(base) && fetchAvailable && !apiFallbackScopes.has(scopeKey);
+      const isApiManaged = API_FEED_SET.has(base) && fetchAvailable && !isApiFallbackActive(scopeKey);
       if (isLocal) {
         triggerColFeedLoad(fk, false, colChain);
       } else if (isApiManaged) {
@@ -10109,7 +10427,7 @@
       for (const fk of candidates) {
         const effChain = isChainDependentFeed(fk) ? curChain : 'all';
         const scopeKey = scopeIdFor(effChain, fk);
-        if (activeScopeSet.has(scopeKey) || apiFallbackScopes.has(scopeKey)) continue;
+        if (activeScopeSet.has(scopeKey) || isApiFallbackActive(scopeKey)) continue;
         const apiKey = apiKeyForScope(effChain, fk);
         const lastAt = apiLastFetchedAt.get(apiKey) || 0;
         if (apiInFlight.has(apiKey) || (lastAt > 0 && nowRun - lastAt < PREWARM_FRESH_TTL_MS)) continue;
@@ -10121,7 +10439,7 @@
       const runCandidate = ({ fk, effChain, scopeKey, apiKey }) => {
         if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return;
         const curActive = new Set(collectActiveScopes(getCols()).map(sc => sc.scopeKey));
-        if (curActive.has(scopeKey) || apiFallbackScopes.has(scopeKey) || apiInFlight.has(apiKey)) return;
+        if (curActive.has(scopeKey) || isApiFallbackActive(scopeKey) || apiInFlight.has(apiKey)) return;
         const tsNow = Date.now();
         const latestAt = apiLastFetchedAt.get(apiKey) || 0;
         if (latestAt > 0 && tsNow - latestAt < PREWARM_FRESH_TTL_MS) return;

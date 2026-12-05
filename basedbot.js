@@ -203,7 +203,7 @@
     en: { monitor: 'Monitor', track: 'Track', fav: 'Watch', twitter: 'X Feed', trending: 'Hot', recent: 'Recent' }
   };
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.1';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.2';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };

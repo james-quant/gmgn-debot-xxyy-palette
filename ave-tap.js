@@ -27,6 +27,15 @@
     '/v2api/telegram/v1/message/homepage',
     '/v2api/pump/v1/list'
   ];
+  const MUTATION_PREFIXES = [
+    '/v2api/uniform_monitor/v1/tokens/',
+    '/v2api/uniform_monitor/v1/wallets/',
+    '/v2api/fav_users/v1/',
+    '/v2api/social/v1/follow',
+    '/v2api/social/v1/subscribe',
+    '/v1api/v4/user/fav',
+    '/v2api/user/fav'
+  ];
   const STRIP_QUERY_KEYS = [
     'self_address',
     'userAddress',
@@ -188,8 +197,22 @@
       for (let i = 0; i < WHITELIST_PREFIXES.length; i++) {
         if (u.pathname.startsWith(WHITELIST_PREFIXES[i])) return u;
       }
+      for (let i = 0; i < MUTATION_PREFIXES.length; i++) {
+        if (u.pathname.startsWith(MUTATION_PREFIXES[i])) return u;
+      }
     } catch {}
     return null;
+  }
+
+  function isMutationTapUrl(u) {
+    if (!u || !u.pathname) return false;
+    for (let i = 0; i < WHITELIST_PREFIXES.length; i++) {
+      if (u.pathname.startsWith(WHITELIST_PREFIXES[i])) return false;
+    }
+    for (let i = 0; i < MUTATION_PREFIXES.length; i++) {
+      if (u.pathname.startsWith(MUTATION_PREFIXES[i])) return true;
+    }
+    return false;
   }
 
   function sanitizeSearch(rawSearch) {
@@ -270,28 +293,33 @@
           if (!meta || meta.done) return;
           if (typeof this.readyState === 'number' && this.readyState !== 4) return;
           meta.done = true;
-          if (this.status !== 200) return;
           if (!isEligibleFrame()) return;
           const u = parseTapUrl(meta.url);
           if (!u) return;
+          const isMut = isMutationTapUrl(u);
+          if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
 
           const rt = String(this.responseType || '').toLowerCase();
           let body = null;
           if (rt === '' || rt === 'text') {
             const txt = this.responseText;
-            if (typeof txt !== 'string' || !txt || txt.length > MAX_TAP_BYTES) return;
-            body = JSON.parse(txt);
+            if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+              try { body = JSON.parse(txt); } catch {}
+            }
           } else if (rt === 'json') {
             const resp = this.response;
-            if (!resp || typeof resp !== 'object') return;
-            const serialized = JSON.stringify(resp);
-            if (!serialized || serialized.length > MAX_TAP_BYTES) return;
-            body = resp;
-          } else {
+            if (resp && typeof resp === 'object') {
+              try {
+                const serialized = JSON.stringify(resp);
+                if (serialized && serialized.length <= MAX_TAP_BYTES) body = resp;
+              } catch {}
+            }
+          } else if (!isMut) {
             return;
           }
+          if ((!body || typeof body !== 'object') && isMut) body = { status: 1, ok: true };
           if (!body || typeof body !== 'object') return;
-          emitTap(u, body);
+          emitTap(u, body, 'http', isMut ? 'mutation' : '');
         } catch {}
       };
 
@@ -341,28 +369,48 @@
         if (!u || !promise || typeof promise.then !== 'function') return promise;
         promise.then(res => {
           try {
-            if (!res || !res.ok || res.status !== 200) return;
-            if (typeof res.clone !== 'function') return;
+            const isMut = isMutationTapUrl(u);
+            if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
+            if (typeof res.clone !== 'function') {
+              if (isMut) emitTap(u, { status: 1, ok: true }, 'http', 'mutation');
+              return;
+            }
             const cloned = res.clone();
-            if (!cloned) return;
+            if (!cloned) {
+              if (isMut) emitTap(u, { status: 1, ok: true }, 'http', 'mutation');
+              return;
+            }
             if (typeof cloned.text === 'function') {
               cloned.text().then(txt => {
                 try {
-                  if (typeof txt !== 'string' || !txt || txt.length > MAX_TAP_BYTES) return;
-                  const body = JSON.parse(txt);
+                  let body = null;
+                  if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+                    try { body = JSON.parse(txt); } catch {}
+                  }
+                  if ((!body || typeof body !== 'object') && isMut) body = { status: 1, ok: true };
                   if (!body || typeof body !== 'object') return;
-                  emitTap(u, body);
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
-              }, () => {});
+              }, () => {
+                if (isMut) emitTap(u, { status: 1, ok: true }, 'http', 'mutation');
+              });
             } else if (typeof cloned.json === 'function') {
               cloned.json().then(obj => {
                 try {
-                  if (!obj || typeof obj !== 'object') return;
-                  const serialized = JSON.stringify(obj);
-                  if (!serialized || serialized.length > MAX_TAP_BYTES) return;
-                  emitTap(u, obj);
+                  let body = (obj && typeof obj === 'object') ? obj : null;
+                  if (body) {
+                    const serialized = JSON.stringify(body);
+                    if (!serialized || serialized.length > MAX_TAP_BYTES) body = null;
+                  }
+                  if (!body && isMut) body = { status: 1, ok: true };
+                  if (!body) return;
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
-              }, () => {});
+              }, () => {
+                if (isMut) emitTap(u, { status: 1, ok: true }, 'http', 'mutation');
+              });
+            } else if (isMut) {
+              emitTap(u, { status: 1, ok: true }, 'http', 'mutation');
             }
           } catch {}
         }, () => {});
@@ -638,6 +686,34 @@
       if (typeof window.MessageChannel === 'function') window.MessageChannel = wrappedMC;
       if (typeof MessageChannel === 'function' && typeof globalThis !== 'undefined' && globalThis.MessageChannel === OrigMC) {
         globalThis.MessageChannel = wrappedMC;
+      }
+    } catch {}
+  }
+
+  const OrigSW = typeof window.SharedWorker === 'function'
+    ? window.SharedWorker
+    : (typeof SharedWorker === 'function' ? SharedWorker : null);
+  if (OrigSW) {
+    try {
+      const wrappedSW = typeof Proxy === 'function'
+        ? new Proxy(OrigSW, {
+          construct(target, args, newTarget) {
+            const worker = Reflect.construct(target, args, newTarget);
+            try {
+              if (isEligibleFrame()) {
+                const u = parseWorkerTapUrl(args?.[0]);
+                if (u && worker?.port) attachComlinkTargetTap(worker.port, u);
+              }
+            } catch {}
+            return worker;
+          }
+        })
+        : null;
+      if (wrappedSW) {
+        if (typeof window.SharedWorker === 'function') window.SharedWorker = wrappedSW;
+        if (typeof SharedWorker === 'function' && typeof globalThis !== 'undefined' && globalThis.SharedWorker === OrigSW) {
+          globalThis.SharedWorker = wrappedSW;
+        }
       }
     } catch {}
   }

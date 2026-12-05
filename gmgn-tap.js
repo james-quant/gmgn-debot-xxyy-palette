@@ -15,6 +15,18 @@
     '/api/v1/follow_token/following_group_tokens/',
     '/vas/api/v1/twitter/messages'
   ];
+  const MUTATION_PREFIXES = [
+    '/api/v1/follow_wallet',
+    '/vas/api/v1/follow/follow_wallet',
+    '/vas/api/v1/follow/unfollow',
+    '/vas/api/v1/follow/update',
+    '/vas/api/v1/follow/add',
+    '/vas/api/v1/follow/delete',
+    '/api/v1/follow_token/',
+    '/vas/api/v1/follow_token/',
+    '/api/v1/follow/follow_token',
+    '/api/v1/wallet_remark'
+  ];
   const STRIP_QUERY_KEYS = [
     'device_id',
     'fp_did',
@@ -67,8 +79,22 @@
       for (let i = 0; i < WHITELIST_PREFIXES.length; i++) {
         if (u.pathname.startsWith(WHITELIST_PREFIXES[i])) return u;
       }
+      for (let i = 0; i < MUTATION_PREFIXES.length; i++) {
+        if (u.pathname.startsWith(MUTATION_PREFIXES[i])) return u;
+      }
     } catch {}
     return null;
+  }
+
+  function isMutationTapUrl(u) {
+    if (!u || !u.pathname) return false;
+    for (let i = 0; i < WHITELIST_PREFIXES.length; i++) {
+      if (u.pathname.startsWith(WHITELIST_PREFIXES[i])) return false;
+    }
+    for (let i = 0; i < MUTATION_PREFIXES.length; i++) {
+      if (u.pathname.startsWith(MUTATION_PREFIXES[i])) return true;
+    }
+    return false;
   }
 
   function sanitizeSearch(rawSearch) {
@@ -202,7 +228,8 @@
           if (!meta || meta.done) return;
           if (typeof this.readyState === 'number' && this.readyState !== 4) return;
           meta.done = true;
-          if (this.status !== 200) return;
+          const isMut = isMutationTapUrl(parseTapUrl(meta.url));
+          if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
           if (!isEligibleFrame()) return;
           const u = parseTapUrl(meta.url);
           if (!u) return;
@@ -211,19 +238,25 @@
           let body = null;
           if (rt === '' || rt === 'text') {
             const txt = this.responseText;
-            if (typeof txt !== 'string' || !txt || txt.length > MAX_TAP_BYTES) return;
-            body = JSON.parse(txt);
+            if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+              try { body = JSON.parse(txt); } catch {}
+            }
           } else if (rt === 'json') {
             const resp = this.response;
-            if (!resp || typeof resp !== 'object') return;
-            const serialized = JSON.stringify(resp);
-            if (!serialized || serialized.length > MAX_TAP_BYTES) return;
-            body = resp;
-          } else {
+            if (resp && typeof resp === 'object') {
+              try {
+                const serialized = JSON.stringify(resp);
+                if (serialized && serialized.length <= MAX_TAP_BYTES) body = resp;
+              } catch {}
+            }
+          } else if (!isMut) {
             return;
           }
+          if ((!body || typeof body !== 'object') && isMut) {
+            body = { ok: true };
+          }
           if (!body || typeof body !== 'object') return;
-          emitTap(u, body);
+          emitTap(u, body, 'http', isMut ? 'mutation' : '');
         } catch {}
       };
 
@@ -273,28 +306,48 @@
         if (!u || !promise || typeof promise.then !== 'function') return promise;
         promise.then(res => {
           try {
-            if (!res || !res.ok || res.status !== 200) return;
-            if (typeof res.clone !== 'function') return;
+            const isMut = isMutationTapUrl(u);
+            if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
+            if (typeof res.clone !== 'function') {
+              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              return;
+            }
             const cloned = res.clone();
-            if (!cloned) return;
+            if (!cloned) {
+              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              return;
+            }
             if (typeof cloned.text === 'function') {
               cloned.text().then(txt => {
                 try {
-                  if (typeof txt !== 'string' || !txt || txt.length > MAX_TAP_BYTES) return;
-                  const body = JSON.parse(txt);
+                  let body = null;
+                  if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+                    try { body = JSON.parse(txt); } catch {}
+                  }
+                  if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
                   if (!body || typeof body !== 'object') return;
-                  emitTap(u, body);
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
-              }, () => {});
+              }, () => {
+                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              });
             } else if (typeof cloned.json === 'function') {
               cloned.json().then(obj => {
                 try {
-                  if (!obj || typeof obj !== 'object') return;
-                  const serialized = JSON.stringify(obj);
-                  if (!serialized || serialized.length > MAX_TAP_BYTES) return;
-                  emitTap(u, obj);
+                  let body = (obj && typeof obj === 'object') ? obj : null;
+                  if (body) {
+                    const serialized = JSON.stringify(body);
+                    if (!serialized || serialized.length > MAX_TAP_BYTES) body = null;
+                  }
+                  if (!body && isMut) body = { ok: true };
+                  if (!body) return;
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
-              }, () => {});
+              }, () => {
+                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              });
+            } else if (isMut) {
+              emitTap(u, { ok: true }, 'http', 'mutation');
             }
           } catch {}
         }, () => {});
@@ -309,13 +362,37 @@
     } catch {}
   }
 
-  function attachStreamTap(target, u, transport) {
+  function parseStreamPayload(rawData, allowObject = false) {
+    if (typeof rawData === 'string') return parseStreamFrameText(rawData);
+    if (!allowObject || !rawData || typeof rawData !== 'object') return null;
+    if (typeof ArrayBuffer !== 'undefined' && (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData))) return null;
+    if (typeof Blob !== 'undefined' && rawData instanceof Blob) return null;
+    const eventName = String(rawData.event || rawData.type || rawData.channel || rawData.topic || rawData.op || '');
+    const evLower = eventName.toLowerCase();
+    if (
+      evLower === 'ping' || evLower === 'pong' || evLower === 'heartbeat' || evLower === 'hb'
+      || evLower === 'ack' || evLower === 'auth' || evLower === 'login' || evLower === 'logout'
+      || evLower === 'ready' || evLower === 'init' || evLower === 'subscribed' || evLower === 'unsubscribed'
+    ) {
+      return null;
+    }
+    if (Array.isArray(rawData) ? rawData.length === 0 : Object.keys(rawData).length === 0) return null;
+    try {
+      const serialized = JSON.stringify(rawData);
+      if (!serialized || serialized.length > MAX_TAP_BYTES) return null;
+    } catch {
+      return null;
+    }
+    return { event: eventName, body: rawData };
+  }
+
+  function attachStreamTap(target, u, transport, allowObject = false) {
     try {
       if (!target || typeof target.addEventListener !== 'function') return;
       target.addEventListener('message', ev => {
         try {
           if (!isEligibleFrame()) return;
-          const parsed = parseStreamFrameText(ev?.data);
+          const parsed = parseStreamPayload(ev?.data, allowObject);
           if (!parsed) return;
           emitTap(u, parsed.body, transport, parsed.event);
         } catch {}
@@ -389,6 +466,83 @@
         if (typeof window.EventSource === 'function') window.EventSource = wrappedES;
         if (typeof EventSource === 'function' && typeof globalThis !== 'undefined' && globalThis.EventSource === OrigES) {
           globalThis.EventSource = wrappedES;
+        }
+      }
+    } catch {}
+  }
+
+  function parseSameOriginScriptUrl(rawUrl) {
+    try {
+      const loc = getLocation();
+      const locOrigin = loc && typeof loc.origin === 'string' ? loc.origin : '';
+      if (!locOrigin || locOrigin === 'null') return null;
+      const base = (loc && (loc.href || locOrigin)) || 'https://gmgn.ai/';
+      const rawStr = String(rawUrl || '');
+      const u = new URL(rawStr, base);
+      if (u.protocol === 'blob:') {
+        if (u.origin === locOrigin) return new URL('/ws', locOrigin);
+        try {
+          const inner = new URL(rawStr.slice(5), base);
+          if (inner.origin === locOrigin) return new URL('/ws', locOrigin);
+        } catch {}
+        return null;
+      }
+      if (u.origin === locOrigin) return u;
+    } catch {}
+    return null;
+  }
+
+  const OrigSW = typeof window.SharedWorker === 'function'
+    ? window.SharedWorker
+    : (typeof SharedWorker === 'function' ? SharedWorker : null);
+  if (OrigSW) {
+    try {
+      const wrappedSW = typeof Proxy === 'function'
+        ? new Proxy(OrigSW, {
+          construct(target, args, newTarget) {
+            const worker = Reflect.construct(target, args, newTarget);
+            try {
+              if (isEligibleFrame()) {
+                const u = parseSameOriginScriptUrl(args?.[0]);
+                if (u && worker?.port) attachStreamTap(worker.port, u, 'ws', true);
+              }
+            } catch {}
+            return worker;
+          }
+        })
+        : null;
+      if (wrappedSW) {
+        if (typeof window.SharedWorker === 'function') window.SharedWorker = wrappedSW;
+        if (typeof SharedWorker === 'function' && typeof globalThis !== 'undefined' && globalThis.SharedWorker === OrigSW) {
+          globalThis.SharedWorker = wrappedSW;
+        }
+      }
+    } catch {}
+  }
+
+  const OrigWorker = typeof window.Worker === 'function'
+    ? window.Worker
+    : (typeof Worker === 'function' ? Worker : null);
+  if (OrigWorker) {
+    try {
+      const wrappedWorker = typeof Proxy === 'function'
+        ? new Proxy(OrigWorker, {
+          construct(target, args, newTarget) {
+            const worker = Reflect.construct(target, args, newTarget);
+            try {
+              if (isEligibleFrame()) {
+                const u = parseSameOriginScriptUrl(args?.[0]);
+                if (u) attachStreamTap(worker, u, 'ws', true);
+              }
+            } catch {}
+            return worker;
+          }
+        })
+        : null;
+      if (wrappedWorker) {
+        if (typeof window.Worker === 'function') window.Worker = wrappedWorker;
+        if (typeof Worker === 'function' && typeof globalThis !== 'undefined' && globalThis.Worker === OrigWorker) {
+          globalThis.Worker = wrappedWorker;
         }
       }
     } catch {}

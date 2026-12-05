@@ -832,7 +832,7 @@
     for (const item of items) {
       if (!item || typeof item !== 'object') continue;
       if (item.kind === 'track') {
-        const entry = lookupWalletRemarkEntry([item.makerHref, item.maker]);
+        const entry = lookupWalletRemarkEntry([item.walletAddress, item.makerHref, item.maker]);
         if (entry?.mark && entry.mark !== item.maker) {
           item.maker = entry.mark;
           changed = true;
@@ -1573,6 +1573,7 @@
         time,
         ago,
         maker,
+        walletAddress: extractWalletAddrCandidate(makerHref) || '',
         makerHref,
         walletAvatar: pickAvatarUrl(makerBox, true),
         pnl,
@@ -3048,8 +3049,27 @@
   const GMGN_TWITTER_ALL_PARAMS = 'has_token=false&user_tags=kol&user_tags=trader&user_tags=master&user_tags=politics&user_tags=media&user_tags=companies&user_tags=founder&user_tags=exchange&user_tags=celebrity&user_tags=binance_square&user_tags=instagram&user_tags=exchange_listing&user_tags=other&tw_types=tweet&tw_types=repost&tw_types=quote&tw_types=reply&tw_types=delete_post&tw_types=pin&tw_types=unpin&tw_types=follow&tw_types=unfollow&tw_types=banner&tw_types=photo&tw_types=name&tw_types=handle&tw_types=description';
   const gmgnApiInFlight = new Map();
   const gmgnApiLastFetchAt = new Map();
-  const gmgnApiFallbackScopes = new Set();
+  const GMGN_API_FALLBACK_COOLDOWN_MS = 20000;
+  const gmgnApiFallbackScopes = new Map();
   let cachedGmgnCommonQs = '';
+
+  function isGmgnApiFallbackActive(tKey) {
+    const failedAt = gmgnApiFallbackScopes.get(tKey) || 0;
+    if (!failedAt) return false;
+    if (Date.now() - failedAt >= GMGN_API_FALLBACK_COOLDOWN_MS) {
+      gmgnApiFallbackScopes.delete(tKey);
+      return false;
+    }
+    return true;
+  }
+
+  function markGmgnApiFallback(tKey) {
+    if (tKey) gmgnApiFallbackScopes.set(tKey, Date.now());
+  }
+
+  function clearGmgnApiFallback(tKey) {
+    if (tKey) gmgnApiFallbackScopes.delete(tKey);
+  }
 
   function serializeQueryPairs(pairs) {
     if (typeof URLSearchParams === 'function') {
@@ -3118,7 +3138,7 @@
     if (!hasGmgnFetch(opts)) return false;
     const normTarget = feedKey === 'twitter_all' ? '' : normChainSlug(targetChain || activeChain);
     const tKey = cacheId(normTarget, feedKey);
-    return !gmgnApiFallbackScopes.has(tKey);
+    return !isGmgnApiFallbackActive(tKey);
   }
 
   function parseGmgnTrendingRankPayload(payload, chainHint = '', baseOrigin = '') {
@@ -3476,7 +3496,7 @@
         const parsed = parseGmgnTrendingRankPayload(res.json, ch, baseOrigin);
         if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
         gmgnApiLastFetchAt.set(tKey, Date.now());
-        gmgnApiFallbackScopes.delete(tKey);
+        clearGmgnApiFallback(tKey);
         return { ok: true, items: parsed, chain: ch };
       }
 
@@ -3487,7 +3507,7 @@
         const parsed = parseGmgnTwitterMessagesPayload(res.json, activeChain || targetChain || 'sol', baseOrigin, opts);
         if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
         gmgnApiLastFetchAt.set(tKey, Date.now());
-        gmgnApiFallbackScopes.delete(tKey);
+        clearGmgnApiFallback(tKey);
         return { ok: true, items: parsed, chain: '' };
       }
 
@@ -3727,6 +3747,7 @@
         time,
         ago,
         maker,
+        walletAddress: makerAddr,
         makerHref,
         walletAvatar,
         pnl: '',
@@ -4254,7 +4275,7 @@
     return true;
   }
 
-  const NATIVE_POLL_DEBOUNCE_MS = 1200;
+  const NATIVE_POLL_DEBOUNCE_MS = 300;
   const WS_DOM_LAG_RETRY_MS = 220;
   const gmgnNativePollState = new Map();
 
@@ -4319,6 +4340,13 @@
       st.pending = false;
       if (!dock?.isConnected || (typeof document !== 'undefined' && document.hidden)) return;
       st.lastAt = Date.now();
+      for (const col of getCols()) {
+        if (col.collapsed) continue;
+        const fk = feedKeyForCol(col);
+        if (feedBaseKey(fk) !== base) continue;
+        const tc = resolveColChain(col);
+        tapFreshAt.delete(cacheId(tc, fk));
+      }
       const beforeSnaps = isRetry ? [] : captureBaseSigs();
       pollAll();
       if (!isRetry && !st.pending && !st.timer && typeof setTimeout === 'function') {
@@ -4381,6 +4409,39 @@
       const now = Date.now();
       const cols = getCols();
       const zh = isZh();
+
+      if (data.event === 'mutation') {
+        try {
+          globalThis.xxWalletRemarks?.refresh?.();
+          if (typeof setTimeout === 'function') {
+            const t = setTimeout(() => { try { globalThis.xxWalletRemarks?.refresh?.(); } catch {} }, 150);
+            if (typeof t?.unref === 'function') t.unref();
+          }
+        } catch {}
+        for (const k of [...tapFreshAt.keys()]) {
+          const sk = String(k || '');
+          if (sk === 'track' || sk.endsWith(':track') || sk === 'monitor' || sk.endsWith(':monitor') || sk === 'fav' || sk.endsWith(':fav')) {
+            tapFreshAt.delete(k);
+          }
+        }
+        if (dock?.isConnected && !(typeof document !== 'undefined' && document.hidden)) {
+          for (const col of cols) {
+            if (col.collapsed) continue;
+            const fk = feedKeyForCol(col);
+            const base = feedBaseKey(fk);
+            if (base !== 'track' && base !== 'monitor' && base !== 'fav') continue;
+            const tc = resolveColChain(col);
+            clearGmgnApiFallback(cacheId(tc, fk));
+            if (base === 'fav' && path.includes('follow_token')) {
+              triggerFeedLoad(fk, false, tc);
+            }
+          }
+          scheduleGmgnNativePoll('track');
+          scheduleGmgnNativePoll('monitor');
+          pollAll();
+        }
+        return true;
+      }
 
       if (data.transport === 'ws' || data.transport === 'sse') {
         const { tokenTicks, trackRows, monitorCards, twitterMsgs } = extractGmgnWsRecords(data.body);
@@ -4786,22 +4847,92 @@
     return box;
   }
 
-  function makeWalletAvatarBox(url) {
+  function hashWalletSeed(raw) {
+    const s = String(raw || '').trim() || 'wallet';
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function makeSvgEl(tag, attrs) {
+    const el = typeof document.createElementNS === 'function'
+      ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+      : document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+    }
+    return el;
+  }
+
+  function makeGmgnDefaultWalletSvg(seed) {
+    const h = hashWalletSeed(seed);
+    const palette = ['#18c78b', '#0196ff', '#fb592f', '#fa196e', '#fc8c03', '#c81464', '#9414f5', '#2370ea', '#f5c400', '#16b3b8'];
+    const c0 = palette[h % palette.length];
+    const c1 = palette[(h + 3) % palette.length];
+    const c2 = palette[(h + 6) % palette.length];
+    const c3 = palette[(h + 8) % palette.length];
+    const svg = makeSvgEl('svg', {
+      viewBox: '0 0 24 24',
+      width: '16',
+      height: '16',
+      'aria-hidden': 'true',
+      class: 'sb-av-default'
+    });
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '12', fill: c0 }));
+    const r1Deg = ((h >>> 4) % 90) + 15;
+    const r2Deg = ((h >>> 11) % 90) + 125;
+    const r3Deg = ((h >>> 18) % 90) + 215;
+    const tx1 = (((h >>> 6) % 7) - 3);
+    const ty1 = (((h >>> 9) % 7) - 3);
+    const tx2 = (((h >>> 13) % 7) - 3);
+    const ty2 = (((h >>> 16) % 7) - 3);
+    svg.append(makeSvgEl('rect', {
+      x: '-4', y: '6', width: '24', height: '24', fill: c1,
+      transform: `translate(${tx1} ${ty1}) rotate(${r1Deg} 12 12)`
+    }));
+    svg.append(makeSvgEl('rect', {
+      x: '6', y: '-5', width: '22', height: '22', fill: c2,
+      transform: `translate(${tx2} ${ty2}) rotate(${r2Deg} 12 12)`
+    }));
+    svg.append(makeSvgEl('rect', {
+      x: '8', y: '8', width: '18', height: '18', fill: c3, 'fill-opacity': '0.88',
+      transform: `rotate(${r3Deg} 12 12)`
+    }));
+    return svg;
+  }
+
+  function makeWalletAvatarBox(url, seed = '') {
     const box = document.createElement('span');
     box.className = 'sb-av-wallet';
-    if (url) {
+    const attachDefault = () => {
+      delete box.dataset.empty;
+      box.dataset.default = 'true';
+      box.append(makeGmgnDefaultWalletSvg(seed));
+    };
+    const rawUrl = String(url || '').trim();
+    const isSafeUrl = Boolean(rawUrl && (
+      /^https?:\/\//i.test(rawUrl)
+      || /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=%]+$/i.test(rawUrl)
+      || (/^\//.test(rawUrl) && !/^\/(?:null|undefined)$/i.test(rawUrl))
+    ));
+    if (isSafeUrl) {
       const img = document.createElement('img');
-      img.src = url;
+      img.src = rawUrl;
       img.alt = '';
       img.loading = 'lazy';
-      img.referrerPolicy = 'no-referrer';
+      if (!rawUrl.startsWith('data:')) img.referrerPolicy = 'no-referrer';
       img.onerror = () => {
         img.remove();
-        box.dataset.empty = 'true';
+        attachDefault();
       };
       box.append(img);
     } else {
-      box.dataset.empty = 'true';
+      attachDefault();
     }
     return box;
   }
@@ -5146,8 +5277,10 @@
 
       const r2 = document.createElement('div');
       r2.className = 'sb-tr-maker';
+      const avSeed = String(item.walletAddress || item.makerHref || item.maker || '').trim();
       card._walletAvUrl = item.walletAvatar || '';
-      const avW = makeWalletAvatarBox(item.walletAvatar);
+      card._walletAvSeed = avSeed;
+      const avW = makeWalletAvatarBox(item.walletAvatar, avSeed);
       const wBtn = document.createElement('button');
       wBtn.type = 'button';
       wBtn.className = 'sb-wallet-btn';
@@ -5595,10 +5728,12 @@
 
       const r2 = node.querySelector('.sb-tr-maker');
       const nextWalletAv = item.walletAvatar || '';
-      if (r2 && (node._walletAvUrl || '') !== nextWalletAv) {
+      const nextWalletSeed = String(item.walletAddress || item.makerHref || item.maker || '').trim();
+      if (r2 && ((node._walletAvUrl || '') !== nextWalletAv || (!nextWalletAv && (node._walletAvSeed || '') !== nextWalletSeed))) {
         node._walletAvUrl = nextWalletAv;
+        node._walletAvSeed = nextWalletSeed;
         const oldAv = r2.querySelector('.sb-av-wallet');
-        const freshAv = makeWalletAvatarBox(nextWalletAv);
+        const freshAv = makeWalletAvatarBox(nextWalletAv, nextWalletSeed);
         if (oldAv) {
           r2.insertBefore(freshAv, oldAv);
           oldAv.remove();
@@ -7497,7 +7632,7 @@
 
   function ensureMainDocObserver() {
     if (mainDocObserver || typeof MutationObserver !== 'function' || typeof document === 'undefined') return;
-    const root = document.querySelector?.('main') || document.body;
+    const root = document.body || document.querySelector?.('main');
     if (!root) return;
     mainDocObserver = new MutationObserver(records => {
       if (document.hidden || !dock || !dock.isConnected) return;
@@ -7648,7 +7783,7 @@
       return;
     }
 
-    gmgnApiFallbackScopes.add(tKey);
+    markGmgnApiFallback(tKey);
     if (isPrewarm) return;
     if (!dock || !dock.isConnected) {
       loadingFeeds.delete(tKey);
@@ -7677,7 +7812,7 @@
     loadingFeeds.add(tKey);
     let hasCached = false;
     if (force) {
-      gmgnApiFallbackScopes.delete(tKey);
+      clearGmgnApiFallback(tKey);
       gmgnApiLastFetchAt.delete(tKey);
       feedMoreState.delete(tKey);
       feedEmptyMsg.delete(tKey);

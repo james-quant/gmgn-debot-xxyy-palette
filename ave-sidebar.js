@@ -1616,11 +1616,13 @@
     const seen = new Set();
     for (const raw of arr) {
       if (!raw || typeof raw !== 'object') continue;
+      const wAddr = String(raw.wallet_address || raw.walletAddress || raw.maker || raw.user_address || raw.from_address || raw.address || '').trim();
+      if (wAddr) knownTrackedWallets.add(/^0x/i.test(wAddr) ? wAddr.toLowerCase() : wAddr);
       const tok = normalizeAveTokenRecord(raw, chainHint, baseOrigin);
+      if (!tok?.address && !tok?.href) continue;
       const itemChain = tok?.chain || normalizeAveChainKey(raw.chain || raw.chain_name || raw.chainId || chainHint) || 'solana';
       const unit = unitForAveChain(itemChain) || 'SOL';
 
-      const wAddr = String(raw.wallet_address || raw.walletAddress || raw.maker || raw.user_address || raw.from_address || raw.address || '').trim();
       const remark = compact(raw.address_remark || raw.remark || raw.wallet_name || raw.walletName || raw.alias || raw.label || '') || shortAddr(wAddr) || 'Wallet';
       const wAvatar = unwrapImgUrl(raw.wallet_avatar || raw.user_avatar || raw.avatar || '', baseOrigin)?.src || '';
 
@@ -2501,6 +2503,14 @@
     return 0;
   }
 
+  const AVE_API_REFRESH_MS = {
+    track: 2500,
+    monitor: 3000,
+    twitter: 4000,
+    trending: 5000,
+    fav: 5000
+  };
+
   function fetchAveFeedApi(baseFeed, colChain = 'solana', page = 1, opts = {}) {
     if (typeof fetch !== 'function') return Promise.resolve({ ok: false, count: 0 });
     if (typeof document !== 'undefined' && document.hidden) return Promise.resolve({ ok: false, count: 0 });
@@ -2523,7 +2533,8 @@
 
     const now = Date.now();
     const lastAt = lastApiAttemptAt.get(inFlightKey) || 0;
-    if (!opts.force && !opts.appendOlder && lastAt && (now - lastAt < 15000)) {
+    const minInterval = AVE_API_REFRESH_MS[baseFeed] || 5000;
+    if (!opts.force && !opts.appendOlder && lastAt && (now - lastAt < minInterval)) {
       return Promise.resolve({ ok: false, count: 0, throttled: true });
     }
 
@@ -2538,6 +2549,7 @@
 
     const promise = (async () => {
       let anySuccess = false;
+      let confirmedEmptyList = false;
       try {
         for (const ep of endpoints) {
           let gotData = false;
@@ -2554,10 +2566,29 @@
                 gotData = true;
                 return { ok: true, count };
               }
+              if (!isAppendPage && (baseFeed === 'fav' || baseFeed === 'monitor' || (baseFeed === 'track' && ep.includes('historyMonitorv2')))) {
+                const rawList = extractRecordsFromAvePayload(body);
+                if (Array.isArray(rawList) && rawList.length === 0) {
+                  confirmedEmptyList = true;
+                }
+              }
               break;
             } catch {}
           }
           if (gotData) break;
+        }
+        if (confirmedEmptyList && !isAppendPage && (baseFeed === 'fav' || opts.fromMutation)) {
+          const emptyChain = baseFeed === 'trending' ? normChain : 'all';
+          clearCache(emptyChain, baseFeed);
+          loadingFeeds.delete(scopeKey);
+          const zh = isZh();
+          const emptyMsg = baseFeed === 'fav'
+            ? (zh ? '暂无自选代币' : 'No watchlisted tokens')
+            : (baseFeed === 'track'
+              ? (zh ? '暂无钱包追踪交易' : 'No tracked trades yet')
+              : (zh ? '暂无监控信号' : 'No monitor signals yet'));
+          feedEmptyMsg.set(scopeKey, emptyMsg);
+          syncViewsForScope(baseFeed, emptyChain, [], emptyMsg);
         }
         return { ok: anySuccess, count: 0 };
       } finally {
@@ -2759,7 +2790,7 @@
     return true;
   }
 
-  const NATIVE_POLL_DEBOUNCE_MS = 1200;
+  const NATIVE_POLL_DEBOUNCE_MS = 300;
   const WS_LAG_RETRY_MS = 450;
   const aveNativePollState = new Map();
 
@@ -2821,7 +2852,6 @@
         const dedupeKey = `${base}:${normChain}`;
         if (seenScopes.has(dedupeKey)) continue;
         seenScopes.add(dedupeKey);
-        if (readLiveDocumentFastPath(fk, colChain).length) continue;
         const p = fetchAveFeedApi(base, colChain, 1, { force: true });
         if (p && typeof p.then === 'function') promises.push(p);
       }
@@ -3130,9 +3160,65 @@
     return box;
   }
 
-  function makeWalletAvatarBox(url) {
+  function hashWalletSeed(raw) {
+    const s = String(raw || '').trim() || 'wallet';
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function makeSvgEl(tag, attrs) {
+    const el = typeof document.createElementNS === 'function'
+      ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+      : document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+    }
+    return el;
+  }
+
+  function makeAveDefaultWalletSvg(seed) {
+    const h = hashWalletSeed(seed);
+    const palette = ['#14b8a6', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#ec4899', '#06b6d4', '#eab308'];
+    const c1 = palette[h % palette.length];
+    const c2 = palette[(h + 2) % palette.length];
+    const c3 = palette[(h + 5) % palette.length];
+    const rot = ((h >>> 4) % 6) * 30;
+    const svg = makeSvgEl('svg', {
+      viewBox: '0 0 24 24',
+      width: '16',
+      height: '16',
+      'aria-hidden': 'true',
+      class: 'xxav-sb-av-default'
+    });
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '12', fill: '#0f172a' }));
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '11', fill: 'none', stroke: c1, 'stroke-opacity': '0.35', 'stroke-width': '1.2' }));
+    svg.append(makeSvgEl('polygon', {
+      points: '12,3.5 19.5,7.8 19.5,16.2 12,20.5 4.5,16.2 4.5,7.8',
+      fill: c1, 'fill-opacity': '0.85',
+      transform: `rotate(${rot} 12 12)`
+    }));
+    svg.append(makeSvgEl('polygon', {
+      points: '12,6.5 16.8,12 12,17.5 7.2,12',
+      fill: c2
+    }));
+    svg.append(makeSvgEl('circle', { cx: '12', cy: '12', r: '2.3', fill: c3 }));
+    return svg;
+  }
+
+  function makeWalletAvatarBox(url, seed = '') {
     const box = document.createElement('span');
     box.className = 'xxav-sb-av-wallet';
+    const attachDefault = () => {
+      delete box.dataset.empty;
+      box.dataset.default = 'true';
+      box.append(makeAveDefaultWalletSvg(seed));
+    };
     const cleanUrl = sanitizeHttpUrl(url || '');
     if (cleanUrl) {
       const img = document.createElement('img');
@@ -3142,11 +3228,11 @@
       img.referrerPolicy = 'no-referrer';
       img.onerror = () => {
         img.remove();
-        box.dataset.empty = 'true';
+        attachDefault();
       };
       box.append(img);
     } else {
-      box.dataset.empty = 'true';
+      attachDefault();
     }
     return box;
   }
@@ -3420,7 +3506,8 @@
 
       const r2 = document.createElement('div');
       r2.className = 'xxav-sb-tr-maker';
-      const avW = makeWalletAvatarBox(item.walletAvatar);
+      const avSeed = String(item.walletAddress || item.makerHref || item.maker || '').trim();
+      const avW = makeWalletAvatarBox(item.walletAvatar, avSeed);
       const wBtn = document.createElement('button');
       wBtn.type = 'button';
       wBtn.className = 'xxav-sb-wallet-btn';
@@ -3789,7 +3876,8 @@
       const rowKey = dupCount === 0 ? baseKey : (baseKey + '#' + dupCount);
       const itemSig = JSON.stringify([
         item.kind, item.title, item.mc, item.pct5m, item.pct1h, item.pct24h, item.pct, item.value, item.down,
-        item.symbol, item.amount, item.sideText, item.maker, item.body, item.wallets, zh, newTab, displayPeriod
+        item.symbol, item.amount, item.sideText, item.maker, item.walletAvatar, item.walletAddress, item.makerHref,
+        item.body, item.wallets, zh, newTab, displayPeriod
       ]);
       const prevEntry = view.rowMap.get(rowKey);
       let node = null;
@@ -4652,7 +4740,11 @@
     const targetChain = chainOverride || (isColObj ? resolveColEffectiveChain(colOrFeedKey) : activeChain) || 'solana';
     const scopeKey = scopeIdFor(targetChain, fk);
     if (force) loadMoreState.delete(scopeKey);
-    const liveItems = readLiveDocumentFastPath(fk, targetChain);
+    const normChain = isChainDependentFeed(base) ? (normalizeAveChainKey(targetChain || '') || 'solana') : 'all';
+    const hasApiData = (lastApiAttemptAt.get(`${base}:${normChain}:p1`) || 0) > 0 && Boolean(getCache(targetChain, fk)?.length);
+    const liveItems = (base !== 'recent' && base !== 'track' && base !== 'twitter' && hasApiData)
+      ? []
+      : readLiveDocumentFastPath(fk, targetChain);
     if (liveItems.length) {
       loadingFeeds.delete(scopeKey);
       feedEmptyMsg.delete(scopeKey);
@@ -4664,11 +4756,12 @@
       if ((base === 'recent' || base === 'monitor') && merged.items.some(it => resolveTokenDisplayPct(it, '24h').missing)) {
         enrichAveRecentTokensApi(merged.items);
       }
-      return;
+      if (base === 'recent') return;
     }
     const cached = isColObj ? getColDisplayCache(colOrFeedKey, targetChain, fk) : getCache(targetChain, fk);
     const freshTs = getCacheFreshTs(targetChain, fk);
-    const tapStale = force || !freshTs || (Date.now() - freshTs > 15000);
+    const refreshInterval = AVE_API_REFRESH_MS[base] || 5000;
+    const tapStale = force || !freshTs || (Date.now() - freshTs > refreshInterval);
     const hasVisibleRows = isColObj && (() => {
       const v = colViews.get(colOrFeedKey.id);
       return Boolean(v && v.streamScope === scopeKey && v.rowMap?.size > 0);
@@ -4734,6 +4827,34 @@
       if ((Number.isFinite(pNo) && pNo > 1) || Boolean(sp.get('page_token'))) isAppendPage = true;
     } catch {}
     const hintChain = (searchChain && searchChain !== 'all' && searchChain !== 'auto') ? searchChain : (activeChain || 'solana');
+
+    if (data.event === 'mutation') {
+      const targetBases = new Set();
+      if (p.includes('/tokens/') || p.includes('/fav')) targetBases.add('fav');
+      if (p.includes('/wallets/') || p.includes('/fav_users/')) { targetBases.add('track'); targetBases.add('monitor'); }
+      if (p.includes('/social/')) targetBases.add('twitter');
+      if (!targetBases.size) { targetBases.add('fav'); targetBases.add('track'); targetBases.add('monitor'); }
+      for (const k of [...lastApiAttemptAt.keys()]) {
+        const prefix = String(k).split(':')[0];
+        if (targetBases.has(prefix)) lastApiAttemptAt.delete(k);
+      }
+      if (dock && dock.isConnected && !(typeof document !== 'undefined' && document.hidden)) {
+        const seenScopes = new Set();
+        for (const col of getCols()) {
+          if (col.collapsed) continue;
+          const fk = feedKeyForCol(col);
+          const base = feedBaseKey(fk);
+          if (!targetBases.has(base)) continue;
+          const colChain = resolveColEffectiveChain(col);
+          const normChain = isChainDependentFeed(base) ? (normalizeAveChainKey(colChain || '') || 'solana') : 'all';
+          const dk = `${base}:${normChain}`;
+          if (seenScopes.has(dk)) continue;
+          seenScopes.add(dk);
+          fetchAveFeedApi(base, colChain, 1, { force: true, fromMutation: true });
+        }
+      }
+      return;
+    }
 
     if (data.transport === 'ws' || data.transport === 'sse') {
       const wsEvent = String(data.event || body.event || '').toLowerCase();
@@ -4929,8 +5050,8 @@
 
     if (p.startsWith('/v2api/signals/v2/timeline') || p.startsWith('/v2api/signals/v2/public/multi_chain/list')) {
       const parsed = parseAveMonitorPayload(body, hintChain);
+      const sk = scopeIdFor('all', 'monitor');
       if (parsed.length) {
-        const sk = scopeIdFor('all', 'monitor');
         loadingFeeds.delete(sk);
         feedEmptyMsg.delete(sk);
         const nextList = isAppendPage
@@ -4938,15 +5059,21 @@
           : parsed;
         saveCache('all', 'monitor', nextList, { immediate: false });
         syncViewsForScope('monitor', 'all', nextList);
+      } else if (!isAppendPage && Array.isArray(extractRecordsFromAvePayload(body))) {
+        loadingFeeds.delete(sk);
+        clearCache('all', 'monitor');
+        const emptyMsg = isZh() ? '暂无监控信号' : 'No monitor signals yet';
+        feedEmptyMsg.set(sk, emptyMsg);
+        syncViewsForScope('monitor', 'all', [], emptyMsg);
       }
       return;
     }
 
     if (p.startsWith('/v2api/fav_users/v1/user/historyMonitorv2') || p.startsWith('/v2api/uniform_monitor/v1/wallets/favorite')) {
       const parsed = parseAveTrackPayload(body, hintChain);
+      const sk = scopeIdFor('all', 'track');
       if (parsed.length) {
         recordTrackedWalletsFromItems(parsed);
-        const sk = scopeIdFor('all', 'track');
         loadingFeeds.delete(sk);
         feedEmptyMsg.delete(sk);
         const prev = getCache('all', 'track') || [];
@@ -4963,14 +5090,20 @@
             }
           }
         }
+      } else if (!isAppendPage && p.startsWith('/v2api/fav_users/v1/user/historyMonitorv2') && Array.isArray(extractRecordsFromAvePayload(body))) {
+        loadingFeeds.delete(sk);
+        clearCache('all', 'track');
+        const emptyMsg = isZh() ? '暂无钱包追踪交易' : 'No tracked trades yet';
+        feedEmptyMsg.set(sk, emptyMsg);
+        syncViewsForScope('track', 'all', [], emptyMsg);
       }
       return;
     }
 
     if (p.startsWith('/v2api/uniform_monitor/v1/tokens/favorite')) {
       const parsed = parseAveTokenPayload(body, hintChain);
+      const sk = scopeIdFor('all', 'fav');
       if (parsed.length) {
-        const sk = scopeIdFor('all', 'fav');
         loadingFeeds.delete(sk);
         feedEmptyMsg.delete(sk);
         const nextList = isAppendPage
@@ -4978,6 +5111,12 @@
           : parsed;
         saveCache('all', 'fav', nextList, { immediate: false });
         syncViewsForScope('fav', 'all', nextList);
+      } else if (!isAppendPage && Array.isArray(extractRecordsFromAvePayload(body))) {
+        loadingFeeds.delete(sk);
+        clearCache('all', 'fav');
+        const emptyMsg = isZh() ? '暂无自选代币' : 'No watchlisted tokens';
+        feedEmptyMsg.set(sk, emptyMsg);
+        syncViewsForScope('fav', 'all', [], emptyMsg);
       }
       return;
     }
@@ -5228,6 +5367,10 @@
       const base = feedBaseKey(fk);
       if (base === 'recent') continue;
       const colChain = resolveColEffectiveChain(col);
+      const normChain = isChainDependentFeed(base) ? (normalizeAveChainKey(colChain || '') || 'solana') : 'all';
+      if (base !== 'track' && base !== 'twitter' && (lastApiAttemptAt.get(`${base}:${normChain}:p1`) || 0) > 0 && getCache(colChain, fk)?.length) {
+        continue;
+      }
       const liveItems = readLiveDocumentFastPath(fk, colChain);
       if (liveItems.length) {
         const merged = (base === 'track' || base === 'twitter')

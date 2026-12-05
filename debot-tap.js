@@ -1,4 +1,4 @@
-/* DeBot MAIN-world stream tap (document_start, read-only passthrough for SharedWorker/WebSocket/SSE). */
+/* DeBot MAIN-world stream & API tap (document_start, read-only passthrough for SharedWorker/WebSocket/SSE/fetch/XHR). */
 (() => {
   if (typeof window === 'undefined' || !window) return;
   if (Object.prototype.hasOwnProperty.call(window, '__xxdbTapInstalled')) return;
@@ -9,6 +9,27 @@
   }
 
   const MAX_TAP_BYTES = 3000000;
+  const READ_TAP_PREFIXES = [
+    '/api/wallet/track/transactions',
+    '/api/official/signal/channel/list',
+    '/api/social/twitter/',
+    '/api/self-select/token/group/rank',
+    '/api/token/group/rank',
+    '/api/dashboard/chain/recommend/hot_token',
+    '/api/wallet/remark/list',
+    '/api/wallet/group/list',
+    '/api/self-select/token/group/list',
+    '/api/token/group/list',
+    '/api/social/subscribe/list'
+  ];
+  const MUTATION_TAP_PREFIXES = [
+    '/api/wallet/remark/',
+    '/api/wallet/track/',
+    '/api/wallet/group/',
+    '/api/self-select/',
+    '/api/token/group/',
+    '/api/social/subscribe/'
+  ];
   const STRIP_QUERY_KEYS = [
     'signature',
     'sig',
@@ -353,6 +374,181 @@
         if (typeof EventSource === 'function' && typeof globalThis !== 'undefined' && globalThis.EventSource === OrigES) {
           globalThis.EventSource = wrappedES;
         }
+      }
+    } catch {}
+  }
+
+  function classifyDebotHttpUrl(rawUrl) {
+    try {
+      const loc = getLocation();
+      const base = (loc && (loc.href || loc.origin)) || 'https://debot.ai/';
+      const u = new URL(String(rawUrl || ''), base);
+      if (loc && loc.origin && loc.origin !== 'null' && u.origin !== loc.origin && !isAllowedDebotHost(u.hostname)) {
+        return null;
+      }
+      const p = String(u.pathname || '');
+      for (let i = 0; i < READ_TAP_PREFIXES.length; i++) {
+        if (p.startsWith(READ_TAP_PREFIXES[i])) return { u, kind: 'read' };
+      }
+      for (let i = 0; i < MUTATION_TAP_PREFIXES.length; i++) {
+        if (p.startsWith(MUTATION_TAP_PREFIXES[i])) return { u, kind: 'mutation' };
+      }
+    } catch {}
+    return null;
+  }
+
+  const XHR = window.XMLHttpRequest || (typeof XMLHttpRequest === 'function' ? XMLHttpRequest : null);
+  if (XHR && XHR.prototype) {
+    const origOpen = XHR.prototype.open;
+    const origSend = XHR.prototype.send;
+    const xhrMeta = new WeakMap();
+
+    if (typeof origOpen === 'function' && typeof origSend === 'function') {
+      XHR.prototype.open = function (_method, url) {
+        try {
+          if (isEligibleFrame()) {
+            const prev = xhrMeta.get(this);
+            xhrMeta.set(this, {
+              url: url == null ? '' : String(url),
+              listening: Boolean(prev && prev.listening),
+              done: false
+            });
+          }
+        } catch {}
+        return origOpen.apply(this, arguments);
+      };
+
+      const handleXhrDone = function () {
+        try {
+          const meta = xhrMeta.get(this);
+          if (!meta || meta.done) return;
+          if (typeof this.readyState === 'number' && this.readyState !== 4) return;
+          meta.done = true;
+          if (!isEligibleFrame()) return;
+          const info = classifyDebotHttpUrl(meta.url);
+          if (!info) return;
+          if (info.kind === 'mutation' ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
+          const rt = String(this.responseType || '').toLowerCase();
+          let body = null;
+          if (rt === '' || rt === 'text') {
+            const txt = this.responseText;
+            if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+              try { body = JSON.parse(txt); } catch {}
+            }
+          } else if (rt === 'json') {
+            const resp = this.response;
+            if (resp && typeof resp === 'object') {
+              try {
+                const serialized = JSON.stringify(resp);
+                if (serialized && serialized.length <= MAX_TAP_BYTES) body = resp;
+              } catch {}
+            }
+          }
+          if ((!body || typeof body !== 'object') && info.kind === 'mutation') {
+            body = { ok: true };
+          }
+          if (!body || typeof body !== 'object') return;
+          emitDebotTap(info.u, body, 'http', info.kind === 'mutation' ? 'mutation' : '');
+        } catch {}
+      };
+
+      XHR.prototype.send = function () {
+        try {
+          if (isEligibleFrame()) {
+            const meta = xhrMeta.get(this);
+            if (meta) {
+              meta.done = false;
+              if (classifyDebotHttpUrl(meta.url)) {
+                if (typeof this.addEventListener === 'function') {
+                  if (!meta.listening) {
+                    meta.listening = true;
+                    this.addEventListener('readystatechange', handleXhrDone);
+                    this.addEventListener('loadend', handleXhrDone);
+                  }
+                } else {
+                  const prevHandler = this.onreadystatechange;
+                  if (prevHandler !== handleXhrDone) {
+                    this.onreadystatechange = function () {
+                      try { handleXhrDone.call(this); } catch {}
+                      if (typeof prevHandler === 'function') return prevHandler.apply(this, arguments);
+                    };
+                  }
+                }
+              }
+            }
+          }
+        } catch {}
+        return origSend.apply(this, arguments);
+      };
+    }
+  }
+
+  const origFetch = typeof window.fetch === 'function'
+    ? window.fetch
+    : (typeof fetch === 'function' ? fetch : null);
+  if (typeof origFetch === 'function') {
+    const wrappedFetch = function (input) {
+      const promise = origFetch.apply(this, arguments);
+      try {
+        if (!isEligibleFrame()) return promise;
+        const rawUrl = (typeof input === 'string' || (typeof URL !== 'undefined' && input instanceof URL))
+          ? String(input)
+          : (input && typeof input === 'object' && input.url ? String(input.url) : '');
+        const info = classifyDebotHttpUrl(rawUrl);
+        if (!info || !promise || typeof promise.then !== 'function') return promise;
+        promise.then(res => {
+          try {
+            if (!res || !res.ok || (info.kind === 'mutation' ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
+            if (typeof res.clone !== 'function') {
+              if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+              return;
+            }
+            const cloned = res.clone();
+            if (!cloned) {
+              if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+              return;
+            }
+            if (typeof cloned.text === 'function') {
+              cloned.text().then(txt => {
+                try {
+                  let body = null;
+                  if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
+                    try { body = JSON.parse(txt); } catch {}
+                  }
+                  if ((!body || typeof body !== 'object') && info.kind === 'mutation') body = { ok: true };
+                  if (!body || typeof body !== 'object') return;
+                  emitDebotTap(info.u, body, 'http', info.kind === 'mutation' ? 'mutation' : '');
+                } catch {}
+              }, () => {
+                if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+              });
+            } else if (typeof cloned.json === 'function') {
+              cloned.json().then(obj => {
+                try {
+                  let body = (obj && typeof obj === 'object') ? obj : null;
+                  if (body) {
+                    const serialized = JSON.stringify(body);
+                    if (!serialized || serialized.length > MAX_TAP_BYTES) body = null;
+                  }
+                  if (!body && info.kind === 'mutation') body = { ok: true };
+                  if (!body) return;
+                  emitDebotTap(info.u, body, 'http', info.kind === 'mutation' ? 'mutation' : '');
+                } catch {}
+              }, () => {
+                if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+              });
+            } else if (info.kind === 'mutation') {
+              emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+            }
+          } catch {}
+        }, () => {});
+      } catch {}
+      return promise;
+    };
+    try {
+      if (typeof window.fetch === 'function') window.fetch = wrappedFetch;
+      if (typeof fetch === 'function' && typeof globalThis !== 'undefined' && globalThis.fetch === origFetch) {
+        globalThis.fetch = wrappedFetch;
       }
     } catch {}
   }

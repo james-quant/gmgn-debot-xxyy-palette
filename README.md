@@ -19,7 +19,7 @@
 
 ## Overview
 
-**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.4.1`) transforms [GMGN.AI](https://gmgn.ai), [DeBot](https://debot.ai), [BasedBot](https://basedbot.app), and [Ave.ai](https://ave.ai) with a cohesive XXYY dark liquid-glass trading terminal aesthetic, instant React/API-driven metrics, and a dockable multi-column live feed sidebar without adding external runtime dependencies.
+**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.4.2`) transforms [GMGN.AI](https://gmgn.ai), [DeBot](https://debot.ai), [BasedBot](https://basedbot.app), and [Ave.ai](https://ave.ai) with a cohesive XXYY dark liquid-glass trading terminal aesthetic, instant React/API-driven metrics, and a dockable multi-column live feed sidebar without adding external runtime dependencies.
 
 ### Core Features
 
@@ -27,6 +27,7 @@
 - **Docked Multi-Column Live Sidebar**: View **Watchlist (收藏)**, **Wallet Track (追踪)**, **Signal Monitor (监控)**, **X / Twitter Tracker (推特)**, **Trending (热门)**, and **Recent** feeds side-by-side (`sidebar.js`, `debot-sidebar.js`, `basedbot-sidebar.js`, `ave-sidebar.js`), with `0ms` `localStorage` preference hydration and instant SWR cache restore.
 - **Adaptive Single-Row Cards (`200px–620px`)**: CSS `@container` layout with horizontal-scroll density modes (`sidebar.css`, `debot-sidebar.css`, `basedbot-sidebar.css`, `ave-sidebar.css`) designed to stay compact alongside charts.
 - **Below-Chart Stats Dashboard, Quick Settings (`Alt+X`) & Per-Column Width Controls (`200px–620px`)**: Multi-period stats dashboard (`dashboard.js`, `chart.js`, `debot-chart.js`, `basedbot-chart.js`, `ave-chart.js`), customizable K-line quick labels (`labels.js`), independent per-column sidebar width sliders/inputs across all 4 DEXs, and an in-page floating settings panel (`ui.js`, `debot.js`, `basedbot.js`, `ave.js`) synced with the 4-tab extension popup (`popup.html`, `popup.js`).
+- **Real-Time Mutation Sync, Native Default Wallet Avatars & Strict Following Isolation (`v1.4.2`)**: Instant mutation-driven feed refresh without page reload across all 4 DEXs (covering DeBot rank/self-select endpoints, GMGN Worker/SharedWorker object frames & remark refresh, Ave SharedWorker & empty-watchlist clearing, and BasedBot mid-flight rerun chaining), deterministic inline SVG default wallet avatars in **Wallet Track (追踪)** when an address/remark has no custom image, and strict **Following (关注)** isolation in BasedBot X Tracker without global feed fallbacks.
 
 ---
 
@@ -51,7 +52,7 @@
 ## Installation
 
 ### Option 1 — Download Pre-Packaged Release (Recommended)
-1. Download the latest `gmgn-debot-xxyy-palette-v1.4.1.zip` from [GitHub Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases).
+1. Download the latest `gmgn-debot-xxyy-palette-v1.4.2.zip` from [GitHub Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases).
 2. Extract the archive to a local folder.
 3. Open `chrome://extensions` in Chrome (or Chromium-based browser), enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
 
@@ -102,7 +103,7 @@ node tests/verify_extension.mjs
 ├── theme.css / font-faces.css / *reference.css
 ├── icons/                        # Extension icons (16..128px)
 ├── tests/
-│   ├── verify_extension.mjs      # Node VM regression & security test suite (70 checks)
+│   ├── verify_extension.mjs      # Node VM regression & security test suite (73 checks)
 │   ├── rt_basedbot.mjs           # Standalone BasedBot WS/Worker stream tests
 │   ├── rt_ave_debot.mjs          # Standalone Ave & DeBot real-time stream tests
 │   └── fixtures/gmgn_schemas.json
@@ -113,14 +114,15 @@ node tests/verify_extension.mjs
 
 ## 中文说明
 
-**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.4.1`) 是一款零第三方依赖的 Chrome Manifest V3 扩展，为 `gmgn.ai`、`debot.ai`、`basedbot.app` 与 `ave.ai` 四大交易终端提供 XXYY 暗黑液态玻璃配色、K 线标签、图下数据仪表盘、多栏侧边栏、独立分栏宽度调节（`200px–620px`）与 `Alt+X` 快捷设置面板。
+**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.4.2`) 是一款零第三方依赖的 Chrome Manifest V3 扩展，为 `gmgn.ai`、`debot.ai`、`basedbot.app` 与 `ave.ai` 四大交易终端提供 XXYY 暗黑液态玻璃配色、K 线标签、图下数据仪表盘、多栏侧边栏、独立分栏宽度调节（`200px–620px`）与 `Alt+X` 快捷设置面板。
 
 - **四站严格隔离**：`manifest.json` 仅申请 `storage` 权限，16 组 `content_scripts` 按域名严格隔离脚本、样式与本地存储键（`prefs.js` / `debot-prefs.js` / `basedbot-prefs.js` / `ave-prefs.js`），弹窗与页内面板支持独立设置各分栏宽度。
 - **DeBot 全直连架构**：侧边栏 6 大数据源全部切换为 JSON API 直连，移除隐藏 iframe，内置 24 小时 SWR 本地缓存、HTTP `429` 退避冷却与游标分页。
-- **四端原生实时流混合管线**：直连公共接口结合 `MAIN` world 无侵入旁路响应监听（`*-tap.js`，覆盖 WebSocket / Worker / SharedWorker / XHR / fetch），通过严格校验 `location.origin` 的 `postMessage` 推送至侧边栏，零 Cookie/Header/Storage 读取并在超时后自动回退 DOM。
-- **主线程性能与工程保障**：`MutationObserver` 过滤扩展自身 DOM 变更、`document.hidden` 自动暂停后台定时器，并配备基于 Node.js `vm` 的自动化测试套件与 GitHub Actions CI。
+- **四端原生实时流混合管线与无刷新同步**：直连公共接口结合 `MAIN` world 无侵入旁路响应监听（`*-tap.js`，覆盖 WebSocket / Worker / SharedWorker / XHR / fetch），通过严格校验 `location.origin` 的 `postMessage` 推送至侧边栏，并在收藏/取消收藏/分组/备注变更时即时触发免刷新更新（修复 DeBot TDZ 与读写接口区分、GMGN Worker 对象帧与备注刷新、Ave SharedWorker 与空收藏清理、BasedBot 并发重拉与空自选清理）。
+- **四端追踪默认头像与 BasedBot 推特关注严格隔离**：四端「追踪」分栏在地址或备注无自定义头像时统一渲染原生风格确定性 SVG 钱包头像；BasedBot 推特「关注」分栏严格按原生已关注账号/钱包过滤（移除全局 `fomo` 回退，隔离 API / WS / DOM / 本地缓存）。
+- **主线程性能与工程保障**：`MutationObserver` 过滤扩展自身 DOM 变更、`document.hidden` 自动暂停后台定时器，并配备 73 项 Node.js `vm` 自动化测试与跨平台 GitHub Actions CI。
 
-**本地加载方法**：从 [Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases) 下载 `gmgn-debot-xxyy-palette-v1.4.1.zip` 解压后，打开 `chrome://extensions` 开启开发者模式，点击「加载已解压的扩展程序」选择目录即可。
+**本地加载方法**：从 [Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases) 下载 `gmgn-debot-xxyy-palette-v1.4.2.zip` 解压后，打开 `chrome://extensions` 开启开发者模式，点击「加载已解压的扩展程序」选择目录即可。
 
 ---
 

@@ -51,12 +51,12 @@ check('node --check passes on all 28 JS files', () => {
   }
 });
 
-// 1. Manifest v1.4.1, strict 4-site content_scripts separation & referenced file completeness
-check('manifest.json v1.4.1, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
+// 1. Manifest v1.4.2, strict 4-site content_scripts separation & referenced file completeness
+check('manifest.json v1.4.2, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
   const m = JSON.parse(raw);
-  assert.equal(m.version, '1.4.1');
-  assert.ok(String(m.action?.default_title || '').includes('1.4.1'), 'default_title should include 1.4.1');
+  assert.equal(m.version, '1.4.2');
+  assert.ok(String(m.action?.default_title || '').includes('1.4.2'), 'default_title should include 1.4.2');
   assert.ok(m.action?.default_popup);
   assert.deepEqual(m.permissions, ['storage'], 'permissions must strictly be ["storage"]');
   assert.equal(m.host_permissions, undefined, 'manifest must not declare host_permissions');
@@ -225,7 +225,7 @@ check('All CSS files have balanced { } braces, closed comments, zero html.dark[ 
   }
 
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui.js'), 'utf8');
-  assert.ok(uiSrc.includes("'1.4.1'"), 'ui.js fallback version should be 1.4.1');
+  assert.ok(uiSrc.includes("'1.4.2'"), 'ui.js fallback version should be 1.4.2');
   assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(uiSrc), 'ui.js should contain Liquid Glass backdrop-filter');
 });
 
@@ -1775,7 +1775,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
     navigator: { language: 'zh-CN' },
     document: popDoc,
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.1' }) },
+      runtime: { getManifest: () => ({ version: '1.4.2' }) },
       storage: {
         local: {
           async get(keys) {
@@ -1810,7 +1810,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), popCtx);
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8'), popCtx);
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(domById.get('version').textContent, 'v1.4.1');
+  assert.equal(domById.get('version').textContent, 'v1.4.2');
   assert.equal(domById.get('site-gmgn').getAttribute('aria-selected'), 'true');
   const gmgnAddBtn = domById.get('addCol');
   assert.ok(gmgnAddBtn, 'GMGN popup tab must render + Add column button');
@@ -9787,7 +9787,7 @@ await checkAsync('Parity audit regressions: 6-col/8-col row classifiers, non-tok
   const popCtx = {
     navigator: { language: 'en-US' },
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.1' }) },
+      runtime: { getManifest: () => ({ version: '1.4.2' }) },
       storage: {
         local: {
           get: async keys => {
@@ -10537,11 +10537,11 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
     assert.equal(avh55.ensureAveFeederFrame('trending', 'solana', true), null, 'ensureAveFeederFrame must safely return null');
     assert.equal(avh55.getCache('solana', 'trending')?.some(x => x.symbol === 'FB55'), true, 'fetchAveFeedApi must fall back to /v2api/token/v1/hot when treasure/list fails');
     const throttledRes = await avh55.fetchAveFeedApi('monitor', 'solana', 1, { force: false });
-    assert.equal(throttledRes.throttled, true, 'ave-sidebar.js must throttle duplicate non-forced fetchAveFeedApi calls within 15s');
+    assert.equal(throttledRes.throttled, true, 'ave-sidebar.js must throttle duplicate non-forced fetchAveFeedApi calls within AVE_API_REFRESH_MS');
     const fetchCountBefore = avFetchCount55;
     avSbEnv.ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: avCols55, sidebarNewTab: false });
-    assert.equal(avFetchCount55, fetchCountBefore, 'ave-sidebar.js re-sync within 15s throttle window must not spam direct API fetches');
-    assert.match(readText('ave-sidebar.js'), /lastApiAttemptAt[\s\S]*15000/, 'ave-sidebar.js must define 15s non-forced API attempt throttle');
+    assert.equal(avFetchCount55, fetchCountBefore, 'ave-sidebar.js re-sync within AVE_API_REFRESH_MS throttle window must not spam direct API fetches');
+    assert.match(readText('ave-sidebar.js'), /AVE_API_REFRESH_MS[\s\S]*lastApiAttemptAt[\s\S]*minInterval/, 'ave-sidebar.js must define AVE_API_REFRESH_MS non-forced API attempt throttle');
   }
 
   // (d) Mac vs Windows shortcut hints, 5px dark scrollbars, Windows/Mac CJK/Mono font stacks, and .gitattributes
@@ -10594,7 +10594,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
       env.ctx.setInterval = () => 1;
       env.ctx.clearInterval = () => {};
-      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.1' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
+      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.2' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
       if (scriptFile === 'ui.js') {
         env.htmlEl.classList.add('dark');
         env.ctx.xxPrefs = { parts: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'], defaults: { forceDark: false, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false }, mode: () => {}, part: () => {}, opt: () => {}, lang: () => {}, reset: () => {}, addCol: () => {} };
@@ -10649,7 +10649,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       const popCtx55 = {
         navigator: { platform, language: 'zh-CN' },
         chrome: {
-          runtime: { getManifest: () => ({ version: '1.4.1' }) },
+          runtime: { getManifest: () => ({ version: '1.4.2' }) },
           storage: {
             local: {
               get: async keys => { const out = {}; for (const k of keys) if (k in popStore55) out[k] = popStore55[k]; return out; },
@@ -13829,8 +13829,8 @@ await checkAsync('Claude Opus cross-audit fixes: H1 BasedBot track MC, H2 Ave tr
   }
 });
 
-// 68. Track cards hide empty wallet avatar black circle across all 4 sidebars while preserving real avatars
-await checkAsync('68. Track cards hide empty wallet avatar black circle across all 4 sidebars while preserving real avatars', async () => {
+// 68. Track cards render platform-native default SVG wallet avatars (address & remark) across all 4 sidebars while upgrading to real avatars & falling back on error
+await checkAsync('68. Track cards render native default SVG wallet avatars across all 4 sidebars & upgrade cleanly', async () => {
   for (const [file, cls] of [
     ['debot-sidebar.css', '.xxdb-sb-av-wallet'],
     ['basedbot-sidebar.css', '.xxbb-sb-av-wallet'],
@@ -13839,11 +13839,12 @@ await checkAsync('68. Track cards hide empty wallet avatar black circle across a
   ]) {
     const css = readText(file);
     const escaped = cls.replace('.', '\\.');
-    const re = new RegExp(`${escaped}\\[data-empty="true"\\]\\s*\\{\\s*display\\s*:\\s*none\\s*;\\s*\\}`);
-    assert.ok(re.test(css), `${file} must hide ${cls}[data-empty="true"] with display: none`);
+    assert.equal(new RegExp(`${escaped}\\[data-empty="true"\\]\\s*\\{\\s*display\\s*:\\s*none`).test(css), false, `${file} must NOT hide ${cls} when empty`);
+    assert.ok(new RegExp(`${escaped}\\[data-default="true"\\]`).test(css), `${file} must style ${cls}[data-default="true"]`);
+    assert.ok(new RegExp(`${escaped}\\s+svg\\s*\\{`).test(css), `${file} must size ${cls} svg`);
   }
 
-  // DeBot: empty walletAvatar sets data-empty="true" without img/i; updating in place with real avatar restores <img>
+  // DeBot: empty walletAvatar renders native 5x5 blockie <svg> with data-default="true", upgrades in-place to <img>, falls back on onerror
   {
     const { ctx, doc, makeEl } = createTestDomEnv({
       pathname: '/token/eth/0xreact68',
@@ -13855,11 +13856,12 @@ await checkAsync('68. Track cards hide empty wallet avatar black circle across a
     ctx.setInterval = () => 1;
     ctx.clearInterval = () => {};
     ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
-    const trItem = {
-      id: 'tx68-db',
+    const trRemark = {
+      id: 'tx68-db-1',
       kind: 'track',
       chain: 'eth',
       maker: '砸盘波段rootai地址',
+      walletAddress: '0xAbCd1234567890abcdef1234567890abcdef1234',
       side: 'buy',
       dir: 'buy',
       sideText: '买入',
@@ -13869,28 +13871,43 @@ await checkAsync('68. Track cards hide empty wallet avatar black circle across a
       walletAvatar: '',
       href: '/token/eth/0xreact68'
     };
-    ctx.sessionStorage.setItem('xxdb_sb_cache_v2', JSON.stringify({ 'all:track': [trItem] }));
+    const trAddr = {
+      ...trRemark,
+      id: 'tx68-db-2',
+      maker: '0x9999…8888',
+      walletAddress: '0x9999000011112222333344445555666677778888'
+    };
+    ctx.sessionStorage.setItem('xxdb_sb_cache_v2', JSON.stringify({ 'all:track': [trRemark, trAddr] }));
     vm.runInNewContext(readText('debot-sidebar.js'), ctx);
     const mainPane = makeEl('div', { style: { flex: '1 1 0%' } });
     const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1280 }, mainPane);
     doc.body.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
     const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
     ctx.xxDebotSidebarHelpers.renderDeBotSidebar(true, 'zh', { sidebarCols: cols });
-    const avBox = rowHost.querySelector('[data-xxdb-sb-kind="track"] .xxdb-sb-av-wallet');
-    assert.ok(avBox, 'DeBot track card still builds .xxdb-sb-av-wallet container');
-    assert.equal(avBox.dataset.empty, 'true', 'DeBot empty walletAvatar sets data-empty="true" so CSS hides it');
-    assert.equal(avBox.querySelector('img'), null, 'DeBot empty walletAvatar has no <img>');
-    assert.equal(avBox.querySelector('i'), null, 'DeBot empty walletAvatar has no fallback <i>');
+    const avBoxes = rowHost.querySelectorAll('[data-xxdb-sb-kind="track"] .xxdb-sb-av-wallet');
+    assert.equal(avBoxes.length, 2, 'DeBot renders wallet avatar container for both remarked and plain-address track cards');
+    for (const avBox of avBoxes) {
+      assert.equal(avBox.dataset.default, 'true', 'DeBot empty walletAvatar marks data-default="true"');
+      assert.notEqual(avBox.dataset.empty, 'true', 'DeBot empty walletAvatar does not mark data-empty');
+      assert.ok(avBox.querySelector('svg'), 'DeBot empty walletAvatar renders native default <svg>');
+      assert.equal(avBox.querySelector('img'), null, 'DeBot empty walletAvatar has no <img>');
+      assert.equal(avBox.querySelector('i'), null, 'DeBot empty walletAvatar has no black initial circle <i>');
+    }
 
     const realUrl = 'https://cdn.debot.ai/ava/wallet68.png';
-    ctx.xxDebotSidebarHelpers.saveCache('all', 'track', [{ ...trItem, walletAvatar: realUrl }]);
+    ctx.xxDebotSidebarHelpers.saveCache('all', 'track', [{ ...trRemark, walletAvatar: realUrl }]);
     ctx.xxDebotSidebarHelpers.renderDeBotSidebar(true, 'zh', { sidebarCols: cols });
     const updatedBox = rowHost.querySelector('[data-xxdb-sb-kind="track"] .xxdb-sb-av-wallet');
-    assert.notEqual(updatedBox?.dataset?.empty, 'true', 'DeBot real walletAvatar clears data-empty on in-place update');
-    assert.equal(updatedBox?.querySelector('img')?.getAttribute('src'), realUrl, 'DeBot real walletAvatar renders <img> on in-place update');
+    assert.notEqual(updatedBox?.dataset?.default, 'true', 'DeBot real walletAvatar clears data-default on in-place update');
+    assert.equal(updatedBox?.querySelector('svg'), null, 'DeBot real walletAvatar replaces default <svg> with <img>');
+    const dbImg = updatedBox?.querySelector('img');
+    assert.equal(dbImg?.getAttribute('src'), realUrl, 'DeBot real walletAvatar renders <img> on in-place update');
+    dbImg.onerror();
+    assert.equal(updatedBox?.dataset?.default, 'true', 'DeBot img.onerror restores native default avatar');
+    assert.ok(updatedBox?.querySelector('svg'), 'DeBot img.onerror inserts default <svg>');
   }
 
-  // GMGN: empty walletAvatar sets data-empty="true" with zero <img>/<i> (no black initial circle); real avatar renders <img>
+  // GMGN: empty walletAvatar renders Jazzicon <svg> (no black initial circle <i>); real avatar renders <img>
   {
     const { ctx, doc, makeEl } = createTestDomEnv({
       pathname: '/eth/token/0xreact68',
@@ -13912,6 +13929,7 @@ await checkAsync('68. Track cards hide empty wallet avatar black circle across a
       kind: 'track',
       chain: 'eth',
       maker: '砸盘波段rootai地址',
+      walletAddress: '0xGmgn68abcdef',
       dir: 'buy',
       sideText: '买入',
       amount: '0.01755 ETH',
@@ -13925,7 +13943,8 @@ await checkAsync('68. Track cards hide empty wallet avatar black circle across a
     ctx.xxSidebarSync(true, 'zh', { sidebarCols: cols });
     const avBox = doc.querySelector('aside[data-xxsb] [data-xxsb-kind="track"] .sb-av-wallet');
     assert.ok(avBox, 'GMGN track card builds .sb-av-wallet container');
-    assert.equal(avBox.dataset.empty, 'true', 'GMGN empty walletAvatar sets data-empty="true" so CSS hides it');
+    assert.equal(avBox.dataset.default, 'true', 'GMGN empty walletAvatar sets data-default="true"');
+    assert.ok(avBox.querySelector('svg'), 'GMGN empty walletAvatar renders native Jazzicon <svg>');
     assert.equal(avBox.querySelector('img'), null, 'GMGN empty walletAvatar has no <img>');
     assert.equal(avBox.querySelector('i'), null, 'GMGN empty walletAvatar has no initial-letter circle <i>');
 
@@ -13933,9 +13952,102 @@ await checkAsync('68. Track cards hide empty wallet avatar black circle across a
     gh.saveCache('eth', 'track', [{ ...gmgnTrItem, walletAvatar: realGmUrl }]);
     ctx.xxSidebarSync(true, 'zh', { sidebarCols: cols });
     const updatedGmBox = doc.querySelector('aside[data-xxsb] [data-xxsb-kind="track"] .sb-av-wallet');
-    assert.notEqual(updatedGmBox?.dataset?.empty, 'true', 'GMGN real walletAvatar clears data-empty on in-place update');
+    assert.notEqual(updatedGmBox?.dataset?.default, 'true', 'GMGN real walletAvatar clears data-default on in-place update');
     assert.equal(updatedGmBox?.querySelector('img')?.getAttribute('src'), realGmUrl, 'GMGN real walletAvatar renders <img> on in-place update');
     ctx.xxSidebarSync(false);
+  }
+
+  // BasedBot: empty walletAvatar renders native orb <svg> for remarked & address wallets, updates via itemSig when real avatar arrives
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoBb68',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    bodyEl.append(makeEl('div', { id: '__next' }, makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }))));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    const bbItem = {
+      id: 'tx68-bb',
+      kind: 'track',
+      chain: 'solana',
+      maker: '砸盘波段rootai地址',
+      walletAddress: 'SolBb68Wallet',
+      dir: 'buy',
+      side: 'buy',
+      sideText: '买入',
+      amount: '1.5 SOL',
+      symbol: 'BB68',
+      mc: '$180K',
+      walletAvatar: '',
+      href: '/token/solana/SoBb68'
+    };
+    bh.saveCache('all', 'track', [bbItem]);
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: cols });
+    const bbAv = doc.querySelector('aside[data-xxbb-sb] [data-xxbb-sb-kind="track"] .xxbb-sb-av-wallet');
+    assert.ok(bbAv && bbAv.dataset.default === 'true' && bbAv.querySelector('svg'), 'BasedBot renders native default wallet <svg>');
+    assert.equal(bbAv.querySelector('i'), null, 'BasedBot has no fallback <i>');
+    const bbRealUrl = 'https://cdn.basedbot.app/ava/w68.png';
+    bh.saveCache('all', 'track', [{ ...bbItem, walletAvatar: bbRealUrl }]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: cols });
+    const bbUpdated = doc.querySelector('aside[data-xxbb-sb] [data-xxbb-sb-kind="track"] .xxbb-sb-av-wallet');
+    assert.equal(bbUpdated?.querySelector('img')?.getAttribute('src'), bbRealUrl, 'BasedBot updates wallet avatar to <img> when walletAvatar arrives');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // Ave: empty walletAvatar renders native hex-badge <svg> for remarked & address wallets, updates via itemSig when real avatar arrives
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAv68-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ah = ctx.xxAveSidebarHelpers;
+    const avItem = {
+      id: 'tx68-av',
+      kind: 'track',
+      chain: 'solana',
+      maker: '砸盘波段rootai地址',
+      walletAddress: 'SolAv68Wallet',
+      dir: 'buy',
+      side: 'buy',
+      sideText: '买入',
+      amount: '2 SOL',
+      symbol: 'AV68',
+      mc: '$210K',
+      walletAvatar: '',
+      href: '/token/SoAv68-solana'
+    };
+    ah.saveCache('all', 'track', [avItem]);
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: cols });
+    const avAv = doc.querySelector('aside[data-xxav-sb] [data-xxav-sb-kind="track"] .xxav-sb-av-wallet');
+    assert.ok(avAv && avAv.dataset.default === 'true' && avAv.querySelector('svg'), 'Ave renders native default wallet <svg>');
+    assert.equal(avAv.querySelector('i'), null, 'Ave has no fallback <i>');
+    const avRealUrl = 'https://cdn.ave.ai/ava/w68.png';
+    ah.saveCache('all', 'track', [{ ...avItem, walletAvatar: avRealUrl }]);
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: cols });
+    const avUpdated = doc.querySelector('aside[data-xxav-sb] [data-xxav-sb-kind="track"] .xxav-sb-av-wallet');
+    assert.equal(avUpdated?.querySelector('img')?.getAttribute('src'), avRealUrl, 'Ave updates wallet avatar to <img> when walletAvatar arrives');
+    ctx.xxAveSidebarSync(false);
   }
 });
 
@@ -14122,7 +14234,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     ave_sidebarColsTs: 1000
   };
   popEnv.ctx.chrome = makeChromeStore(popStore);
-  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.1' }) };
+  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.2' }) };
   vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -14203,7 +14315,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
     env.ctx.setInterval = () => 1;
     env.ctx.clearInterval = () => {};
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.1' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.2' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -14532,6 +14644,895 @@ await checkAsync('70. BasedBot /trackers multi-child grid docking, native visibi
     qnHost.dispatchEvent({ type: 'click', target: fakeTrackBtn, isTrusted: true, stopPropagation() {} });
     assert.equal(navEnv.htmlEl.getAttribute('data-xxbb-spa-nav'), '/trackers', 'QuickNav track button falls back to spec.href=/trackers');
     assert.ok(spaEvents.includes('/trackers'), 'QuickNav fallback emits xxbb:spa-nav for /trackers');
+  }
+});
+
+// 71. Anti-stale & real-time latency fixes across DeBot, GMGN, BasedBot, and Ave
+await checkAsync('71. Anti-stale & real-time latency fixes: DeBot HTTP tap/cooldown/strip-bypass, GMGN Worker/tapFresh bypass, BasedBot poll starvation, Ave fast refresh', async () => {
+  const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+
+  // (a) debot-tap.js security + read-only fetch/XHR tap & mutation tagging + gmgn-tap.js Worker/mutation
+  {
+    const dbTapSrc = readText('debot-tap.js');
+    assert.equal(/postMessage\([^)]*['"]\*['"]/.test(dbTapSrc), false, 'debot-tap.js must NEVER use wildcard "*" targetOrigin');
+    assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(dbTapSrc), false, 'debot-tap.js must never access headers, cookies, or localStorage');
+
+    const posted = [];
+    const topWin = { postMessage(msg, targetOrigin) { posted.push({ msg, targetOrigin }); } };
+    class FakeXHR {
+      constructor() { this.readyState = 0; this.status = 0; this.responseType = ''; this.responseText = ''; this._ls = {}; }
+      open(_m, u) { this._url = u; }
+      send() {}
+      addEventListener(t, fn) { (this._ls[t] ||= []).push(fn); }
+      _finish(status, text) {
+        this.status = status; this.responseText = text; this.readyState = 4;
+        for (const fn of this._ls.readystatechange || []) fn.call(this);
+      }
+    }
+    const fakeFetch = async () => ({
+      ok: true, status: 200,
+      clone() { return { text: async () => JSON.stringify({ code: 0, data: { result: 'ok' } }) }; }
+    });
+    const loc = { origin: 'https://debot.ai', href: 'https://debot.ai/track' };
+    const win = { location: loc, frameElement: null, XMLHttpRequest: FakeXHR, fetch: fakeFetch };
+    win.top = win;
+    win.postMessage = topWin.postMessage;
+    const ctx = { window: win, location: loc, XMLHttpRequest: FakeXHR, fetch: fakeFetch, URL, URLSearchParams, globalThis: null };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(dbTapSrc, ctx);
+
+    const x = new FakeXHR();
+    x.open('POST', 'https://debot.ai/api/wallet/track/transactions?chain=solana&user_id=secret');
+    x.send('{}');
+    x._finish(200, JSON.stringify({ code: 0, data: { list: [{ hash: 'h1' }] } }));
+    assert.equal(posted.length, 1, 'debot-tap.js captures XHR track response');
+    assert.equal(posted[0].msg.transport, 'http');
+    assert.equal(posted[0].msg.path, '/api/wallet/track/transactions');
+    assert.equal(posted[0].msg.search, '?chain=solana', 'debot-tap.js strips user_id');
+
+    await ctx.fetch('https://debot.ai/api/wallet/remark/update', { method: 'POST', body: '{}' });
+    await tick(5);
+    assert.equal(posted.length, 2, 'debot-tap.js captures mutation fetch');
+    assert.equal(posted[1].msg.event, 'mutation');
+
+    const gmTapSrc = readText('gmgn-tap.js');
+    assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(gmTapSrc), false, 'gmgn-tap.js remains strictly header/cookie/localStorage free');
+    assert.ok(/OrigWorker/.test(gmTapSrc) && /OrigSW/.test(gmTapSrc), 'gmgn-tap.js wraps Worker and SharedWorker');
+  }
+
+  // (b) DeBot: .favorite-bar-virtual-scroller strip does NOT starve fav API polling & fallback recovers after 20s cooldown
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoStrip71',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let favApiCalls = 0;
+    let shouldFailFav = false;
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/api/self-select/token/group/list') || u.includes('/api/token/group/list')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: [{ group_id: 101, group_name: 'Default' }] }) };
+      }
+      if (u.includes('/api/self-select/token/group/rank')) {
+        favApiCalls++;
+        if (shouldFailFav) return { ok: false, status: 500, json: async () => ({}) };
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            code: 0,
+            data: [{ chain: 'solana', address: 'SoApiFav71', symbol: 'APIFAV71', market_cap: 500000, percent_24h: 0.25 }]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+    };
+    const stripTab = makeEl('div', { attrs: { role: 'tab', 'aria-selected': 'true' }, text: '观察代币' });
+    const stripLink = makeEl('a', { attrs: { href: '/token/solana/SoStripOnly71' }, text: 'STRIP71 $10K +1%' });
+    const stripScroller = makeEl('div', { className: 'favorite-bar-virtual-scroller' }, stripLink);
+    const dbHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { className: 'page-wrapper' }, stripTab, stripScroller, dbHost));
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    const dh = ctx.xxDebotSidebarHelpers;
+    const cols = [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    dh.renderDeBotSidebar(true, 'zh', { sidebarCols: cols });
+    await tick(30);
+    assert.equal(favApiCalls >= 1, true, 'DeBot loads fav API initially');
+    assert.equal((dh.getCache('solana', 'fav') || []).some(x => x.title === 'APIFAV71'), true, 'DeBot stores API fav items');
+    // Trigger pollAll with strip present — must NOT clobber APIFAV71 cache with strip-only row
+    dh.pollAll();
+    assert.equal((dh.getCache('solana', 'fav') || []).some(x => x.title === 'APIFAV71'), true, 'DeBot DOM strip must not clobber richer API fav cache');
+
+    // Simulate API failure -> fallback -> cooldown recovery after 21s
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    ctx.Date = class extends Date {
+      constructor(...args) { return args.length ? new realNow(...args) : new realNow(fakeNow); }
+      static now() { return fakeNow; }
+    };
+    shouldFailFav = true;
+    fakeNow += 4500;
+    dh.pollAll();
+    await tick(30);
+    shouldFailFav = false;
+    const callsAfterFail = favApiCalls;
+    fakeNow += 4500;
+    dh.pollAll();
+    await tick(15);
+    assert.equal(favApiCalls, callsAfterFail, 'DeBot skips failed scope during 20s cooldown');
+    fakeNow += 21000;
+    dh.pollAll();
+    await tick(25);
+    assert.equal(favApiCalls > callsAfterFail, true, 'DeBot auto-recovers from apiFallbackScopes after 20s cooldown without manual refresh');
+    ctx.xxDebotSidebarSync(false);
+  }
+
+  // (c) GMGN: scheduleGmgnNativePoll clears tapFreshAt so WS-triggered DOM poll is never suppressed within 2s
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/sol/token/SoGmgn71',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.fetch = undefined;
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let trackDomReads = 0;
+    const trackDoc = {
+      location: { pathname: '/follow', search: '?chain=sol' },
+      readyState: 'complete',
+      body: makeEl('body'),
+      querySelector: s => trackDoc.body.querySelector(s),
+      querySelectorAll: s => {
+        trackDomReads++;
+        return trackDoc.body.querySelectorAll(s);
+      }
+    };
+    trackDoc.defaultView = ctx.window;
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, makeEl('div', {})));
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    const gh = ctx.xxSidebarHelpers;
+    gh.frames.set('https://gmgn.ai/follow?chain=sol', {
+      dataset: { xxsbFrame: 'track', xxsbChain: 'sol', xxsbUrl: 'https://gmgn.ai/follow?chain=sol' },
+      contentDocument: trackDoc,
+      isConnected: true,
+      remove() {}
+    });
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'sol', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    doc.documentElement.setAttribute('data-xxyy-sidebar', 'xxyy');
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: cols });
+    // Simulate recent HTTP tap marking tapFreshAt for sol:track
+    gh.tapFreshAt.set('sol:track', Date.now());
+    const readsBefore = trackDomReads;
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { chain: 'sol', maker: '0xW71', base_address: 'SoFresh71', side: 'buy', quote_amount: 2 }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal(gh.tapFreshAt.has('sol:track'), false, 'GMGN WS track signal clears stale tapFreshAt');
+    assert.ok(trackDomReads > readsBefore, 'GMGN WS track signal clears tapFreshAt and polls DOM immediately even inside 2s HTTP tapFresh window');
+    ctx.xxSidebarSync(false);
+  }
+
+  // (d) BasedBot: DOM rows on /trackers no longer reset lastLiveFeedAt to starve API polling
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/trackers',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let bbTrackApiCalls = 0;
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/api/tracker/trades')) {
+        bbTrackApiCalls++;
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            trades: [{
+              txHash: 'bbTx71_' + bbTrackApiCalls,
+              walletAddress: 'SoBbW71',
+              walletName: 'SmartBb71',
+              tokenAddress: 'SoBbTok71',
+              tokenSymbol: 'BB71',
+              chain: 'solana',
+              type: 'buy',
+              volumeNative: '3.2',
+              marketCap: 220000,
+              timestamp: Math.floor(Date.now() / 1000)
+            }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    ctx.Date = class extends Date {
+      constructor(...args) { return args.length ? new realNow(...args) : new realNow(fakeNow); }
+      static now() { return fakeNow; }
+    };
+    const bbLs = new Map();
+    ctx.localStorage = {
+      get length() { return bbLs.size; },
+      key: i => Array.from(bbLs.keys())[i] ?? null,
+      getItem: k => (bbLs.has(k) ? bbLs.get(k) : null),
+      setItem: (k, v) => { bbLs.set(String(k), String(v)); },
+      removeItem: k => { bbLs.delete(k); }
+    };
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{ address: 'SoBbW71', label: 'SmartBb71' }]));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }))));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    bh.FEEDS.track.read = () => [{ id: 'dom_only_71', kind: 'track', chain: 'solana', maker: 'DomOnly', dir: 'buy', side: 'buy', sideText: '买入', amount: '1 SOL', symbol: 'DOM71', mc: '$100K', age: '5s', href: '/token/solana/SoDom71' }];
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: cols });
+    await tick(25);
+    const firstCalls = bbTrackApiCalls;
+    assert.ok(firstCalls >= 1, 'BasedBot loads /api/tracker/trades initially');
+    // Advance clock past 2500ms while DOM rows exist every pollAll()
+    fakeNow += 2600;
+    bh.pollAll();
+    fakeNow += 2600;
+    bh.pollAll();
+    await tick(25);
+    assert.ok(bbTrackApiCalls > firstCalls, 'BasedBot DOM rows must NOT starve periodic /api/tracker/trades API polling');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (e) Ave: per-feed refresh < 15s (2.5s track) & DOM fast path on /follow/addr does not block API refresh
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/follow/addr',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let avTrackCalls = 0;
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('historyMonitorv2')) {
+        avTrackCalls++;
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            status: 1,
+            data: [{
+              tx_hash: 'av71_' + avTrackCalls,
+              chain: 'solana',
+              token: 'SoAv71',
+              symbol: 'AVAPI71',
+              wallet_address: 'AvW71',
+              side: 'buy',
+              native_amount: 1.8,
+              market_cap: 300000,
+              created_at: Math.floor(Date.now() / 1000)
+            }]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: 1, data: { list: [] } }) };
+    };
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    ctx.Date = class extends Date {
+      constructor(...args) { return args.length ? new realNow(...args) : new realNow(fakeNow); }
+      static now() { return fakeNow; }
+    };
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    const trDomRow = makeEl('tr', {},
+      makeEl('td', {}, makeEl('a', { attrs: { href: '/follow/addr?address=AvDom71' } }, 'AvDom71')),
+      makeEl('td', {}, makeEl('span', { text: '买 1 SOL' })),
+      makeEl('td', {}, makeEl('a', { attrs: { href: '/token/SoAvDom71-solana' } }, 'AVDOM71'))
+    );
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, trDomRow, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ah = ctx.xxAveSidebarHelpers;
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: cols });
+    await tick(25);
+    assert.ok(avTrackCalls >= 1, 'Ave fetches historyMonitorv2 even when /follow/addr DOM fast path has rows');
+    const c1 = avTrackCalls;
+    fakeNow += 2600;
+    ah.pollAll();
+    await tick(25);
+    assert.ok(avTrackCalls > c1, 'Ave refreshes track API after 2.6s (< old 15s throttle)');
+    ctx.xxAveSidebarSync(false);
+  }
+});
+
+// 72. Cross-platform tap/cache/remark edge cases: GMGN Worker objects + 204 mutations + remark refresh, DeBot fav rank tap + remark deletion + superseded guard, Ave SharedWorker/mutation/empty-clear/wallets-skip, BasedBot 204/empty-fav/rerun
+await checkAsync('72. Cross-platform tap, mutation, empty-cache clear, remark reversion, and race-guard regressions', async () => {
+  const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+
+  // (a) gmgn-tap.js captures Worker/SharedWorker object frames & 204 follow_token mutations; sidebar.js triggers xxWalletRemarks.refresh() & rejects "null" avatar URLs
+  {
+    const posted = [];
+    class FakeWorker {
+      constructor() { this._ls = []; }
+      addEventListener(t, fn) { if (t === 'message') this._ls.push(fn); }
+      _emit(data) { for (const fn of this._ls) fn({ data }); }
+    }
+    class FakeSW {
+      constructor() { this.port = new FakeWorker(); this.port.started = false; this.port.start = () => { this.port.started = true; }; }
+    }
+    const fakeFetch = async () => ({
+      ok: true, status: 204,
+      clone() { return { text: async () => '' }; }
+    });
+    const loc = { origin: 'https://gmgn.ai', href: 'https://gmgn.ai/sol/token/So1' };
+    const win = { location: loc, frameElement: null, fetch: fakeFetch, Worker: FakeWorker, SharedWorker: FakeSW };
+    win.top = win;
+    win.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const ctx = { window: win, location: loc, fetch: fakeFetch, Worker: FakeWorker, SharedWorker: FakeSW, URL, URLSearchParams, globalThis: null };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText('gmgn-tap.js'), ctx);
+
+    const w = new ctx.Worker('https://gmgn.ai/ws-worker.js');
+    w._emit({ channel: 'token_price', data: [{ address: 'So72', market_cap: 123456 }] });
+    assert.equal(posted.length, 1, 'gmgn-tap.js must forward JS object Worker messages');
+    assert.equal(posted[0].msg.transport, 'ws');
+
+    const sw = new ctx.SharedWorker('https://gmgn.ai/shared.js');
+    assert.equal(sw.port.started, false, 'gmgn-tap.js must NOT call port.start() on SharedWorker.port');
+    sw.port._emit({ type: 'track_tx', data: [{ maker: 'W72' }] });
+    assert.equal(posted.length, 2, 'gmgn-tap.js must forward JS object SharedWorker.port messages');
+
+    await ctx.fetch('https://gmgn.ai/api/v1/follow_token/follow', { method: 'POST', body: '{}' });
+    await tick(5);
+    assert.equal(posted.length, 3, 'gmgn-tap.js must capture 204 follow_token mutation');
+    assert.equal(posted[2].msg.event, 'mutation');
+
+    const gmEnv = createTestDomEnv({ pathname: '/sol/token/So72', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    gmEnv.doc.createElementNS = (_ns, tag) => gmEnv.makeEl(tag);
+    gmEnv.ctx.navigator = { language: 'zh-CN' };
+    gmEnv.ctx.setInterval = () => 1;
+    gmEnv.ctx.clearInterval = () => {};
+    gmEnv.ctx.fetch = undefined;
+    gmEnv.bodyEl.append(gmEnv.makeEl('main', { clientWidth: 1400 }, gmEnv.makeEl('div', {})));
+    vm.runInNewContext(readText('prefs.js'), gmEnv.ctx);
+    let remarkRefreshes = 0;
+    const origRefresh = gmEnv.ctx.xxWalletRemarks.refresh;
+    gmEnv.ctx.xxWalletRemarks.refresh = () => { remarkRefreshes++; return Promise.resolve(0); };
+    vm.runInNewContext(readText('sidebar.js'), gmEnv.ctx);
+    const gh = gmEnv.ctx.xxSidebarHelpers;
+    gmEnv.doc.documentElement.setAttribute('data-xxyy-sidebar', 'xxyy');
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'sol', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    gh.saveCache('sol', 'track', [{ id: 't72', kind: 'track', chain: 'sol', maker: 'W72', walletAddress: 'SolW72', walletAvatar: 'null', dir: 'buy', sideText: '买入', amount: '1 SOL', symbol: 'S72', mc: '$100K', href: '/sol/token/So72' }]);
+    gmEnv.ctx.xxSidebarSync(true, 'zh', { sidebarCols: cols });
+    const badAvBox = gmEnv.doc.querySelector('aside[data-xxsb] [data-xxsb-kind="track"] .sb-av-wallet');
+    assert.equal(badAvBox?.dataset?.default, 'true', 'GMGN makeWalletAvatarBox must treat "null" URL as empty and render Jazzicon SVG immediately');
+    assert.equal(badAvBox?.querySelector('img'), null, 'GMGN makeWalletAvatarBox must NOT render <img src="null">');
+    gh.tapFreshAt.set('sol:track', Date.now());
+    gh.handleGmgnTapMessage({ __xxsbTap: 1, v: 1, status: 200, transport: 'http', event: 'mutation', path: '/api/v1/wallet_remark', body: { ok: true } }, gmEnv.ctx.window, 'https://gmgn.ai');
+    assert.ok(remarkRefreshes >= 1, 'GMGN mutation tap triggers immediate xxWalletRemarks.refresh()');
+    assert.equal(gh.tapFreshAt.has('sol:track'), false, 'GMGN mutation tap clears tapFreshAt');
+    void origRefresh;
+    gmEnv.ctx.xxSidebarSync(false);
+  }
+
+  // (b) DeBot: 201 mutation tap, fav rank HTTP tap ingestion, remark deletion reversion, and superseded out-of-order guard
+  {
+    const dbPosted = [];
+    const dbLoc = { origin: 'https://debot.ai', href: 'https://debot.ai/token/solana/So72' };
+    const dbWin = {
+      location: dbLoc, frameElement: null,
+      fetch: async () => ({ ok: true, status: 201, clone() { return { text: async () => '' }; } })
+    };
+    dbWin.top = dbWin;
+    dbWin.postMessage = (msg, targetOrigin) => dbPosted.push({ msg, targetOrigin });
+    const dbTapCtx = { window: dbWin, location: dbLoc, fetch: dbWin.fetch, URL, URLSearchParams, globalThis: null };
+    dbTapCtx.globalThis = dbTapCtx;
+    vm.runInNewContext(readText('debot-tap.js'), dbTapCtx);
+    await dbTapCtx.fetch('https://debot.ai/api/wallet/remark/add', { method: 'POST', body: '{}' });
+    await tick(5);
+    assert.equal(dbPosted.length, 1, 'debot-tap.js captures 201 mutation responses');
+    assert.equal(dbPosted[0].msg.event, 'mutation');
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/token/solana/So72', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let resolveReq1;
+    let callIdx = 0;
+    ctx.fetch = url => {
+      const u = String(url || '');
+      if (u.includes('/api/dashboard/chain/recommend/hot_token')) {
+        callIdx++;
+        if (callIdx === 1) {
+          return new Promise(r => { resolveReq1 = () => r({ ok: true, status: 200, json: async () => ({ code: 0, data: [{ chain: 'solana', address: 'SoOld72', symbol: 'OLD72', market_cap: 10000 }] }) }); });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ code: 0, data: [{ chain: 'solana', address: 'SoNew72', symbol: 'NEW72', market_cap: 99000 }] }) });
+      }
+      if (u.includes('/api/wallet/remark/list')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ code: 0, data: [] }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ code: 0, data: [] }) });
+    };
+    const dbHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, dbHost));
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    const dh = ctx.xxDebotSidebarHelpers;
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    const cols = [
+      { id: 'c1', tabs: ['fav', 'track'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+      { id: 'c2', tabs: ['fav', 'track'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+    ];
+    dh.renderDeBotSidebar(true, 'zh', { sidebarCols: cols });
+
+    // Ingest fav rank HTTP tap directly
+    ctx.window.dispatchEvent({
+      type: 'message',
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'http',
+        path: '/api/self-select/token/group/rank', search: '?group_id=1&chain=solana',
+        body: { code: 0, data: [{ chain: 'solana', address: 'SoTapFav72', symbol: 'TAPFAV72', market_cap: 420000, percent_24h: 0.12 }] }
+      },
+      origin: 'https://debot.ai', source: ctx.window
+    });
+    assert.equal((dh.getCache('solana', 'fav') || []).some(x => x.title === 'TAPFAV72'), true, 'DeBot fav rank HTTP tap updates fav cache immediately');
+
+    // Out-of-order concurrent request guard
+    const p1 = dh.fetchDeBotFeedViaApi('trending', 'solana', { bypassInFlight: true });
+    const p2 = dh.fetchDeBotFeedViaApi('trending', 'solana', { bypassInFlight: true });
+    const r2 = await p2;
+    resolveReq1();
+    const r1 = await p1;
+    assert.equal(r2.items?.[0]?.title, 'NEW72', 'Newer concurrent request returns NEW72');
+    assert.equal(r1.superseded, true, 'Superseded older concurrent request is flagged superseded: true');
+
+    // Remark hydration + deletion reverts fromRemark track item back to KOL/shortAddr + track HTTP tap ingestion
+    ctx.window.dispatchEvent({
+      type: 'message',
+      data: { __xxdbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/wallet/remark/list', search: '', body: { code: 0, data: [{ wallet: 'SoAddr72xxxxxxxxxxxxxx', remark: 'TempRemark72', color: '#22c55e' }] } },
+      origin: 'https://debot.ai', source: ctx.window
+    });
+    const parsedWithRemark = dh.parseTrackTransactionsApiPayload({
+      code: 0,
+      data: {
+        transactions: [{ chain: 'solana', token: 'SoTk72', trader: 'SoAddr72xxxxxxxxxxxxxx', op: 'buy', volume: 500, price: 0.1, time: 1700000000 }],
+        meta: {
+          token: { SoTk72: { symbol: 'TK72', chain: 'solana', total_supply: 1000000 } },
+          wallet: { SoAddr72xxxxxxxxxxxxxx: { kol_smart_wallet: { alias: 'KolFallback72' } } }
+        }
+      }
+    }, 'solana');
+    dh.saveCache('solana', 'track', parsedWithRemark.items);
+    assert.equal(dh.getCache('solana', 'track')[0].maker, 'TempRemark72');
+    // Simulate remark deletion via empty remark/list HTTP tap
+    ctx.window.dispatchEvent({
+      type: 'message',
+      data: { __xxdbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/wallet/remark/list', search: '', body: { code: 0, data: [] } },
+      origin: 'https://debot.ai', source: ctx.window
+    });
+    assert.equal(dh.getCache('solana', 'track')[0].maker, 'KolFallback72', 'Deleting remark reverts cached track item maker to KOL alias');
+
+    // Track HTTP tap ingestion (no TDZ error, no mutation-loop)
+    ctx.window.dispatchEvent({
+      type: 'message',
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'http',
+        path: '/api/wallet/track/transactions', search: '?chain=solana',
+        body: {
+          code: 0,
+          data: {
+            transactions: [{ chain: 'solana', token: 'SoTapTr72', trader: 'SoTrader72xxxxxxxxxxxx', op: 'buy', volume: 300, price: 0.1, time: 1700000010 }],
+            meta: { token: { SoTapTr72: { symbol: 'TAPTR72', chain: 'solana', total_supply: 1000000 } } }
+          }
+        }
+      },
+      origin: 'https://debot.ai', source: ctx.window
+    });
+    assert.equal((dh.getCache('solana', 'track') || []).some(x => x.symbol === 'TAPTR72'), true, 'DeBot /api/wallet/track/transactions HTTP tap ingests TAPTR72 immediately');
+    ctx.xxDebotSidebarSync(false);
+  }
+
+  // (c) Ave: SharedWorker Comlink tap + mutation tap + wallets/favorite skip + empty fav cache clear
+  {
+    const avPosted = [];
+    class FakePort {
+      constructor() { this._ls = []; this.started = false; }
+      addEventListener(t, fn) { if (t === 'message') this._ls.push(fn); }
+      start() { this.started = true; }
+      _emit(data) { for (const fn of this._ls) fn({ data }); }
+    }
+    class FakeSW { constructor() { this.port = new FakePort(); } }
+    const avLoc = { origin: 'https://ave.ai', href: 'https://ave.ai/token/So72-solana' };
+    const avFetch = async () => ({ ok: true, status: 204, clone() { return { text: async () => '' }; } });
+    const avWin = { location: avLoc, frameElement: null, fetch: avFetch, SharedWorker: FakeSW };
+    avWin.top = avWin;
+    avWin.postMessage = (msg, targetOrigin) => avPosted.push({ msg, targetOrigin });
+    const avTapCtx = { window: avWin, location: avLoc, fetch: avFetch, SharedWorker: FakeSW, URL, URLSearchParams, globalThis: null };
+    avTapCtx.globalThis = avTapCtx;
+    vm.runInNewContext(readText('ave-tap.js'), avTapCtx);
+
+    const sw = new avTapCtx.SharedWorker('https://ave.ai/comlink-sw.js');
+    assert.equal(sw.port.started, false, 'ave-tap.js must NOT call port.start() on SharedWorker.port');
+    sw.port._emit({ type: 'APPLY', argumentList: ['pricev2', { prices: [{ token: 'So72', price: 1.2 }] }] });
+    assert.equal(avPosted.length, 1, 'ave-tap.js captures SharedWorker Comlink stream messages');
+
+    await avTapCtx.fetch('https://ccwlsc.com/v2api/uniform_monitor/v1/tokens/add', { method: 'POST', body: '{}' });
+    await tick(5);
+    assert.equal(avPosted.length, 2, 'ave-tap.js captures watchlist mutation endpoint');
+    assert.equal(avPosted[1].msg.event, 'mutation');
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/token/So72-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let returnEmptyFav = false;
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/v2api/uniform_monitor/v1/tokens/favorite')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            status: 1,
+            data: returnEmptyFav ? [] : [{ token: 'SoFav72', chain: 'solana', symbol: 'AVFAV72', market_cap: 150000 }]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: 1, data: [] }) };
+    };
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ah = ctx.xxAveSidebarHelpers;
+    // wallets/favorite wallet-only payload must NOT produce fake "TOKEN" track cards
+    const fakeParsed = ah.parseAveTrackPayload({ status: 1, data: [{ wallet_address: 'AvOnlyWallet72', remark: 'Whale72' }] }, 'solana');
+    assert.equal(fakeParsed.length, 0, 'Ave parseAveTrackPayload skips wallet-only entries without token/href');
+
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    const cols = [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: cols });
+    await tick(20);
+    assert.equal((ah.getCache('all', 'fav') || []).length, 1, 'Ave loads fav initially');
+    returnEmptyFav = true;
+    ah.handleTapMessage({
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'http', event: 'mutation', path: '/v2api/uniform_monitor/v1/tokens/delete', body: { status: 1 } },
+      origin: 'https://ave.ai', source: ctx.window
+    });
+    await tick(25);
+    assert.equal(ah.getCache('all', 'fav'), null, 'Ave mutation + empty fav API response clears stale fav cache');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // (d) BasedBot: DELETE /api/watchlist 204 mutation, empty watchlist tap clear, and apiPendingRerun when WS arrives mid-flight
+  {
+    const bbPosted = [];
+    const bbLoc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/base' };
+    const bbFetch = async () => ({ ok: true, status: 204, clone() { return { text: async () => '' }; } });
+    const bbWin = { location: bbLoc, frameElement: null, fetch: bbFetch };
+    bbWin.top = bbWin;
+    bbWin.postMessage = (msg, targetOrigin) => bbPosted.push({ msg, targetOrigin });
+    const bbTapCtx = { window: bbWin, location: bbLoc, fetch: bbFetch, URL, URLSearchParams, globalThis: null };
+    bbTapCtx.globalThis = bbTapCtx;
+    vm.runInNewContext(readText('basedbot-tap.js'), bbTapCtx);
+
+    await bbTapCtx.fetch('https://api.basedbot.app/api/watchlist/So72', { method: 'DELETE' });
+    await tick(5);
+    assert.equal(bbPosted.length, 1, 'basedbot-tap.js captures DELETE /api/watchlist 204 mutation');
+    assert.equal(bbPosted[0].msg.event, 'mutation');
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/token/solana/SoBb72', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let resolveFirstTr;
+    let trCalls = 0;
+    ctx.fetch = url => {
+      const u = String(url || '');
+      if (u.includes('/api/tracker/trades')) {
+        trCalls++;
+        if (trCalls === 1) {
+          return new Promise(r => {
+            resolveFirstTr = () => r({ ok: true, status: 200, json: async () => ({ trades: [{ txHash: 't1', walletAddress: 'W72', tokenAddress: 'Tk1', tokenSymbol: 'OLD72', chain: 'solana', type: 'buy', volumeNative: '1', marketCap: 50000, timestamp: 1700000000 }] }) });
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ trades: [{ txHash: 't2', walletAddress: 'W72', tokenAddress: 'Tk2', tokenSymbol: 'NEW72', chain: 'solana', type: 'buy', volumeNative: '2', marketCap: 90000, timestamp: 1700000005 }] }) });
+      }
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+    };
+    const bbLs = new Map();
+    ctx.localStorage = {
+      get length() { return bbLs.size; },
+      key: i => Array.from(bbLs.keys())[i] ?? null,
+      getItem: k => (bbLs.has(k) ? bbLs.get(k) : null),
+      setItem: (k, v) => { bbLs.set(String(k), String(v)); },
+      removeItem: k => { bbLs.delete(k); }
+    };
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{ address: 'W72', label: 'Smart72' }]));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }))));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    bh.saveCache('solana', 'fav', [{ kind: 'token', id: 'solana:tk72', chain: 'solana', title: 'FAV72', href: '/token/solana/Tk72' }]);
+    bh.handleBasedbotTapMessage({ __xxbbTap: 1, v: 1, status: 200, path: '/api/watchlist', search: '?chain=solana', body: { tokens: [] } }, ctx.window, 'https://basedbot.app');
+    assert.equal(bh.getCache('solana', 'fav'), null, 'BasedBot empty /api/watchlist tap clears stale fav cache');
+
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: cols });
+    await tick(10);
+    assert.equal(trCalls, 1, 'BasedBot starts first /api/tracker/trades request');
+    // WS trade arrives while first request is still in flight
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { type: 'trade', data: { chain: 'solana', walletAddress: 'W72', tokenAddress: 'Tk2', side: 'buy', volumeNative: 2 } }
+    }, ctx.window, 'https://basedbot.app');
+    resolveFirstTr();
+    await tick(25);
+    assert.equal(trCalls >= 2, true, 'BasedBot apiPendingRerun triggers immediate follow-up fetch when WS arrives mid-flight');
+    assert.equal((bh.getCache('all', 'track') || []).some(x => x.symbol === 'NEW72'), true, 'BasedBot follow-up fetch ingests NEW72');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+});
+
+// 73. BasedBot 推特 → 关注 (xSub === 'mine' / twitter_mine) zero-fallthrough, strict isolation & stale cache purge
+await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM isolation & stale cache purge', async () => {
+  const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+
+  // (a) basedbot-tap.js security invariants, /api/x-tracker/ HTTP capture & Worker socials/posts/tweets pass-through
+  {
+    const bbTapSrc = readText('basedbot-tap.js');
+    assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b|\bsessionStorage\b|postMessage\([^)]*['"]\*['"]/.test(bbTapSrc), false, 'basedbot-tap.js has zero header/cookie/storage/wildcard-origin violations');
+    const posted = [];
+    class FakeWorker {
+      constructor() { this._ls = []; }
+      addEventListener(t, fn) { if (t === 'message') this._ls.push(fn); }
+      _emit(data) { for (const fn of this._ls) fn({ data }); }
+    }
+    const loc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/trackers' };
+    const fakeFetch = async () => ({
+      ok: true, status: 200,
+      clone() { return { text: async () => JSON.stringify({ posts: [{ id: 'xt1', author: { handle: 'Followed73' }, text: 'X tracker post' }] }) }; }
+    });
+    const win = { location: loc, frameElement: null, fetch: fakeFetch, Worker: FakeWorker };
+    win.top = win;
+    win.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const tapCtx = { window: win, location: loc, fetch: fakeFetch, Worker: FakeWorker, URL, URLSearchParams, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(bbTapSrc, tapCtx);
+
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/handles', { method: 'POST', body: '{}' });
+    await tick(5);
+    assert.equal(posted.length, 1, 'basedbot-tap.js captures POST /api/x-tracker/ as read-post');
+    assert.equal(posted[0].msg.path, '/api/x-tracker/handles');
+    assert.equal(posted[0].msg.transport, undefined);
+    assert.notEqual(posted[0].msg.event, 'mutation');
+
+    const wk = new tapCtx.Worker('https://basedbot.app/ws-worker.js');
+    wk._emit({ socials: ['@Followed73'], posts: [{ id: 'w1', author: { handle: 'Followed73' }, text: 'worker post' }] });
+    assert.equal(posted.length, 2, 'basedbot-tap.js passes Worker objects carrying socials/posts without init handshake');
+    assert.equal(posted[1].msg.transport, 'ws');
+  }
+
+  // (b) Boot cache sanitization + xSub === 'mine' zero-fallthrough + WS/HTTP/DOM isolation + render purge
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/trackers',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+
+    // Seed polluted warm/session caches simulating older global tweets stuck in twitter_mine
+    const pollutedMine = [{
+      kind: 'twitter',
+      id: 'tw:polluted-global-73',
+      author: 'Stranger',
+      handle: '@Stranger73',
+      body: 'Global tweet leaked into mine',
+      tweetUrl: 'https://x.com/Stranger73/status/1',
+      tsMs: 1700000000000
+    }];
+    const validAll = [{
+      kind: 'twitter',
+      id: 'tw:global-all-73',
+      author: 'Global',
+      handle: '@Global73',
+      body: 'Legit global tweet',
+      tweetUrl: 'https://x.com/Global73/status/2',
+      tsMs: 1700000001000
+    }];
+    ctx.localStorage.setItem('xxyy_basedbot_warm_v1', JSON.stringify({
+      'all:twitter_mine': { ts: Date.now(), items: pollutedMine },
+      'all:twitter_all': { ts: Date.now(), items: validAll }
+    }));
+    ctx.sessionStorage.setItem('xxyy_basedbot_sb_cache_v1', JSON.stringify({
+      'all:twitter_mine': pollutedMine,
+      'all:twitter_all': validAll
+    }));
+
+    const fetchLog = [];
+    let walletsMode = 'empty'; // 'empty' | 'fail' | 'ok'
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      fetchLog.push(u);
+      if (u.includes('/api/social-posts/wallets')) {
+        if (walletsMode === 'fail') return { ok: false, status: 500, json: async () => ({ error: 'boom' }) };
+        if (walletsMode === 'empty') return { ok: true, status: 200, json: async () => ({ platform: 'fomo', items: [] }) };
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            platform: 'fomo',
+            items: [{ id: 'wal-73', platform: 'fomo', text: 'Wallet tracked post', postedAt: '2026-12-05T07:00:00Z', author: { handle: 'WalletAlpha73', displayName: 'WalletAlpha' } }]
+          })
+        };
+      }
+      if (u.includes('/api/social-posts/feed')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            platform: 'fomo',
+            items: [{ id: 'feed-leak-73', platform: 'fomo', text: 'Global fomo feed tweet', postedAt: '2026-12-05T07:01:00Z', author: { handle: 'Stranger73', displayName: 'Stranger' } }]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    const host = makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 }, makeEl('div', { className: 'flex flex-1 min-h-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, host));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    // Polluted twitter_mine cache must be purged at boot, while twitter_all remains intact
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'Boot sanitization purges polluted unfollowed items from twitter_mine');
+    assert.equal((bh.getCache('all', 'twitter_all') || []).length, 1, 'Boot sanitization preserves twitter_all cache');
+
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    const mineCols = [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'mine', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+
+    // 1) Empty followed list -> zero fetch to /api/social-posts/feed & honest empty state
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: mineCols });
+    await tick(25);
+    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'xSub=mine with empty followed list must NEVER call /api/social-posts/feed');
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'twitter_mine cache stays empty when nothing followed');
+    assert.ok(/暂无已关注的推特动态/.test(doc.querySelector('.xxbb-sb-empty-text')?.textContent || ''), 'Honest Chinese empty state shown for twitter_mine');
+
+    // Also test direct fetchBasedbotTwitterApi('mine') on empty list, empty wallets API, and failed wallets API
+    const resNoWallets = await bh.fetchBasedbotTwitterApi('mine');
+    assert.equal(resNoWallets.ok, true);
+    assert.equal(resNoWallets.items.length, 0);
+    assert.equal(resNoWallets.confirmedEmpty, true);
+    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'fetchBasedbotTwitterApi("mine") with no wallets must NEVER call /api/social-posts/feed');
+
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{ address: 'SoWal73', label: 'W73' }]));
+    walletsMode = 'empty';
+    const resEmptyApi = await bh.fetchBasedbotTwitterApi('mine');
+    assert.equal(resEmptyApi.ok, true);
+    assert.equal(resEmptyApi.items.length, 0);
+    assert.equal(resEmptyApi.confirmedEmpty, true);
+    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'fetchBasedbotTwitterApi("mine") with empty wallets API must NEVER fall through to /api/social-posts/feed');
+
+    walletsMode = 'fail';
+    const resFailApi = await bh.fetchBasedbotTwitterApi('mine');
+    assert.equal(resFailApi.ok, false);
+    assert.equal(resFailApi.items.length, 0);
+    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'fetchBasedbotTwitterApi("mine") with 500 wallets API must NEVER fall through to /api/social-posts/feed');
+
+    // 2) Injecting unfollowed item into saveCache('all', 'twitter_mine') is immediately rejected
+    bh.saveCache('all', 'twitter_mine', pollutedMine);
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'saveCache("all", "twitter_mine") rejects unfollowed global tweets');
+
+    // 3) WS bb:subscribed sets authoritative handles & purges unfollowed items; WS socialRecords isolates twitter_mine vs twitter_all
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { type: 'bb:subscribed', socials: ['@Followed73'], social_all: true }
+    }, ctx.window, 'https://basedbot.app');
+    assert.deepEqual(Array.from(bh.readBasedbotFollowedXHandles().handles), ['followed73']);
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: {
+        type: 'SOCIAL_POST',
+        data: [
+          { id: 'ws-f73', author: { handle: 'Followed73', displayName: 'Followed' }, text: 'Followed WS tweet', postedAt: '2026-12-05T07:05:00Z' },
+          { id: 'ws-s73', author: { handle: 'Stranger73', displayName: 'Stranger' }, text: 'Unfollowed WS tweet', postedAt: '2026-12-05T07:05:01Z' }
+        ]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    const mineAfterWs = bh.getCache('all', 'twitter_mine') || [];
+    const allAfterWs = bh.getCache('all', 'twitter_all') || [];
+    assert.equal(mineAfterWs.length, 1, 'WS socialRecords routes only followed handle to twitter_mine');
+    assert.equal(mineAfterWs[0].handle, '@Followed73');
+    assert.equal(allAfterWs.some(x => x.handle === '@Stranger73') && allAfterWs.some(x => x.handle === '@Followed73'), true, 'WS socialRecords routes all tweets to twitter_all');
+
+    // Re-subscribing with empty socials: [] must purge previously followed @Followed73 from twitter_mine
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { type: 'bb:subscribed', socials: [], social_all: false }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'Authoritative empty bb:subscribed socials purges stale twitter_mine items');
+    assert.ok(/暂无已关注的推特动态/.test(doc.querySelector('.xxbb-sb-empty-text')?.textContent || ''), 'View re-renders honest empty state after purge');
+
+    // Re-follow @Followed73 and verify HTTP /api/social-posts/feed NEVER leaks into twitter_mine even if handle matches
+    bh.recordFollowedXHandles(['@Followed73'], { replace: true, known: true });
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/social-posts/feed', search: '?platform=fomo&limit=40',
+      body: {
+        platform: 'fomo',
+        items: [{ id: 'http-feed-73', platform: 'fomo', text: 'Global fomo feed post', postedAt: '2026-12-05T07:06:00Z', author: { handle: 'Followed73', displayName: 'Followed' } }]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'HTTP /api/social-posts/feed must NEVER leak into twitter_mine');
+    assert.equal((bh.getCache('all', 'twitter_all') || []).some(x => x.id === 'tw:http-feed-73' || x.body === 'Global fomo feed post'), true, 'HTTP /api/social-posts/feed populates twitter_all');
+
+    // HTTP /api/social-posts/wallets routes strictly to twitter_mine and NOT twitter_all
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/social-posts/wallets', search: '',
+      body: {
+        platform: 'fomo',
+        items: [{ id: 'http-wal-73', platform: 'fomo', text: 'Wallet-only tweet', postedAt: '2026-12-05T07:07:00Z', author: { handle: 'WalletOnly73', displayName: 'WalletOnly' } }]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal((bh.getCache('all', 'twitter_mine') || []).some(x => x.body === 'Wallet-only tweet'), true, 'HTTP /api/social-posts/wallets populates twitter_mine');
+    assert.equal((bh.getCache('all', 'twitter_all') || []).some(x => x.body === 'Wallet-only tweet'), false, 'HTTP /api/social-posts/wallets does not leak into twitter_all');
+
+    // 4) readBasedbotTwitterDom: login gate ignored, strictly gated to twitter_mine, parses real X 追踪器 card
+    const xLoginBtn = makeEl('button', { text: '连接' });
+    const xHeading = makeEl('h2', { text: 'X 追踪器' });
+    const xSub = makeEl('p', { text: '你关注的 X 账号的推文，实时显示在图表旁边。' });
+    const xBox = makeEl('div', {}, xHeading, xSub, xLoginBtn);
+    host.append(xBox);
+    assert.deepEqual(Array.from(bh.readBasedbotTwitterDom(doc, 'twitter_mine')), [], 'Disconnected X 追踪器 login gate yields []');
+
+    const cardLink = makeEl('a', { attrs: { href: 'https://x.com/NativeDom73/status/99973' }, text: '@NativeDom73' });
+    const cardBody = makeEl('p', { attrs: { 'data-testid': 'tweetText' }, text: 'Alpha tweet from native X tracker' });
+    const cardAuthor = makeEl('strong', { text: 'NativeAlpha' });
+    const cardEl = makeEl('article', {}, cardAuthor, cardLink, cardBody);
+    xBox.append(cardEl);
+    assert.deepEqual(Array.from(bh.readBasedbotTwitterDom(doc, 'twitter_all')), [], 'readBasedbotTwitterDom refuses to populate twitter_all');
+    const domParsed = bh.readBasedbotTwitterDom(doc, 'twitter_mine');
+    assert.equal(domParsed.length, 1, 'readBasedbotTwitterDom extracts native X 追踪器 card for twitter_mine');
+    assert.equal(domParsed[0].handle, '@nativedom73');
+    assert.equal(domParsed[0].mineVerified, true);
+    assert.equal(domParsed[0].followedSource, 'dom');
+
+    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'Throughout entire xSub=mine session /api/social-posts/feed was never called');
+    ctx.xxBasedbotSidebarSync(false);
   }
 });
 
