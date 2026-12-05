@@ -141,6 +141,117 @@
   };
   const USD_STABLE_UNIT_RE = /^(?:USD|USDT|USDC|BUSD|DAI|FDUSD|PYUSD|USDE|USD1|EURC|EURT)$/i;
 
+  const CHAIN_UNIT_COLORS = Object.freeze({
+    base: '#4C8DFF',
+    eth: '#8EA2F2', ethereum: '#8EA2F2',
+    arb: '#28A0F0', arbitrum: '#28A0F0',
+    op: '#FF4D5E', optimism: '#FF4D5E',
+    bsc: '#F0B90B', bnb: '#F0B90B',
+    sol: '#B07CFF', solana: '#B07CFF',
+    robinhood: '#CCFF00',
+    abstract: '#2DD881',
+    megaeth: '#FF8FA3',
+    ink: '#9B6BFF',
+    unichain: '#FF4FD8',
+    monad: '#9D8CFF',
+    avax: '#E84142', avalanche: '#E84142',
+    hyperevm: '#97FCE4', hype: '#97FCE4',
+    elysium: '#F5A623',
+    story: '#E2E8F0',
+    plasma: '#4FD1C5',
+    xlayer: '#D7DCE5', okb: '#D7DCE5',
+    tempo: '#7DD3FC',
+    arc: '#60A5FA',
+    stable: '#26A17B',
+    polygon: '#A47CF5', matic: '#A47CF5',
+    linea: '#61DFFF',
+    blast: '#FCFC03',
+    sonic: '#FE9A4C',
+    bera: '#C58B4E', berachain: '#C58B4E',
+    tron: '#FF4D4F', trx: '#FF4D4F',
+    sui: '#4DA2FF',
+    ton: '#0098EA',
+    zksync: '#8C8DFC',
+    scroll: '#F4C998',
+    mantle: '#65B3AE'
+  });
+  const CHAIN_UNIT_NAMES = Object.freeze({
+    base: 'Base', eth: 'Ethereum', ethereum: 'Ethereum', arb: 'Arbitrum', arbitrum: 'Arbitrum',
+    op: 'Optimism', optimism: 'Optimism', bsc: 'BNB Chain', bnb: 'BNB Chain', sol: 'Solana', solana: 'Solana',
+    robinhood: 'Robinhood', abstract: 'Abstract', megaeth: 'MegaETH', ink: 'Ink', unichain: 'Unichain',
+    monad: 'Monad', avax: 'Avalanche', avalanche: 'Avalanche', hyperevm: 'HyperEVM', hype: 'HyperEVM',
+    elysium: 'Elysium', story: 'Story', plasma: 'Plasma', xlayer: 'X Layer', okb: 'X Layer', tempo: 'Tempo',
+    arc: 'Arc', stable: 'Stable', polygon: 'Polygon', matic: 'Polygon', linea: 'Linea', blast: 'Blast',
+    sonic: 'Sonic', bera: 'Berachain', berachain: 'Berachain', tron: 'TRON', trx: 'TRON', sui: 'Sui',
+    ton: 'TON', zksync: 'zkSync', scroll: 'Scroll', mantle: 'Mantle'
+  });
+  const NATIVE_UNIT_SYMBOLS = new Set(['SOL', 'BNB', 'ETH', 'AVAX', 'TRX', 'SUI', 'TON', 'POL', 'MATIC', 'S', 'BERA', 'MON', 'LAVA', 'OKB', 'HYPE', 'MNT']);
+  const AMOUNT_UNIT_RE = /^(.*\d[KMBT]?)(\s+)([A-Za-z][A-Za-z0-9]{0,9})$/;
+
+  function resolveUnitChainKey(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return '';
+    if (Object.hasOwn(CHAIN_UNIT_COLORS, s)) return s;
+    const mapped = normChainSlug(s);
+    return Object.hasOwn(CHAIN_UNIT_COLORS, mapped) ? mapped : '';
+  }
+
+  function chainUnitColor(chainKey) {
+    const k = resolveUnitChainKey(chainKey);
+    return k ? CHAIN_UNIT_COLORS[k] : '';
+  }
+
+  function resolveItemUnitChain(item) {
+    if (!item || typeof item !== 'object') return '';
+    return resolveUnitChainKey(item.chain)
+      || resolveUnitChainKey(matchTokenPath(item.href || '') || '')
+      || resolveUnitChainKey(matchTokenPath(item.makerHref || '') || '');
+  }
+
+  function splitAmountUnit(text) {
+    const s = String(text || '');
+    if (!s || s.includes('$')) return null;
+    const m = s.match(AMOUNT_UNIT_RE);
+    if (!m) return null;
+    const unit = m[3];
+    if (!NATIVE_UNIT_SYMBOLS.has(unit.toUpperCase())) return null;
+    return { head: m[1] + m[2], unit };
+  }
+
+  function setPlainViaReplace(el, s) {
+    const str = String(s ?? '');
+    if (typeof el.replaceChildren === 'function') {
+      if (str) el.replaceChildren(str);
+      else el.replaceChildren();
+    } else {
+      el.textContent = str;
+    }
+  }
+
+  function syncChainUnitText(el, text, chainKey) {
+    if (!el) return;
+    const s = String(text ?? '');
+    const key = resolveUnitChainKey(chainKey);
+    const parts = key ? splitAmountUnit(s) : null;
+    if (!parts) {
+      if (el._xxUnitSig !== undefined || el.textContent !== s || el.querySelector?.('.sb-unit')) {
+        setPlainViaReplace(el, s);
+      }
+      delete el._xxUnitSig;
+      return;
+    }
+    const sig = s + '|' + key;
+    if (el._xxUnitSig === sig && el.querySelector?.('.sb-unit')) return;
+    const unitEl = document.createElement('span');
+    unitEl.className = 'sb-unit';
+    unitEl.dataset.chain = key;
+    unitEl.title = CHAIN_UNIT_NAMES[key] || key.toUpperCase();
+    unitEl.style.color = CHAIN_UNIT_COLORS[key];
+    setPlainViaReplace(unitEl, parts.unit);
+    el.replaceChildren(parts.head, unitEl);
+    el._xxUnitSig = sig;
+  }
+
   function clampColWidth(raw) {
     if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return 288;
     const n = Number(raw);
@@ -509,12 +620,133 @@
       if (skipSelector && img.closest?.(skipSelector)) continue;
       const info = resolveImgInfo(img, baseOrigin);
       if (!info) continue;
-      if (/\/emoji\//i.test(info.rawTarget)) continue;
+      if (/\/emoji\/|\/static\/lpp\//i.test(info.rawTarget)) continue;
       const w = img.naturalWidth || img.width || parseFloat(img.getAttribute?.('width') || '0');
       if (skipChainIcon && ((w > 0 && w <= 15) || /\/(?:chain|chains|network)s?\b|icon[-_](?:sol|bsc|eth|base|arb|tron|sui|ton|avax)/i.test(info.rawTarget))) continue;
       return info.src;
     }
     return '';
+  }
+
+  const LAUNCHPAD_RULES = [
+    { slug: 'pump', label: 'Pump.fun', re: /\bpump(?:[._-]?fun|[._-]?amm|swap)?\b|pumpfun|pump\.fun/i },
+    { slug: 'bonk', label: 'LetsBonk', re: /\b(?:lets)?bonk(?:[._-]?fun)?\b|letsbonk|bonkfun/i },
+    { slug: 'fourmeme', label: 'Four.meme', re: /four[._-]?meme|4meme/i },
+    { slug: 'moonshot', label: 'Moonshot', re: /\bmoonshot\b|\bmoonit\b/i },
+    { slug: 'launchlab', label: 'LaunchLab', re: /launch[._-]?lab|ray(?:dium)?[._-]?launchlab/i },
+    { slug: 'clanker', label: 'Clanker', re: /\bclanker\b/i },
+    { slug: 'bags', label: 'Bags', re: /\bbags(?:[._-]?app|\.?fm)?\b/i },
+    { slug: 'believe', label: 'Believe', re: /\bbelieve(?:[._-]?app)?\b/i },
+    { slug: 'boop', label: 'Boop', re: /\bboop(?:[._-]?fun)?\b/i },
+    { slug: 'virtuals', label: 'Virtuals', re: /\bvirtuals?(?:[._-]?protocol)?\b/i },
+    { slug: 'zora', label: 'Zora', re: /\bzora\b/i },
+    { slug: 'flap', label: 'Flap', re: /\bflap(?:[._-]?sh)?\b/i },
+    { slug: 'bankr', label: 'Bankr', re: /\bbankr\b/i },
+    { slug: 'heaven', label: 'Heaven', re: /\bheaven\b/i },
+    { slug: 'sugar', label: 'Sugar', re: /\bsugar\b/i },
+    { slug: 'jup_studio', label: 'Jup Studio', re: /jup(?:iter)?[._-]?studio/i },
+    { slug: 'meteora_dbc', label: 'Meteora DBC', re: /meteora[._-]?dbc|\bdbc\b/i },
+    { slug: 'sunpump', label: 'SunPump', re: /\bsunpump\b/i }
+  ];
+  const LAUNCHPAD_LABEL_MAP = new Map(LAUNCHPAD_RULES.map(r => [r.slug, r.label]));
+  const CHAIN_ICON_URL_RE = /\/(?:chain|chains|network)s?\b|icon[-_](?:sol|bsc|eth|base|arb|tron|sui|ton|avax|matic|pol)|chain[-_](?:sol|bsc|eth|base|arb|tron|sui|ton|avax)/i;
+
+  function matchLaunchpadSlug(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    for (let i = 0; i < LAUNCHPAD_RULES.length; i++) {
+      if (LAUNCHPAD_RULES[i].re.test(s)) return LAUNCHPAD_RULES[i].slug;
+    }
+    return '';
+  }
+
+  function resolveLaunchpadMeta(obj, baseOrigin = 'https://gmgn.ai') {
+    if (!obj || typeof obj !== 'object') return { launchpad: '', launchpadIcon: '' };
+    const base = obj.base_token && typeof obj.base_token === 'object' ? obj.base_token : null;
+    let launchpadIcon = '';
+    for (const ic of [
+      obj.launchpad_icon, obj.launchpad_logo, obj.lpp_icon, obj.lpp_logo,
+      base?.launchpad_icon, base?.launchpad_logo
+    ]) {
+      if (!ic) continue;
+      const u = unwrapImgUrl(ic, baseOrigin);
+      if (u?.src) { launchpadIcon = u.src; break; }
+    }
+
+    let launchpad = '';
+    for (const cand of [
+      obj.launchpad, obj.launchpad_platform, obj.launchpad_name,
+      base?.launchpad, base?.launchpad_platform, base?.launchpad_name
+    ]) {
+      if (cand == null) continue;
+      const s = String(cand).trim();
+      if (!s || /^(?:0|1|true|false|none|null|undefined|unknown|other|native)$/i.test(s)) continue;
+      launchpad = matchLaunchpadSlug(s) || s.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '').slice(0, 24);
+      if (launchpad) break;
+    }
+
+    if (!launchpad && launchpadIcon) {
+      launchpad = matchLaunchpadSlug(launchpadIcon) || 'launchpad';
+    }
+
+    if (!launchpad) {
+      for (const stCand of [obj.launchpad_status, base?.launchpad_status]) {
+        if (typeof stCand !== 'string') continue;
+        const hit = matchLaunchpadSlug(stCand);
+        if (hit) { launchpad = hit; break; }
+      }
+    }
+
+    if (!launchpad) {
+      for (const protoCand of [
+        obj.dex, obj.exchange, obj.protocol, obj.pool_type,
+        base?.dex, base?.exchange, base?.protocol, base?.pool_type
+      ]) {
+        if (protoCand == null) continue;
+        const hit = matchLaunchpadSlug(protoCand);
+        if (hit) { launchpad = hit; break; }
+      }
+    }
+
+    return { launchpad, launchpadIcon };
+  }
+
+  function pickLaunchpadBadgeFromDom(containers, baseOrigin = 'https://gmgn.ai', mainAvatarUrl = '', skipSelector = '') {
+    const list = Array.isArray(containers) ? containers : [containers];
+    const seen = new Set();
+    for (const container of list) {
+      if (!container?.querySelectorAll) continue;
+      for (const img of container.querySelectorAll('img') || []) {
+        if (seen.has(img)) continue;
+        seen.add(img);
+        if (skipSelector && img.closest?.(skipSelector)) continue;
+        const info = resolveImgInfo(img, baseOrigin);
+        if (!info) continue;
+        if (mainAvatarUrl && info.src === mainAvatarUrl) continue;
+        if (/\/emoji\//i.test(info.rawTarget)) continue;
+        const hint = [
+          img.getAttribute?.('alt'),
+          img.getAttribute?.('title'),
+          img.getAttribute?.('data-testid'),
+          img.className,
+          img.parentElement?.className
+        ].filter(Boolean).join(' ');
+        if (CHAIN_ICON_URL_RE.test(info.rawTarget) || /\b(?:chain|network)[-_]?(?:icon|badge|logo)?\b/i.test(hint)) continue;
+        const urlSlug = matchLaunchpadSlug(info.rawTarget);
+        const hintSlug = matchLaunchpadSlug(hint);
+        const isLppPath = /\/static\/lpp\/|\/lpp\//i.test(info.rawTarget);
+        const isExplicitBadge = /\b(?:launchpad|lpp)\b/i.test(hint);
+        const w = img.naturalWidth || img.width || parseFloat(img.getAttribute?.('width') || '0');
+        const isCornerImg = (w > 0 && w <= 18) && /(?:bottom|right|corner|badge|lpp|launchpad)/i.test(hint);
+        if (isLppPath || urlSlug || isExplicitBadge || isCornerImg) {
+          return {
+            launchpad: urlSlug || hintSlug || 'launchpad',
+            launchpadIcon: info.src
+          };
+        }
+      }
+    }
+    return { launchpad: '', launchpadIcon: '' };
   }
 
   const X_MINE_RE = /^(?:我的关注|我的订阅|我的监控|我的推特|我的|关注|Mine|Following|My\s*Follow(?:ing)?)(?:\s*[\(（]?\d+[\)）]?)?$/i;
@@ -918,7 +1150,11 @@
       const bsEl = td3?.querySelector?.('[data-sentry-component="ColumnBuySell"]') || td3;
       const buySell = leafTxt(bsEl);
       const inflowEl = td4?.querySelector?.('[data-sentry-component="MonitorInflowText"]') || td4;
-      const inflow = leafTxt(inflowEl);
+      let inflow = leafTxt(inflowEl);
+      const wInflowComp = inflowEl?.querySelector?.('[data-sentry-component]')?.dataset?.sentryComponent || '';
+      const wInflowUnit = ({ IconBnbBall: 'BNB', IconSolBall: 'SOL', IconEthBall: 'ETH', IconBaseBall: 'ETH', IconSuiBall: 'SUI', IconTronBall: 'TRX', IconTonBall: 'TON' })[wInflowComp] || '';
+      if (wInflowUnit && inflow && !/[a-z]{2,}|\$/i.test(inflow)) inflow += ' ' + wInflowUnit;
+      const wInflowChain = wInflowComp === 'IconBaseBall' ? 'base' : (wInflowComp === 'IconEthBall' ? 'eth' : '');
       const inflowDown = Boolean(inflow && inflow.includes('-'));
 
       const td5Parts = leafStrings(td5);
@@ -954,6 +1190,7 @@
         side,
         href: wHref
       };
+      if (wInflowChain) walletObj.chain = wInflowChain;
       if (!wHref) {
         for (const cand of candidates) {
           const rawAddr = extractWalletAddrCandidate(cand);
@@ -999,6 +1236,148 @@
   let cachedRecentArr = [];
   let warmCacheMemoAt = 0;
   let warmCacheMemoEntries = null;
+
+  const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+
+  function toSubscriptCount(n) {
+    return String(n).split('').map(ch => SUBSCRIPT_DIGITS[Number(ch)] || ch).join('');
+  }
+
+  function parseCompactPriceStr(raw) {
+    const s = String(raw || '').trim().replace(/^\$/, '').replace(/,/g, '');
+    if (!s) return NaN;
+    const subMatch = s.match(/^0\.0([₀₁₂₃₄₅₆₇₈₉]+)(\d+)$/);
+    if (subMatch) {
+      const zeroCountStr = subMatch[1].split('').map(ch => {
+        const idx = SUBSCRIPT_DIGITS.indexOf(ch);
+        return idx >= 0 ? String(idx) : '';
+      }).join('');
+      const zeros = parseInt(zeroCountStr, 10);
+      if (Number.isFinite(zeros) && zeros >= 0 && zeros <= 24) {
+        const num = Number('0.' + '0'.repeat(zeros) + subMatch[2]);
+        return (Number.isFinite(num) && num > 0) ? num : NaN;
+      }
+    }
+    const multMatch = s.match(/^([\d.]+)\s*([KMBT])$/i);
+    if (multMatch) {
+      const base = Number(multMatch[1]);
+      const mult = ({ K: 1e3, M: 1e6, B: 1e9, T: 1e12 })[multMatch[2].toUpperCase()] || 1;
+      const num = base * mult;
+      return (Number.isFinite(num) && num > 0) ? num : NaN;
+    }
+    const num = Number(s);
+    return (Number.isFinite(num) && num > 0) ? num : NaN;
+  }
+
+  function formatCompactPriceUsd(val) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) return '';
+      if (/^\$?0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+$/.test(trimmed)) {
+        return trimmed.startsWith('$') ? trimmed : ('$' + trimmed);
+      }
+      const parsed = parseCompactPriceStr(trimmed);
+      if (!Number.isFinite(parsed) || parsed <= 0) return '';
+      val = parsed;
+    }
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const trim = s => s.replace(/(\.\d*[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    if (n >= 1e9) return '$' + trim((n / 1e9).toFixed(2)) + 'B';
+    if (n >= 1e6) return '$' + trim((n / 1e6).toFixed(2)) + 'M';
+    if (n >= 1e3) return '$' + trim((n / 1e3).toFixed(2)) + 'K';
+    if (n >= 1) return '$' + trim(n.toFixed(2));
+    if (n >= 0.01) return '$' + trim(n.toFixed(4));
+    let exp = Math.floor(Math.log10(n));
+    let zeros = -exp - 1;
+    let mantissa = n * Math.pow(10, -exp);
+    let sig = Math.round(mantissa * 100);
+    if (sig >= 1000) {
+      exp += 1;
+      zeros = -exp - 1;
+      mantissa = n * Math.pow(10, -exp);
+      sig = Math.round(mantissa * 100);
+    }
+    if (zeros >= 3) {
+      const sigStr = String(sig).replace(/0+$/, '') || String(sig);
+      return '$0.0' + toSubscriptCount(zeros) + sigStr;
+    }
+    return '$' + trim(n.toPrecision(3));
+  }
+
+  function extractPriceFromObj(obj) {
+    if (!obj || typeof obj !== 'object') return { price: '', priceNum: 0 };
+    const base = obj.base_token && typeof obj.base_token === 'object' ? obj.base_token : null;
+    for (const cand of [
+      obj.price_usd, obj.price, obj.usd_price, obj.current_price_usd, obj.uprice,
+      base?.price_usd, base?.price, base?.usd_price, base?.current_price_usd
+    ]) {
+      if (cand === null || cand === undefined || cand === '' || typeof cand === 'boolean') continue;
+      const num = typeof cand === 'string' ? parseCompactPriceStr(cand) : parseFiniteNum(cand);
+      if (Number.isFinite(num) && num > 0) {
+        return { price: formatCompactPriceUsd(num), priceNum: num };
+      }
+    }
+    return { price: '', priceNum: 0 };
+  }
+
+  function extractDomTokenPrice(row, fallbackPrice = '', fallbackPriceNum = 0) {
+    if (fallbackPrice && Number.isFinite(fallbackPriceNum) && fallbackPriceNum > 0) {
+      return { price: fallbackPrice, priceNum: fallbackPriceNum };
+    }
+    if (!row) return { price: '', priceNum: 0 };
+
+    // Handle GMGN's $0.0<sub>4</sub>114 DOM rendering before reading flattened textContent.
+    if (row.querySelectorAll) {
+      for (const sub of row.querySelectorAll('sub') || []) {
+        const zeroTxt = compact(sub.textContent || '');
+        if (!/^\d{1,2}$/.test(zeroTxt)) continue;
+        const parent = sub.parentElement;
+        if (!parent) continue;
+        let out = '';
+        for (const child of parent.childNodes || []) {
+          if (child === sub) out += toSubscriptCount(Number(zeroTxt));
+          else out += String(child.textContent || '');
+        }
+        const m = out.match(/\$0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+/);
+        if (m) {
+          const num = parseCompactPriceStr(m[0]);
+          if (Number.isFinite(num) && num > 0) {
+            return { price: formatCompactPriceUsd(num), priceNum: num };
+          }
+        }
+      }
+      for (const el of row.querySelectorAll('[data-testid*="price" i], [data-column*="price" i], [data-col-key*="price" i]') || []) {
+        const attr = [el.getAttribute?.('data-testid'), el.getAttribute?.('data-column'), el.getAttribute?.('data-col-key')].filter(Boolean).join(' ');
+        if (/(?:change|pct|percent|5m|1h|6h|24h|mc|cap|vol|liq)/i.test(attr)) continue;
+        const t = compact(el.textContent || '');
+        const m = t.match(/\$0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+|\$[\d.,]+(?:\s*[KMBT])?/i);
+        if (m) {
+          const num = parseCompactPriceStr(m[0]);
+          if (Number.isFinite(num) && num > 0) {
+            return { price: formatCompactPriceUsd(num), priceNum: num };
+          }
+        }
+      }
+    }
+
+    const line = txt(row);
+    const subMatch = line.match(/\$0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+/);
+    if (subMatch) {
+      const num = parseCompactPriceStr(subMatch[0]);
+      if (Number.isFinite(num) && num > 0) {
+        return { price: formatCompactPriceUsd(num), priceNum: num };
+      }
+    }
+    const labelMatch = line.match(/(?:\bPrice|价格)\s*[:：]?\s*(\$[\d.,]+(?:\s*[KMBT])?)/i);
+    if (labelMatch?.[1]) {
+      const num = parseCompactPriceStr(labelMatch[1]);
+      if (Number.isFinite(num) && num > 0) {
+        return { price: formatCompactPriceUsd(num), priceNum: num };
+      }
+    }
+    return { price: '', priceNum: 0 };
+  }
 
   function formatCompactUsd(val) {
     if (typeof val === 'string' && /^\$/.test(val.trim())) return val.trim();
@@ -1059,7 +1438,9 @@
   function extractMultiWindowFromMeta(meta) {
     const pcts = {};
     const pctNums = {};
-    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return { pcts, pctNums, mc: '' };
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+      return { pcts, pctNums, mc: '', price: '', priceNum: 0, launchpad: '', launchpadIcon: '' };
+    }
 
     const putPct = (period, numVal, rawStr = '') => {
       if (!Number.isFinite(numVal)) return;
@@ -1070,7 +1451,8 @@
         : formatSignedPct(rounded);
     };
 
-    const price = parseFiniteNum(meta.price ?? meta.usd_price);
+    const { price: priceStr, priceNum } = extractPriceFromObj(meta);
+    const price = priceNum > 0 ? priceNum : NaN;
     const mNested = meta.metrics && typeof meta.metrics === 'object' ? meta.metrics : null;
     const pctFromPast = pastRaw => {
       const past = parseFiniteNum(pastRaw);
@@ -1116,7 +1498,16 @@
         if (formatted) { mc = formatted; break; }
       }
     }
-    return { pcts, pctNums, mc };
+    const lpMeta = resolveLaunchpadMeta(meta);
+    return {
+      pcts,
+      pctNums,
+      mc,
+      price: priceStr,
+      priceNum: priceNum > 0 ? priceNum : 0,
+      launchpad: lpMeta.launchpad,
+      launchpadIcon: lpMeta.launchpadIcon
+    };
   }
 
   function readSessionMetricsMap(doc) {
@@ -1256,6 +1647,10 @@
     const pcts = {};
     const pctNums = {};
     let mc = '';
+    let price = '';
+    let priceNum = 0;
+    let launchpad = '';
+    let launchpadIcon = '';
 
     const mergeFrom = res => {
       if (!res) return;
@@ -1266,6 +1661,12 @@
         }
       }
       if (!mc && res.mc) mc = res.mc;
+      if (!price && res.price) {
+        price = res.price;
+        priceNum = Number(res.priceNum) || 0;
+      }
+      if (!launchpad && res.launchpad) launchpad = res.launchpad;
+      if (!launchpadIcon && res.launchpadIcon) launchpadIcon = res.launchpadIcon;
     };
 
     for (const el of [link, row, link?.closest?.('[data-xx-metrics]')].filter(Boolean)) {
@@ -1281,6 +1682,8 @@
     }
 
     const { key, normAddr } = parseTokenHrefInfo(href, chainHint);
+    let hasWsPrice = false;
+    let hasWsMc = false;
     if (key || normAddr) {
       const wsTick = (key && liveWsMetricsMap.get(key)) || (normAddr && liveWsMetricsMap.get('*:' + normAddr)) || null;
       if (wsTick && (!wsTick.ts || (Date.now() - wsTick.ts) < 60000)) {
@@ -1292,7 +1695,17 @@
             pctNums[p] = wsTick[nKey];
           }
         }
-        if (wsTick.mc) mc = wsTick.mc;
+        if (wsTick.mc) {
+          mc = wsTick.mc;
+          hasWsMc = true;
+        }
+        if (wsTick.price && wsTick.priceNum > 0) {
+          price = wsTick.price;
+          priceNum = wsTick.priceNum;
+          hasWsPrice = true;
+        }
+        if (!launchpad && wsTick.launchpad) launchpad = wsTick.launchpad;
+        if (!launchpadIcon && wsTick.launchpadIcon) launchpadIcon = wsTick.launchpadIcon;
       }
       const ssMap = readSessionMetricsMap(doc);
       const ssHit = (key && ssMap[key]) || (normAddr
@@ -1305,7 +1718,18 @@
       if (atomHit) mergeFrom(extractMultiWindowFromMeta(atomHit));
     }
 
-    return { pcts, pctNums, mc, hasMulti: Object.keys(pcts).length > 0, hasWsMc: Boolean(key && liveWsMetricsMap.get(key)?.mc || normAddr && liveWsMetricsMap.get('*:' + normAddr)?.mc) };
+    return {
+      pcts,
+      pctNums,
+      mc,
+      price,
+      priceNum,
+      launchpad,
+      launchpadIcon,
+      hasMulti: Object.keys(pcts).length > 0,
+      hasWsMc,
+      hasWsPrice
+    };
   }
 
   function detectMonitorActivePeriod(doc) {
@@ -1326,10 +1750,17 @@
   }
 
   function attachItemMultiMetrics(item, multi, fallbackDomPct = '', fallbackPeriod = '24h') {
-    if (!item || !multi?.hasMulti) return item;
+    if (!item || !multi) return item;
+    if (multi.mc && (!item.mc || multi.hasWsMc)) item.mc = multi.mc;
+    if (multi.price && (!item.price || multi.hasWsPrice)) {
+      item.price = multi.price;
+      item.priceNum = Number(multi.priceNum) || 0;
+    }
+    if (multi.launchpad && !item.launchpad) item.launchpad = multi.launchpad;
+    if (multi.launchpadIcon && !item.launchpadIcon) item.launchpadIcon = multi.launchpadIcon;
+    if (!multi.hasMulti) return item;
     const pcts = { ...multi.pcts, ...(item.pcts || {}) };
     const pctNums = { ...multi.pctNums, ...(item.pctNums || {}) };
-    if (multi.mc && (!item.mc || multi.hasWsMc)) item.mc = multi.mc;
     const fp = SORT_PERIODS.includes(fallbackPeriod) ? fallbackPeriod : '24h';
     if (fallbackDomPct && !(fp in pcts)) {
       const n = parsePctCandidate(fallbackDomPct);
@@ -1342,7 +1773,6 @@
       item.pcts = pcts;
       item.pctNums = pctNums;
     }
-    if (!item.mc && multi.mc) item.mc = multi.mc;
     return item;
   }
 
@@ -1443,7 +1873,8 @@
       const href = link ? link.getAttribute('href') : '';
       const head = headerLine.match(/(?:(?:5m|1h|6h|24h)\s*追踪净流入|(?:5m|1h|6h|24h)\s*Net\s*Inflow)\s*(\S+?)\s*(\d+[smhdw])?(?:\s|$)/i);
       const flow = headerLine.match(/[+-]\s*\$[\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?|\$[+-][\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?/i)
-        || (walletsBox ? line.match(/[+-]\s*\$[\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?|\$[+-][\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?/i) : null);
+        || (walletsBox ? line.match(/[+-]\s*\$[\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?|\$[+-][\d.,]+(?:[KMBT](?![a-zA-Z])|[万亿])?/i) : null)
+        || headerLine.match(/[+-]\s*[\d.,]+(?:[KMBT])?\s+(?:SOL|BNB|ETH|AVAX|TRX|SUI|TON|POL|MATIC|BERA|MON|LAVA|OKB|HYPE|MNT)\b/i);
       const pctMatch = headerLine.match(/[+-][\d.]+%/);
       const mcMatch = headerLine.match(/(?:\bMC|市值|Market cap)\s*[:：]?\s*([\$¥€]?[\d.,]+(?:\s*(?:[KMBT](?![a-zA-Z])|[万亿]))?)/i);
       const ageMatch = headerLine.match(/\b(\d+[smhdw])\b/);
@@ -1473,7 +1904,18 @@
           multi.hasMulti = true;
         }
       }
-      return attachItemMultiMetrics(item, multi, domPct, activeMonPeriod || '24h');
+      const domLp = pickLaunchpadBadgeFromDom([link, link?.parentElement, card], undefined, item.avatar, '[data-sentry-component="MonitorTokenWallets"]');
+      if (domLp.launchpad) item.launchpad = domLp.launchpad;
+      if (domLp.launchpadIcon) item.launchpadIcon = domLp.launchpadIcon;
+      attachItemMultiMetrics(item, multi, domPct, activeMonPeriod || '24h');
+      if (!item.price) {
+        const domPrice = extractDomTokenPrice(card, multi.price, multi.priceNum);
+        if (domPrice.price) {
+          item.price = domPrice.price;
+          item.priceNum = domPrice.priceNum;
+        }
+      }
+      return item;
     }).filter(x => x.title);
   }
 
@@ -1606,6 +2048,7 @@
   function readWatch(doc, chainHint = '', maxItems = 60) {
     if (!doc?.querySelectorAll) return [];
     const cap = Math.max(1, Number(maxItems) || 60);
+    const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://gmgn.ai';
     const primaryRows = [...(doc.querySelectorAll('[data-recycler-key], tbody > tr') || [])];
     const rawRows = primaryRows.length
       ? primaryRows
@@ -1620,10 +2063,13 @@
       const multi = readTokenMultiMetrics(doc, row, link, href, chainHint, colMap);
       const mc = extractDomMarketCap(line, multi.mc);
       const value = pctMatch ? pctMatch[0] : (multi.pcts['24h'] || '');
+      const avatar = pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(row, true);
+      const domLp = pickLaunchpadBadgeFromDom([link, link?.parentElement, row], baseOrigin, avatar);
+      const domPrice = extractDomTokenPrice(row, multi.price, multi.priceNum);
       const item = {
         kind: 'token',
         title: extractTokenSymbol(link, line, href),
-        avatar: pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(row, true),
+        avatar,
         age: '',
         mc,
         value,
@@ -1632,6 +2078,12 @@
         pctDown: false,
         href
       };
+      if (domPrice.price) {
+        item.price = domPrice.price;
+        item.priceNum = domPrice.priceNum;
+      }
+      if (domLp.launchpad) item.launchpad = domLp.launchpad;
+      if (domLp.launchpadIcon) item.launchpadIcon = domLp.launchpadIcon;
       return attachItemMultiMetrics(item, multi, value, '24h');
     }).filter(x => x.title);
     return filterItemsByChain(items, chainHint).slice(0, cap);
@@ -1755,11 +2207,15 @@
       const multi = readTokenMultiMetrics(doc, row, link, href, chainHint, colMap);
       const mc = extractDomMarketCap(line, multi.mc);
       const value = pctMatch ? pctMatch[0] : (multi.pcts['24h'] || '');
+      const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://gmgn.ai';
+      const avatar = pickAvatarUrl(infoView, true) || pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(row, true);
+      const domLp = pickLaunchpadBadgeFromDom([infoView, link, link?.parentElement, row], baseOrigin, avatar);
+      const domPrice = extractDomTokenPrice(row, multi.price, multi.priceNum);
 
       const item = {
         kind: 'token',
         title,
-        avatar: pickAvatarUrl(infoView, true) || pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(row, true),
+        avatar,
         age: ageMatch ? ageMatch[1] : '',
         mc,
         value,
@@ -1768,6 +2224,12 @@
         pctDown: false,
         href
       };
+      if (domPrice.price) {
+        item.price = domPrice.price;
+        item.priceNum = domPrice.priceNum;
+      }
+      if (domLp.launchpad) item.launchpad = domLp.launchpad;
+      if (domLp.launchpadIcon) item.launchpadIcon = domLp.launchpadIcon;
       out.push(attachItemMultiMetrics(item, multi, value, '24h'));
       if (out.length >= Math.max(120, cap * 2)) break;
     }
@@ -1844,6 +2306,8 @@
         const mc = extractDomMarketCap(line, multi.mc);
         const domPct = parseRecent24hPct(null, line);
         const value = domPct || multi.pcts['24h'] || '';
+        const domLp = pickLaunchpadBadgeFromDom([link, link?.parentElement], baseOrigin, avatar);
+        const domPrice = extractDomTokenPrice(link, multi.price, multi.priceNum);
         const item = {
           kind: 'token',
           title,
@@ -1856,6 +2320,12 @@
           pctDown: false,
           href
         };
+        if (domPrice.price) {
+          item.price = domPrice.price;
+          item.priceNum = domPrice.priceNum;
+        }
+        if (domLp.launchpad) item.launchpad = domLp.launchpad;
+        if (domLp.launchpadIcon) item.launchpadIcon = domLp.launchpadIcon;
         out.push(attachItemMultiMetrics(item, multi, domPct, '24h'));
         if (out.length >= 60) break;
       }
@@ -1901,6 +2371,15 @@
         if (meta) {
           if (!item.avatar && meta.logo) item.avatar = unwrapImgUrl(meta.logo, baseOrigin)?.src || '';
           if (!item.mc && meta.mcp != null) item.mc = formatCompactUsd(meta.mcp);
+          if (!item.price) {
+            const mp = extractPriceFromObj(meta);
+            if (mp.price) { item.price = mp.price; item.priceNum = mp.priceNum; }
+          }
+          if (!item.launchpad) {
+            const mlp = resolveLaunchpadMeta(meta, baseOrigin);
+            if (mlp.launchpad) item.launchpad = mlp.launchpad;
+            if (mlp.launchpadIcon && !item.launchpadIcon) item.launchpadIcon = mlp.launchpadIcon;
+          }
           if (!item.value) {
             const pctStr = parseRecent24hPct(meta, '');
             if (pctStr) {
@@ -1956,6 +2435,12 @@
         const mc = (meta?.mcp != null ? formatCompactUsd(meta.mcp) : '')
           || multi.mc
           || (ssHit?.mcp != null ? formatCompactUsd(ssHit.mcp) : '');
+        const recPrice = extractPriceFromObj(meta || {});
+        const recFallbackPrice = (!recPrice.price && rec) ? extractPriceFromObj(rec) : { price: '', priceNum: 0 };
+        const ssPrice = (!recPrice.price && !recFallbackPrice.price && ssHit) ? extractPriceFromObj(ssHit) : { price: '', priceNum: 0 };
+        const price = recPrice.price || multi.price || recFallbackPrice.price || ssPrice.price || '';
+        const priceNum = recPrice.priceNum || multi.priceNum || recFallbackPrice.priceNum || ssPrice.priceNum || 0;
+        const lpMeta = resolveLaunchpadMeta(meta || rec || {}, baseOrigin);
         const pctStr = parseRecent24hPct(meta, '') || multi.pcts['24h'] || parseRecent24hPct(rec, '');
         const item = {
           kind: 'token',
@@ -1969,6 +2454,14 @@
           pctDown: false,
           href
         };
+        if (price) {
+          item.price = price;
+          item.priceNum = priceNum;
+        }
+        const recLp = lpMeta.launchpad || multi.launchpad || '';
+        const recLpIcon = lpMeta.launchpadIcon || multi.launchpadIcon || '';
+        if (recLp) item.launchpad = recLp;
+        if (recLpIcon) item.launchpadIcon = recLpIcon;
         out.push(attachItemMultiMetrics(item, multi, pctStr, '24h'));
       }
     }
@@ -3177,6 +3670,8 @@
       const mcNumRaw = parseFiniteNum(row.market_cap ?? row.mcp ?? row.usd_market_cap);
       const mcNum = (Number.isFinite(mcNumRaw) && mcNumRaw > 0) ? mcNumRaw : 0;
       const mc = mcNum > 0 ? formatCompactUsd(mcNum) : '';
+      const { price, priceNum } = extractPriceFromObj(row);
+      const lpMeta = resolveLaunchpadMeta(row, origin);
 
       const ts = parseUnixTimestampMs(row.creation_timestamp) ?? parseUnixTimestampMs(row.open_timestamp);
       const age = ts !== null ? formatRelativeAge(ts, nowMs) : '';
@@ -3221,6 +3716,12 @@
         pctDown: false,
         href
       };
+      if (price && priceNum > 0) {
+        item.price = price;
+        item.priceNum = priceNum;
+      }
+      if (lpMeta.launchpad) item.launchpad = lpMeta.launchpad;
+      if (lpMeta.launchpadIcon) item.launchpadIcon = lpMeta.launchpadIcon;
       if (ts !== null) item.ts = ts;
       if (Object.keys(pcts).length > 0) {
         item.pcts = pcts;
@@ -3889,6 +4390,9 @@
         if (wallets.length >= 12) break;
       }
 
+      const { price: monPrice, priceNum: monPriceNum } = extractPriceFromObj(row);
+      const monLpMeta = resolveLaunchpadMeta(row, origin);
+
       const item = {
         kind: 'token',
         chain: itemChain,
@@ -3902,6 +4406,12 @@
         pctDown,
         href
       };
+      if (monPrice && monPriceNum > 0) {
+        item.price = monPrice;
+        item.priceNum = monPriceNum;
+      }
+      if (monLpMeta.launchpad) item.launchpad = monLpMeta.launchpad;
+      if (monLpMeta.launchpadIcon) item.launchpadIcon = monLpMeta.launchpadIcon;
       if (tsMs !== null) item.ts = tsMs;
       if (wallets.length > 0) item.wallets = wallets;
       if (Number.isFinite(pctRounded)) {
@@ -3966,6 +4476,8 @@
       const mcNumRaw = parseFiniteNum(row.market_cap ?? row.mcp ?? row.usd_market_cap);
       const mcNum = (Number.isFinite(mcNumRaw) && mcNumRaw > 0) ? mcNumRaw : 0;
       const mc = mcNum > 0 ? formatCompactUsd(mcNum) : '';
+      const { price, priceNum } = extractPriceFromObj(row);
+      const lpMeta = resolveLaunchpadMeta(row, origin);
 
       const p5Raw = parseFiniteNum(row.price_change_percent5m);
       const p1Raw = parseFiniteNum(row.price_change_percent1h);
@@ -4007,6 +4519,12 @@
         pctDown: false,
         href
       };
+      if (price && priceNum > 0) {
+        item.price = price;
+        item.priceNum = priceNum;
+      }
+      if (lpMeta.launchpad) item.launchpad = lpMeta.launchpad;
+      if (lpMeta.launchpadIcon) item.launchpadIcon = lpMeta.launchpadIcon;
       if (addedTime > 0) item.addedTime = addedTime;
       if (Object.keys(pcts).length > 0) {
         item.pcts = pcts;
@@ -4068,7 +4586,7 @@
 
         const addr = String(node.address || node.token_address || node.base_address || '').trim();
         const hasMetrics = node.market_cap != null || node.mcp != null || node.usd_market_cap != null || node.mkt_cap != null || node.mc != null
-          || node.price != null || node.usd_price != null || node.uprice != null
+          || node.price_usd != null || node.price != null || node.usd_price != null || node.current_price_usd != null || node.uprice != null
           || node.total_supply != null || node.supply != null || node.circulating_supply != null
           || node.price_change_percent != null || node.price_change_percent24h != null || node.price_change_percent1h != null || node.price_change_percent5m != null
           || node.pct_5m != null || node.pct_1h != null || node.pct_24h != null || node.change_5m != null || node.change_1h != null || node.change_24h != null;
@@ -4129,6 +4647,19 @@
         next.mcNum = wsTick.mcNum;
         itemChanged = true;
       }
+      if (wsTick.price && (next.price !== wsTick.price || next.priceNum !== wsTick.priceNum)) {
+        next.price = wsTick.price;
+        next.priceNum = wsTick.priceNum;
+        itemChanged = true;
+      }
+      if (wsTick.launchpad && !next.launchpad) {
+        next.launchpad = wsTick.launchpad;
+        itemChanged = true;
+      }
+      if (wsTick.launchpadIcon && !next.launchpadIcon) {
+        next.launchpadIcon = wsTick.launchpadIcon;
+        itemChanged = true;
+      }
       const pcts = { ...(next.pcts || {}) };
       const pctNums = { ...(next.pctNums || {}) };
       if (wsTick.pct5m && next.pct5m !== wsTick.pct5m) { next.pct5m = wsTick.pct5m; next.pct5mNum = wsTick.pct5mNum; pcts['5m'] = wsTick.pct5m; pctNums['5m'] = wsTick.pct5mNum; itemChanged = true; }
@@ -4164,7 +4695,9 @@
       const rawChainSlug = normChainSlug(raw.chain || '') || '';
       const ch = rawChainSlug || normChainSlug(chainHint || '') || '';
       const mcRaw = parseFiniteNum(raw.market_cap ?? raw.mcp ?? raw.usd_market_cap ?? raw.mkt_cap ?? raw.mc);
-      const priceRaw = parseFiniteNum(raw.price ?? raw.usd_price ?? raw.uprice);
+      const { price: priceStr, priceNum: parsedPriceRaw } = extractPriceFromObj(raw);
+      const priceRaw = parsedPriceRaw > 0 ? parsedPriceRaw : NaN;
+      const lpMeta = resolveLaunchpadMeta(raw);
       const supplyRaw = parseFiniteNum(raw.total_supply ?? raw.supply ?? raw.circulating_supply);
       const prevSupply = (ch && liveWsMetricsMap.get(ch + ':' + normAddr)?.supply) || (!rawChainSlug && liveWsMetricsMap.get('*:' + normAddr)?.supply) || NaN;
       const effSupply = (Number.isFinite(supplyRaw) && supplyRaw > 0) ? supplyRaw : prevSupply;
@@ -4180,10 +4713,16 @@
         entry.mcNum = effMc;
         entry.mc = formatCompactUsd(effMc);
       }
+      if (priceStr && Number.isFinite(priceRaw) && priceRaw > 0) {
+        entry.priceNum = priceRaw;
+        entry.price = priceStr;
+      }
+      if (lpMeta.launchpad) entry.launchpad = lpMeta.launchpad;
+      if (lpMeta.launchpadIcon) entry.launchpadIcon = lpMeta.launchpadIcon;
       if (Number.isFinite(p5Raw)) { entry.pct5mNum = p5Raw; entry.pct5m = formatSignedPct(p5Raw); }
       if (Number.isFinite(p1Raw)) { entry.pct1hNum = p1Raw; entry.pct1h = formatSignedPct(p1Raw); }
       if (Number.isFinite(p24Raw)) { entry.pct24hNum = p24Raw; entry.pct24h = formatSignedPct(p24Raw); }
-      const hasDisplayTick = Boolean(entry.mc || entry.pct5m || entry.pct1h || entry.pct24h);
+      const hasDisplayTick = Boolean(entry.mc || entry.price || entry.launchpad || entry.launchpadIcon || entry.pct5m || entry.pct1h || entry.pct24h);
       if (!hasDisplayTick && !entry.supply) continue;
       if (ch) {
         const ck = ch + ':' + normAddr;
@@ -4222,6 +4761,9 @@
         let itemChanged = false;
         const next = { ...it };
         if (tick.mc && next.mc !== tick.mc) { next.mc = tick.mc; next.mcNum = tick.mcNum; itemChanged = true; }
+        if (tick.price && (next.price !== tick.price || next.priceNum !== tick.priceNum)) { next.price = tick.price; next.priceNum = tick.priceNum; itemChanged = true; }
+        if (tick.launchpad && !next.launchpad) { next.launchpad = tick.launchpad; itemChanged = true; }
+        if (tick.launchpadIcon && !next.launchpadIcon) { next.launchpadIcon = tick.launchpadIcon; itemChanged = true; }
         const pcts = { ...(next.pcts || {}) };
         const pctNums = { ...(next.pctNums || {}) };
         if (tick.pct5m && next.pct5m !== tick.pct5m) { next.pct5m = tick.pct5m; next.pct5mNum = tick.pct5mNum; pcts['5m'] = tick.pct5m; pctNums['5m'] = tick.pct5mNum; itemChanged = true; }
@@ -4663,6 +5205,157 @@
     return false;
   }
 
+  const BG_SWATCHES = [
+    { hex: '', zh: '默认', en: 'Default', preview: '#111114' },
+    { hex: '#09090b', zh: '极夜黑', en: 'Obsidian', preview: '#09090b' },
+    { hex: '#0d1520', zh: '深海蓝', en: 'Navy', preview: '#0d1520' },
+    { hex: '#161224', zh: '暗夜紫', en: 'Violet', preview: '#161224' },
+    { hex: '#0e1a16', zh: '墨玉绿', en: 'Emerald', preview: '#0e1a16' },
+    { hex: '#1c1510', zh: '暖焦糖', en: 'Amber', preview: '#1c1510' },
+    { hex: '#1f1116', zh: '暗酒红', en: 'Crimson', preview: '#1f1116' },
+    { hex: '#181c24', zh: '石板灰', en: 'Slate', preview: '#181c24' }
+  ];
+
+  function cleanColBg(raw) {
+    if (typeof globalThis.xxPrefs?.cleanBg === 'function') return globalThis.xxPrefs.cleanBg(raw);
+    const s = String(raw || '').trim();
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : '';
+  }
+
+  const FONT_MIN = 9;
+  const FONT_MAX = 24;
+  const FONT_FIELDS = Object.freeze({
+    monitor: ['title', 'mc', 'price', 'pct', 'age', 'value'],
+    fav: ['title', 'mc', 'price', 'pct', 'age'],
+    trending: ['title', 'mc', 'price', 'pct', 'age'],
+    recent: ['title', 'mc', 'price', 'pct', 'age'],
+    track: ['maker', 'side', 'amount', 'symbol', 'mc', 'time'],
+    twitter: ['author', 'body', 'meta']
+  });
+  const FONT_DEFAULTS = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
+  const FONT_PRESET_B = FONT_DEFAULTS;
+  const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
+  const ALL_FONT_FIELDS = Object.keys(FONT_DEFAULTS);
+  const FONT_FIELD_LABELS = Object.freeze({
+    title: ['代币名', 'Symbol'], mc: ['市值', 'MC'], price: ['价格', 'Price'], pct: ['涨跌幅', 'Change'],
+    age: ['时间', 'Age'], value: ['净流入', 'Inflow'], maker: ['钱包', 'Wallet'], side: ['方向', 'Side'],
+    amount: ['金额', 'Amount'], symbol: ['代币', 'Token'], time: ['时间', 'Time'],
+    author: ['作者', 'Author'], body: ['正文', 'Body'], meta: ['附注', 'Meta']
+  });
+
+  function cleanFontPx(raw) {
+    if (typeof raw === 'string' ? raw.trim() === '' : typeof raw !== 'number') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return null;
+    return Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(n)));
+  }
+
+  function cleanColFonts(raw) {
+    if (typeof globalThis.xxPrefs?.cleanFonts === 'function') {
+      const cleaned = globalThis.xxPrefs.cleanFonts(raw);
+      if (cleaned && typeof cleaned === 'object') return cleaned;
+    }
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const src = raw[feed];
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      const fields = {};
+      for (const field of FONT_FIELDS[feed]) {
+        const px = cleanFontPx(src[field]);
+        if (px !== null) fields[field] = px;
+      }
+      if (Object.keys(fields).length) out[feed] = fields;
+    }
+    return out;
+  }
+
+  function fontFeedForCol(col) {
+    const key = String(col?.active || '');
+    return Object.hasOwn(FONT_FIELDS, key) ? key : 'monitor';
+  }
+
+  function resolveColFontSizes(col, feed = fontFeedForCol(col)) {
+    const overrides = cleanColFonts(col?.fonts)[feed] || {};
+    const out = {};
+    for (const field of FONT_FIELDS[feed] || []) {
+      out[field] = Object.hasOwn(overrides, field) ? overrides[field] : FONT_DEFAULTS[field];
+    }
+    return out;
+  }
+
+  function detectColFontPreset(colOrFonts, feed) {
+    const isCol = Boolean(
+      colOrFonts && typeof colOrFonts === 'object' && !Array.isArray(colOrFonts)
+      && (Object.hasOwn(colOrFonts, 'fonts') || Object.hasOwn(colOrFonts, 'active') || Object.hasOwn(colOrFonts, 'tabs') || Object.hasOwn(colOrFonts, 'id'))
+    );
+    const cleaned = cleanColFonts(isCol ? colOrFonts.fonts : colOrFonts);
+    let feedList;
+    if (feed === 'all') {
+      feedList = Object.keys(FONT_FIELDS);
+    } else if (typeof feed === 'string' && Object.hasOwn(FONT_FIELDS, feed)) {
+      feedList = [feed];
+    } else if (isCol) {
+      const activeFeed = fontFeedForCol(colOrFonts);
+      feedList = Object.hasOwn(FONT_FIELDS, activeFeed) ? [activeFeed] : Object.keys(FONT_FIELDS);
+    } else {
+      feedList = Object.keys(FONT_FIELDS);
+    }
+    if (!feedList.length) return '';
+    let allB = true;
+    let allA = true;
+    for (const f of feedList) {
+      const over = cleaned[f] || {};
+      for (const field of FONT_FIELDS[f]) {
+        const eff = Object.hasOwn(over, field) ? over[field] : FONT_DEFAULTS[field];
+        if (eff !== FONT_PRESET_B[field]) allB = false;
+        if (eff !== FONT_PRESET_A[field]) allA = false;
+        if (!allB && !allA) return '';
+      }
+    }
+    return allB ? 'b' : (allA ? 'a' : '');
+  }
+
+  function buildColPresetFonts(presetKey) {
+    if (presetKey !== 'a') return {};
+    const out = {};
+    for (const f of Object.keys(FONT_FIELDS)) {
+      const feedMap = {};
+      for (const field of FONT_FIELDS[f]) feedMap[field] = FONT_PRESET_A[field];
+      out[f] = feedMap;
+    }
+    return out;
+  }
+
+  function fontScaleForWidth(widthPx) {
+    const w = clampColWidth(widthPx);
+    return Math.round(Math.min(1.2, Math.max(0.88, w / 288)) * 1000) / 1000;
+  }
+
+  function applyColFontVars(view, col, widthPx) {
+    const aside = view?.aside;
+    if (!aside?.style) return;
+    const feed = fontFeedForCol(col);
+    const sizes = resolveColFontSizes(col, feed);
+    const sig = JSON.stringify([feed, sizes]);
+    if (view.fontVarSig !== sig) {
+      view.fontVarSig = sig;
+      for (const field of ALL_FONT_FIELDS) {
+        const prop = '--xxsb-fs-' + field;
+        if (Object.hasOwn(sizes, field)) {
+          aside.style.setProperty(prop, sizes[field] + 'px');
+        } else if (typeof aside.style.removeProperty === 'function') {
+          aside.style.removeProperty(prop);
+        } else {
+          aside.style.setProperty(prop, '');
+        }
+      }
+      aside.dataset.xxsbFontFeed = feed;
+    }
+    if (!view.isResizing) aside.style.setProperty('--xxsb-fs-scale', String(fontScaleForWidth(widthPx)));
+  }
+
   globalThis.xxSidebarHelpers = {
     CACHE_KEY,
     WARM_CACHE_KEY,
@@ -4672,6 +5365,25 @@
     SORT_PERIODS,
     matchTokenPath,
     clampColWidth,
+    BG_SWATCHES,
+    cleanColBg,
+    CHAIN_UNIT_COLORS,
+    chainUnitColor,
+    resolveItemUnitChain,
+    splitAmountUnit,
+    syncChainUnitText,
+    FONT_MIN,
+    FONT_MAX,
+    FONT_FIELDS,
+    FONT_DEFAULTS,
+    FONT_PRESET_A,
+    FONT_PRESET_B,
+    FONT_PRESETS,
+    cleanColFonts,
+    resolveColFontSizes,
+    detectColFontPreset,
+    applyColFontPresetLocal,
+    fontScaleForWidth,
     normalizeFeedUrl,
     detectChainNativeUnit,
     normChainSlug,
@@ -4698,6 +5410,9 @@
     lookupWalletRemarkEntry,
     applyWalletRemarksToItems,
     formatSignedPct,
+    formatCompactPriceUsd,
+    resolveLaunchpadMeta,
+    pickLaunchpadBadgeFromDom,
     parseRecent24hPct,
     readTokenMultiMetrics,
     resolveTokenDisplayPct,
@@ -4804,6 +5519,8 @@
       active: 'monitor',
       collapsed: false,
       width: 288,
+      bg: '',
+      fonts: {},
       xSub: 'all',
       cfg: false,
       chainFilter: 'auto',
@@ -4821,6 +5538,169 @@
       }
       globalThis.xxChartHelpers?.syncGmgnFiberMetrics?.(force);
     } catch {}
+  }
+
+  function makeLaunchpadBadgeSvg(slug) {
+    const s = String(slug || '').toLowerCase();
+    const svg = makeSvgEl('svg', { viewBox: '0 0 16 16', width: '13', height: '13', 'aria-hidden': 'true' });
+    const circle = fill => makeSvgEl('circle', { cx: '8', cy: '8', r: '8', fill });
+    switch (s) {
+      case 'pump':
+        svg.append(circle('#132a1e'));
+        svg.append(makeSvgEl('rect', { x: '4.2', y: '4.2', width: '7.6', height: '7.6', rx: '3.8', fill: '#4ade80', transform: 'rotate(-45 8 8)' }));
+        svg.append(makeSvgEl('path', { d: 'M5.2 10.8a3.8 3.8 0 0 1 0-5.4l2.7-2.7 2.7 2.7-5.4 5.4z', fill: '#f8fafc', opacity: '.92' }));
+        break;
+      case 'bonk':
+        svg.append(circle('#ea580c'));
+        svg.append(makeSvgEl('path', { d: 'M8.4 2.7c.2 1.8-1.1 2.7-1.1 4.1 0 .6.4 1.1.9 1.3.2-.8.9-1.4 1.6-1.9.7 1.1 1.6 2.2 1.6 3.8a3.4 3.4 0 1 1-6.8 0c0-2.1 1.5-4.3 3.8-7.3z', fill: '#fef08a' }));
+        break;
+      case 'fourmeme':
+        svg.append(circle('#ca8a04'));
+        svg.append(makeSvgEl('circle', { cx: '8', cy: '4.8', r: '1.8', fill: '#fef9c3' }));
+        svg.append(makeSvgEl('circle', { cx: '8', cy: '11.2', r: '1.8', fill: '#fef9c3' }));
+        svg.append(makeSvgEl('circle', { cx: '4.8', cy: '8', r: '1.8', fill: '#fef9c3' }));
+        svg.append(makeSvgEl('circle', { cx: '11.2', cy: '8', r: '1.8', fill: '#fef9c3' }));
+        break;
+      case 'moonshot':
+        svg.append(circle('#4f46e5'));
+        svg.append(makeSvgEl('path', { d: 'M9.8 3.5a4.6 4.6 0 1 0 2.7 8.3 3.9 3.9 0 0 1-2.7-8.3z', fill: '#e0e7ff' }));
+        break;
+      case 'launchlab':
+        svg.append(circle('#0891b2'));
+        svg.append(makeSvgEl('path', { d: 'M8 2.8L10.6 8H8.8v5.2H7.2V8H5.4L8 2.8z', fill: '#ecfeff' }));
+        break;
+      case 'clanker':
+        svg.append(circle('#6d28d9'));
+        svg.append(makeSvgEl('rect', { x: '4.2', y: '4.5', width: '7.6', height: '7', rx: '2', fill: '#ede9fe' }));
+        svg.append(makeSvgEl('circle', { cx: '6.4', cy: '7.8', r: '1', fill: '#4c1d95' }));
+        svg.append(makeSvgEl('circle', { cx: '9.6', cy: '7.8', r: '1', fill: '#4c1d95' }));
+        break;
+      case 'bags':
+        svg.append(circle('#059669'));
+        svg.append(makeSvgEl('path', { d: 'M6 5.5a2 2 0 0 1 4 0v.8h1.4l.5 6.1H4.1l.5-6.1H6v-.8zm1.2 0v.8h1.6v-.8a.8.8 0 0 0-1.6 0z', fill: '#ecfdf5' }));
+        break;
+      case 'believe':
+        svg.append(circle('#16a34a'));
+        svg.append(makeSvgEl('path', { d: 'M4.5 8.4l2.3 2.3 4.7-5', fill: 'none', stroke: '#f0fdf4', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        break;
+      case 'boop':
+        svg.append(circle('#db2777'));
+        svg.append(makeSvgEl('circle', { cx: '8', cy: '8', r: '3.2', fill: '#fdf2f8' }));
+        svg.append(makeSvgEl('circle', { cx: '8', cy: '8', r: '1.3', fill: '#db2777' }));
+        break;
+      case 'virtuals':
+        svg.append(circle('#0d9488'));
+        svg.append(makeSvgEl('path', { d: 'M4.4 4.8L8 11.8l3.6-7h-1.8L8 8.5 6.2 4.8H4.4z', fill: '#f0fdfa' }));
+        break;
+      case 'zora':
+        svg.append(circle('#2563eb'));
+        svg.append(makeSvgEl('circle', { cx: '7.2', cy: '7.2', r: '4.2', fill: '#93c5fd', opacity: '.85' }));
+        break;
+      case 'flap':
+        svg.append(circle('#e11d48'));
+        svg.append(makeSvgEl('path', { d: 'M4.2 5.2c2.2 0 3.6 1.5 3.8 2.8.2-1.3 1.6-2.8 3.8-2.8-.2 3.2-1.6 5.4-3.8 6-2.2-.6-3.6-2.8-3.8-6z', fill: '#fff1f2' }));
+        break;
+      default: {
+        svg.append(circle('#334155'));
+        const ch = (s.replace(/[^a-z0-9]/gi, '').charAt(0) || 'L').toUpperCase();
+        const t = makeSvgEl('text', {
+          x: '8', y: '10.9', 'text-anchor': 'middle', fill: '#f8fafc',
+          'font-size': '8.5', 'font-weight': '700', 'font-family': 'system-ui, sans-serif'
+        });
+        t.textContent = ch;
+        svg.append(t);
+        break;
+      }
+    }
+    return svg;
+  }
+
+  function syncTokenAvatarBox(avBox, item) {
+    if (!avBox || !item) return avBox;
+    const url = String(item.avatar || '').trim();
+    const fallbackText = String(item.title || '·');
+    let inner = avBox.querySelector?.('.sb-tok-av-inner') || null;
+    if (!inner) {
+      inner = document.createElement('span');
+      inner.className = 'sb-tok-av-inner';
+      if (typeof avBox.insertBefore === 'function' && avBox.firstElementChild) {
+        avBox.insertBefore(inner, avBox.firstElementChild);
+      } else {
+        avBox.append(inner);
+      }
+    }
+    if (avBox._tokAvUrl !== url || (!url && avBox._tokTitle !== fallbackText)) {
+      avBox._tokAvUrl = url;
+      avBox._tokTitle = fallbackText;
+      inner.replaceChildren();
+      if (url) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => {
+          img.remove();
+          if (!inner.querySelector('i')) {
+            const i = document.createElement('i');
+            i.textContent = Array.from(fallbackText || '·')[0];
+            inner.append(i);
+          }
+        };
+        inner.append(img);
+      } else {
+        const i = document.createElement('i');
+        i.textContent = Array.from(fallbackText || '·')[0];
+        inner.append(i);
+      }
+    }
+
+    const lpSlug = String(item.launchpad || '').trim().toLowerCase();
+    const lpIcon = String(item.launchpadIcon || '').trim();
+    const lpSig = lpSlug + '|' + lpIcon;
+    if (avBox._lpSig !== lpSig) {
+      avBox._lpSig = lpSig;
+      let badge = avBox.querySelector?.('.sb-lp-badge') || null;
+      if (!lpSlug && !lpIcon) {
+        if (badge) badge.remove();
+      } else {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'sb-lp-badge';
+          avBox.append(badge);
+        } else {
+          badge.replaceChildren();
+        }
+        const badgeSlug = lpSlug || 'launchpad';
+        badge.dataset.launchpad = badgeSlug;
+        badge.title = LAUNCHPAD_LABEL_MAP.get(badgeSlug) || (lpSlug ? lpSlug.replace(/_/g, ' ') : 'Launchpad');
+        if (lpIcon) {
+          const bImg = document.createElement('img');
+          bImg.src = lpIcon;
+          bImg.alt = '';
+          bImg.loading = 'lazy';
+          bImg.referrerPolicy = 'no-referrer';
+          bImg.onerror = () => {
+            bImg.remove();
+            if (lpSlug) {
+              if (!badge.querySelector('svg')) badge.append(makeLaunchpadBadgeSvg(lpSlug));
+            } else {
+              badge.remove();
+            }
+          };
+          badge.append(bImg);
+        } else {
+          badge.append(makeLaunchpadBadgeSvg(badgeSlug));
+        }
+      }
+    }
+    return avBox;
+  }
+
+  function makeTokenAvatarBox(item) {
+    const box = document.createElement('span');
+    box.className = 'sb-tok-av';
+    return syncTokenAvatarBox(box, item);
   }
 
   function makeAvatarBox(cls, url, fallbackText) {
@@ -4971,6 +5851,8 @@
     const cols = getCols().map(c => ({
       ...c,
       tabs: [...c.tabs],
+      bg: cleanColBg(c.bg),
+      fonts: cleanColFonts(c.fonts),
       chainFilter: cleanColChainFilter(c.chainFilter),
       trFilter: cleanColTrFilter(c.trFilter),
       tokSort: cleanColTokSort(c.tokSort)
@@ -4983,7 +5865,206 @@
     globalThis.xxPrefs?.setCols(cleaned);
   }
 
-  function syncMonitorWalletRow(wRow, w, zh) {
+  function applyColBgPreference(colId, rawBg) {
+    const nextBg = cleanColBg(rawBg);
+    const cols = getCols().map(c => (c.id === colId ? { ...c, bg: nextBg } : { ...c }));
+    const cleaned = globalThis.xxPrefs?.cleanCols ? globalThis.xxPrefs.cleanCols(cols) : cols;
+    currentOpts = { ...currentOpts, sidebarCols: cleaned };
+    const view = colViews.get(colId);
+    const updated = cleaned.find(c => c.id === colId);
+    if (view && updated) paintColumnView(view, updated, cleaned.length);
+    if (typeof globalThis.xxPrefs?.setColBg === 'function') {
+      globalThis.xxPrefs.setColBg(colId, nextBg);
+    } else {
+      globalThis.xxPrefs?.setCols?.(cleaned);
+    }
+  }
+
+  function applyColFontPreference(colId, feed, field, rawPx) {
+    if (!Object.hasOwn(FONT_FIELDS, feed)) return;
+    const resetFeed = field === null;
+    if (!resetFeed && !FONT_FIELDS[feed].includes(field)) return;
+    const cols = getCols();
+    const cur = cols.find(c => c.id === colId);
+    if (!cur) return;
+    const px = resetFeed ? null : cleanFontPx(rawPx);
+    const storePx = (px === null || px === FONT_DEFAULTS[field]) ? null : px;
+    const fonts = cleanColFonts(cur.fonts);
+    if (resetFeed) {
+      delete fonts[feed];
+    } else {
+      const fields = { ...(fonts[feed] || {}) };
+      if (storePx === null) delete fields[field];
+      else fields[field] = storePx;
+      if (Object.keys(fields).length) fonts[feed] = fields;
+      else delete fonts[feed];
+    }
+    const nextCols = cols.map(c => (c.id === colId ? { ...c, fonts } : { ...c }));
+    const cleaned = globalThis.xxPrefs?.cleanCols ? globalThis.xxPrefs.cleanCols(nextCols) : nextCols;
+    currentOpts = { ...currentOpts, sidebarCols: cleaned };
+    const view = colViews.get(colId);
+    const updated = cleaned.find(c => c.id === colId);
+    if (view && updated) paintColumnView(view, updated, cleaned.length);
+    const prefs = globalThis.xxPrefs;
+    if (resetFeed && typeof prefs?.resetColFonts === 'function') {
+      prefs.resetColFonts(colId, feed);
+    } else if (!resetFeed && typeof prefs?.setColFont === 'function') {
+      prefs.setColFont(colId, feed, field, storePx);
+    } else if (typeof prefs?.updateCol === 'function') {
+      prefs.updateCol(colId, { fonts });
+    } else {
+      prefs?.setCols?.(cleaned);
+    }
+  }
+
+  function applyColFontPresetLocal(view, colId, presetKey) {
+    const key = String(presetKey || '').trim().toLowerCase();
+    if (key !== 'a' && key !== 'b') return;
+    const cols = getCols();
+    const cur = cols.find(c => c.id === colId);
+    if (!cur) return;
+    const fonts = buildColPresetFonts(key);
+    const nextCols = cols.map(c => (c.id === colId ? { ...c, fonts } : { ...c }));
+    const cleaned = globalThis.xxPrefs?.cleanCols ? globalThis.xxPrefs.cleanCols(nextCols) : nextCols;
+    currentOpts = { ...currentOpts, sidebarCols: cleaned };
+    const targetView = view || colViews.get(colId);
+    const updated = cleaned.find(c => c.id === colId);
+    if (targetView && updated) paintColumnView(targetView, updated, cleaned.length);
+    const prefs = globalThis.xxPrefs;
+    if (typeof prefs?.applyColFontPreset === 'function') {
+      prefs.applyColFontPreset(colId, key);
+    } else if (typeof prefs?.updateCol === 'function') {
+      prefs.updateCol(colId, { fonts });
+    } else if (typeof prefs?.setCols === 'function') {
+      mutateCol(colId, c => { c.fonts = fonts; });
+    }
+  }
+
+  function syncCfgFontSection(view, col, zh) {
+    const box = view.cfgFontBox;
+    if (!box) return;
+    const feed = fontFeedForCol(col);
+    const fields = FONT_FIELDS[feed];
+    const overrides = cleanColFonts(col.fonts)[feed] || {};
+    const sig = JSON.stringify([feed, zh]);
+    if (view.cfgFontSig !== sig || !view.cfgFontRefs) {
+      view.cfgFontSig = sig;
+      box.replaceChildren();
+      const head = document.createElement('div');
+      head.className = 'sb-cfg-fonthead';
+      const lbl = document.createElement('span');
+      lbl.className = 'sb-cfg-fontlbl';
+      const feedDef = FEEDS[feed];
+      const feedName = feedDef ? (zh ? feedDef.zh : feedDef.en) : feed;
+      lbl.textContent = (zh ? '字体大小 · ' : 'Font size · ') + feedName;
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'sb-cfg-fontreset';
+      resetBtn.dataset.xxsbFontReset = feed;
+      resetBtn.textContent = zh ? '重置' : 'Reset';
+      resetBtn.title = zh ? '恢复本内容默认字号' : 'Reset font sizes for this feed';
+      resetBtn.addEventListener('click', e => {
+        if (e.isTrusted === false) return;
+        applyColFontPreference(col.id, feed, null);
+      });
+      head.append(lbl, resetBtn);
+      const presetRow = document.createElement('div');
+      presetRow.className = 'sb-cfg-font-presets';
+      presetRow.setAttribute('data-xxsb-part', 'cfg-font-presets');
+      presetRow.dataset.xxsbPart = 'cfg-font-presets';
+      presetRow.setAttribute('role', 'group');
+      presetRow.setAttribute('aria-label', zh ? '字号快速预设' : 'Quick font presets');
+      const mkPresetBtn = (pKey, label, tip) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sb-cfg-font-preset';
+        b.setAttribute('data-font-preset', pKey);
+        b.dataset.fontPreset = pKey;
+        b.textContent = label;
+        b.title = tip;
+        b.setAttribute('aria-label', tip);
+        b.setAttribute('aria-pressed', 'false');
+        b.addEventListener('click', e => {
+          if (e.isTrusted === false) return;
+          applyColFontPresetLocal(view, col.id, pKey);
+        });
+        return b;
+      };
+      const presetA = mkPresetBtn(
+        'a',
+        zh ? '快速设置 A' : 'Preset A',
+        zh ? '快速设置 A · 原生紧凑 (12/11/10px)' : 'Preset A · Native compact (12/11/10px)'
+      );
+      const presetB = mkPresetBtn(
+        'b',
+        zh ? '快速设置 B' : 'Preset B',
+        zh ? '快速设置 B · 默认字号 (13/12/11px)' : 'Preset B · Default (13/12/11px)'
+      );
+      presetRow.append(presetA, presetB);
+      const grid = document.createElement('div');
+      grid.className = 'sb-cfg-fontgrid';
+      const rows = new Map();
+      const stepFont = (field, delta) => {
+        const latest = getCols().find(c => c.id === col.id);
+        const curPx = resolveColFontSizes(latest || col, feed)[field] ?? FONT_DEFAULTS[field];
+        const nextPx = Math.min(FONT_MAX, Math.max(FONT_MIN, curPx + delta));
+        if (nextPx !== curPx) applyColFontPreference(col.id, feed, field, nextPx);
+      };
+      for (const field of fields) {
+        const row = document.createElement('div');
+        row.className = 'sb-cfg-fontrow';
+        row.dataset.xxsbFontField = field;
+        const name = document.createElement('span');
+        name.className = 'sb-cfg-fontname';
+        const pair = FONT_FIELD_LABELS[field] || [field, field];
+        name.textContent = zh ? pair[0] : pair[1];
+        const minus = document.createElement('button');
+        minus.type = 'button';
+        minus.className = 'sb-cfg-fontbtn';
+        minus.dataset.xxsbFontStep = '-1';
+        minus.textContent = '−';
+        minus.setAttribute('aria-label', (zh ? '减小 ' : 'Decrease ') + name.textContent);
+        minus.addEventListener('click', e => {
+          if (e.isTrusted === false) return;
+          stepFont(field, -1);
+        });
+        const val = document.createElement('span');
+        val.className = 'sb-cfg-fontval';
+        const plus = document.createElement('button');
+        plus.type = 'button';
+        plus.className = 'sb-cfg-fontbtn';
+        plus.dataset.xxsbFontStep = '1';
+        plus.textContent = '+';
+        plus.setAttribute('aria-label', (zh ? '增大 ' : 'Increase ') + name.textContent);
+        plus.addEventListener('click', e => {
+          if (e.isTrusted === false) return;
+          stepFont(field, 1);
+        });
+        row.append(name, minus, val, plus);
+        grid.append(row);
+        rows.set(field, { row, minus, val, plus });
+      }
+      box.append(head, presetRow, grid);
+      view.cfgFontRefs = { resetBtn, presetA, presetB, rows };
+    }
+    for (const field of fields) {
+      const refs = view.cfgFontRefs.rows.get(field);
+      if (!refs) continue;
+      const custom = Object.hasOwn(overrides, field);
+      const px = custom ? overrides[field] : FONT_DEFAULTS[field];
+      const text = px + 'px';
+      if (refs.val.textContent !== text) refs.val.textContent = text;
+      refs.row.dataset.custom = String(custom);
+      refs.minus.disabled = px <= FONT_MIN;
+      refs.plus.disabled = px >= FONT_MAX;
+    }
+    view.cfgFontRefs.resetBtn.disabled = !Object.keys(overrides).length;
+    const activePreset = detectColFontPreset(col, feed);
+    view.cfgFontRefs.presetA.setAttribute('aria-pressed', String(activePreset === 'a'));
+    view.cfgFontRefs.presetB.setAttribute('aria-pressed', String(activePreset === 'b'));
+  }
+
+  function syncMonitorWalletRow(wRow, w, zh, fallbackChain = '') {
     if (w.side) wRow.dataset.side = w.side;
     else delete wRow.dataset.side;
 
@@ -5088,7 +6169,7 @@
         wMeta.className = 'sb-mon-w-meta';
         wRow.append(wMeta);
       }
-      const syncSpan = (cls, text, downVal = null) => {
+      const syncSpan = (cls, text, downVal = null, unitChain = '') => {
         let sp = wMeta.querySelector?.('.' + cls) || null;
         if (text) {
           if (!sp) {
@@ -5097,12 +6178,12 @@
             wMeta.append(sp);
           }
           if (downVal !== null) sp.dataset.down = String(Boolean(downVal));
-          if (sp.textContent !== text) sp.textContent = text;
+          syncChainUnitText(sp, text, unitChain);
         } else if (sp) {
           sp.remove();
         }
       };
-      syncSpan('sb-mon-w-inflow', w.inflow ? ((zh ? '净流入 ' : 'Inflow ') + w.inflow) : '', w.inflowDown);
+      syncSpan('sb-mon-w-inflow', w.inflow ? ((zh ? '净流入 ' : 'Inflow ') + w.inflow) : '', w.inflowDown, resolveUnitChainKey(w.chain || matchTokenPath(w.href || '') || fallbackChain));
       syncSpan('sb-mon-w-bs', w.buySell ? ((zh ? '买/卖 ' : 'B/S ') + w.buySell) : '');
       syncSpan('sb-mon-w-bal', w.balance ? ((zh ? '余 ' : 'Bal ') + w.balance) : '');
     } else if (wMeta) {
@@ -5110,7 +6191,7 @@
     }
   }
 
-  function buildMonitorWalletsDom(wallets, zh) {
+  function buildMonitorWalletsDom(wallets, zh, fallbackChain = '') {
     const wList = document.createElement('div');
     wList.className = 'sb-mon-wallets';
     const keyCounts = new Map();
@@ -5123,15 +6204,15 @@
       const wRow = document.createElement('div');
       wRow.className = 'sb-mon-wallet';
       wRow.dataset.xxsbWalletId = wKey;
-      syncMonitorWalletRow(wRow, w, zh);
+      syncMonitorWalletRow(wRow, w, zh, fallbackChain);
       wList.append(wRow);
     }
     return wList;
   }
 
-  function syncMonitorWalletsDom(node, nextWallets, zh) {
+  function syncMonitorWalletsDom(node, nextWallets, zh, fallbackChain = '') {
     const list = Array.isArray(nextWallets) && nextWallets.length ? nextWallets : null;
-    const nextWSig = list ? JSON.stringify(list) : '';
+    const nextWSig = list ? (fallbackChain + '|' + JSON.stringify(list)) : '';
     let wList = node.querySelector?.('.sb-mon-wallets') || null;
     if (!list) {
       if (wList) wList.remove();
@@ -5143,7 +6224,7 @@
     node._walletsSig = nextWSig;
     node.dataset.hasWallets = 'true';
     if (!wList) {
-      node.append(buildMonitorWalletsDom(list, zh));
+      node.append(buildMonitorWalletsDom(list, zh, fallbackChain));
       return;
     }
 
@@ -5170,7 +6251,7 @@
         wRow.className = 'sb-mon-wallet';
         wRow.dataset.xxsbWalletId = wKey;
       }
-      syncMonitorWalletRow(wRow, w, zh);
+      syncMonitorWalletRow(wRow, w, zh, fallbackChain);
       desired.push(wRow);
     }
     for (const leftover of existingRows.values()) leftover.remove();
@@ -5190,18 +6271,46 @@
     }
   }
 
+  function syncTokenSubRow(subEl, item, zh, nowMs = Date.now()) {
+    if (!subEl) return;
+    const liveAge = resolveItemRelativeAge(item, nowMs);
+    const priceText = item.price || (item.priceNum > 0 ? formatCompactPriceUsd(item.priceNum) : '');
+    const mcText = item.mc ? ((zh ? '市值: ' : 'MC: ') + item.mc) : (liveAge || (priceText ? '' : '—'));
+
+    let mcEl = subEl.querySelector?.('.sb-tok-mc') || null;
+    if (!mcEl) {
+      subEl.replaceChildren();
+      mcEl = document.createElement('span');
+      mcEl.className = 'sb-tok-mc';
+      subEl.append(mcEl);
+    }
+    if (mcEl.textContent !== mcText) mcEl.textContent = mcText;
+    mcEl.hidden = !mcText;
+
+    let priceEl = subEl.querySelector?.('.sb-tok-price') || null;
+    if (priceText) {
+      if (!priceEl) {
+        priceEl = document.createElement('span');
+        priceEl.className = 'sb-tok-price';
+        subEl.append(priceEl);
+      }
+      if (priceEl.textContent !== priceText) priceEl.textContent = priceText;
+      if (priceEl.title !== priceText) priceEl.title = priceText;
+    } else if (priceEl) {
+      priceEl.remove();
+    }
+  }
+
   function applyTokenPctAndSub(valEl, subEl, pctEl, item, zh, period = '24h', nowMs = Date.now()) {
     const p = SORT_PERIODS.includes(period) ? period : '24h';
     const resolved = resolveTokenDisplayPct(item, p);
     const rawVal = String(item.value || '').trim();
     const hasFlow = Boolean(rawVal && !rawVal.endsWith('%'));
-    const liveAge = resolveItemRelativeAge(item, nowMs);
-    const nextSub = item.mc ? ((zh ? '市值: ' : 'MC: ') + item.mc) : (liveAge || '—');
-    if (subEl && subEl.textContent !== nextSub) subEl.textContent = nextSub;
+    syncTokenSubRow(subEl, item, zh, nowMs);
 
     if (hasFlow) {
       if (valEl) {
-        if (valEl.textContent !== rawVal) valEl.textContent = rawVal;
+        syncChainUnitText(valEl, rawVal, resolveItemUnitChain(item));
         valEl.dataset.down = String(Boolean(item.down));
         delete valEl.dataset.pct;
         delete valEl.dataset.missing;
@@ -5226,16 +6335,17 @@
       }
     } else {
       if (valEl) {
+        delete valEl._xxUnitSig;
         valEl.dataset.pct = 'true';
         valEl.dataset.xxsbPct = 'true';
         valEl.dataset.period = p;
         if (!resolved.missing) {
-          if (valEl.textContent !== resolved.text) valEl.textContent = resolved.text;
+          if (valEl.textContent !== resolved.text || valEl.querySelector?.('.sb-unit')) setPlainViaReplace(valEl, resolved.text);
           valEl.dataset.down = String(Boolean(resolved.down));
           delete valEl.dataset.missing;
           valEl.title = p + (zh ? ' 涨跌幅' : ' change');
         } else {
-          if (valEl.textContent !== '--') valEl.textContent = '--';
+          if (valEl.textContent !== '--' || valEl.querySelector?.('.sb-unit')) setPlainViaReplace(valEl, '--');
           valEl.dataset.down = 'false';
           valEl.dataset.missing = 'true';
           valEl.title = p + (zh ? ' 暂无涨跌幅数据' : ' change unavailable');
@@ -5249,6 +6359,15 @@
         delete pctEl.dataset.period;
         pctEl.title = '';
       }
+    }
+  }
+
+  function syncTokenFlowFlag(row, item) {
+    const rawVal = String(item.value || '').trim();
+    if (rawVal && !rawVal.endsWith('%')) {
+      if (row.dataset.xxsbFlow !== 'true') row.dataset.xxsbFlow = 'true';
+    } else if (row.dataset.xxsbFlow !== undefined) {
+      delete row.dataset.xxsbFlow;
     }
   }
 
@@ -5314,7 +6433,7 @@
       side.textContent = item.sideText;
       const amt = document.createElement('em');
       amt.className = 'sb-amt';
-      amt.textContent = item.amount;
+      syncChainUnitText(amt, item.amount, resolveItemUnitChain(item));
       const pill = document.createElement('span');
       pill.className = 'sb-tok-pill';
       const avT = makeAvatarBox('sb-av-tok', item.tokenAvatar, item.symbol);
@@ -5475,7 +6594,7 @@
       if (newTab) { row.target = '_blank'; row.rel = 'noopener noreferrer'; }
       row.addEventListener('click', e => triggerSpaNav(row.getAttribute('href') || item.href, e));
     }
-    const av = makeAvatarBox('sb-tok-av', item.avatar, item.title);
+    const av = makeTokenAvatarBox(item);
     const top = document.createElement('div');
     top.className = 'sb-tok-top';
     const title = part('span', 'title');
@@ -5499,12 +6618,14 @@
     pct.className = 'sb-tok-pct';
 
     applyTokenPctAndSub(val, sub, pct, item, zh, period, nowMs);
+    syncTokenFlowFlag(row, item);
     row.append(av, top, val, sub, pct);
 
     if (Array.isArray(item.wallets) && item.wallets.length) {
+      const wChain = resolveItemUnitChain(item);
       row.dataset.hasWallets = 'true';
-      row._walletsSig = JSON.stringify(item.wallets);
-      row.append(buildMonitorWalletsDom(item.wallets, zh));
+      row._walletsSig = wChain + '|' + JSON.stringify(item.wallets);
+      row.append(buildMonitorWalletsDom(item.wallets, zh, wChain));
     }
     return row;
   }
@@ -5771,7 +6892,7 @@
       const sideEl = node.querySelector('.sb-side');
       if (sideEl && sideEl.textContent !== (item.sideText || '')) sideEl.textContent = item.sideText || '';
       const amtEl = node.querySelector('.sb-amt');
-      if (amtEl && amtEl.textContent !== (item.amount || '')) amtEl.textContent = item.amount || '';
+      if (amtEl) syncChainUnitText(amtEl, item.amount || '', resolveItemUnitChain(item));
       const symEl = node.querySelector('.sb-tok-pill')?.querySelector('em');
       if (symEl && item.symbol && symEl.textContent !== item.symbol) {
         symEl.textContent = item.symbol;
@@ -5783,6 +6904,8 @@
     } else if (item.kind === 'token') {
       if (item.href && node.getAttribute('href') !== item.href) node.href = item.href;
       if (feedName && node.dataset.xxsbFeed !== feedName) node.dataset.xxsbFeed = feedName;
+      const avEl = node.querySelector('.sb-tok-av');
+      if (avEl) syncTokenAvatarBox(avEl, item);
       const titleEl = node.querySelector('[data-xxsb-part="title"]');
       if (titleEl && item.title && titleEl.textContent !== item.title) {
         titleEl.textContent = item.title;
@@ -5807,9 +6930,10 @@
       const subEl = node.querySelector('[data-xxsb-part="sub"]');
       const pctEl = node.querySelector('.sb-tok-pct');
       applyTokenPctAndSub(valEl, subEl, pctEl, item, zh, period, nowMs);
+      syncTokenFlowFlag(node, item);
 
       const nextWallets = Array.isArray(item.wallets) && item.wallets.length ? item.wallets : null;
-      syncMonitorWalletsDom(node, nextWallets, zh);
+      syncMonitorWalletsDom(node, nextWallets, zh, resolveItemUnitChain(item));
     }
   }
 
@@ -5843,8 +6967,16 @@
         }
         if (!item.mc) {
           const subEl = node.querySelector?.('[data-xxsb-part="sub"]');
-          const subText = nextAge || '—';
-          if (subEl && subEl.textContent !== subText) {
+          const mcEl = subEl?.querySelector?.('.sb-tok-mc') || null;
+          const hasPrice = Boolean(item.price || (item.priceNum > 0));
+          const subText = nextAge || (hasPrice ? '' : '—');
+          if (mcEl) {
+            if (mcEl.textContent !== subText) {
+              mcEl.textContent = subText;
+              mcEl.hidden = !subText;
+              updated++;
+            }
+          } else if (subEl && !subEl.querySelector?.('.sb-tok-price') && subEl.textContent !== subText) {
             subEl.textContent = subText;
             updated++;
           }
@@ -6516,7 +7648,7 @@
     const view = {
       id: col.id, aside, headTop, colLabel, tabsRow, tabsWrap, trToggleBtn, actionsWrap, chainBtn, chainMenu, chainMenuSig: '',
       cfgBtn, addBtn, refreshBtn, openLink,
-      collapseBtn, closeBtn, expandBtn, configBox, cfgWpx: null, xbar, xbarStat: null, trbar, trRefs: null, trLang: null,
+      collapseBtn, closeBtn, expandBtn, configBox, cfgWpx: null, cfgBgRefs: null, xbar, xbarStat: null, trbar, trRefs: null, trLang: null,
       sortbar, sortRefs: null, sortLang: null,
       body, list, newPill, resizer, isResizing: false, _pendingRender: null,
       lastSig: '', lastFilterSig: '', streamScope: '', renderPrefs: '', unreadCount: 0
@@ -6543,6 +7675,7 @@
         const dx = (ev?.clientX ?? startX) - startX;
         liveW = clampColWidth(startW + dx);
         aside.style.setProperty('--xxsb-w', liveW + 'px');
+        aside.style.setProperty('--xxsb-fs-scale', String(fontScaleForWidth(liveW)));
         if (view.cfgWpx) view.cfgWpx.textContent = liveW + 'px';
       };
 
@@ -6556,6 +7689,7 @@
         aside.removeAttribute('data-xxsb-resizing');
         document.documentElement?.removeAttribute?.('data-xxsb-resizing');
         aside.style.setProperty('--xxsb-w', liveW + 'px');
+        aside.style.setProperty('--xxsb-fs-scale', String(fontScaleForWidth(liveW)));
         if (view.cfgWpx) view.cfgWpx.textContent = liveW + 'px';
         try { if (e.pointerId != null) resizer.releasePointerCapture?.(e.pointerId); } catch {}
         resizer.removeEventListener?.('pointermove', onMove);
@@ -6826,10 +7960,23 @@
     const zh = isZh();
     const collapsed = Boolean(col.collapsed);
     const widthPx = clampColWidth(col.width);
+    const bgHex = cleanColBg(col.bg);
     view.aside.dataset.xxsbCollapsed = String(collapsed);
     if (!view.isResizing) {
       view.aside.style.setProperty('--xxsb-w', widthPx + 'px');
     }
+    if (bgHex) {
+      view.aside.style?.setProperty?.('--xxsb-bg', bgHex);
+      view.aside.dataset.customBg = 'true';
+    } else {
+      if (typeof view.aside.style?.removeProperty === 'function') {
+        view.aside.style.removeProperty('--xxsb-bg');
+      } else {
+        view.aside.style?.setProperty?.('--xxsb-bg', '');
+      }
+      delete view.aside.dataset.customBg;
+    }
+    applyColFontVars(view, col, widthPx);
     if (view.resizer) {
       view.resizer.hidden = collapsed;
       view.resizer.title = zh ? '拖动调整列宽 (200-620px)' : 'Drag to resize column (200-620px)';
@@ -6987,6 +8134,64 @@
           checks.append(chip);
         }
 
+        const bgRow = document.createElement('div');
+        bgRow.className = 'sb-cfg-bgs';
+        const bgLabel = document.createElement('span');
+        bgLabel.className = 'sb-cfg-bglbl';
+        bgLabel.textContent = zh ? '栏背景：' : 'Bg:';
+        const swatchWrap = document.createElement('div');
+        swatchWrap.className = 'sb-cfg-swatches';
+        swatchWrap.setAttribute('role', 'group');
+        swatchWrap.setAttribute('aria-label', zh ? '栏位背景色' : 'Column background color');
+        const swatchBtns = [];
+        for (const sw of BG_SWATCHES) {
+          const sb = document.createElement('button');
+          sb.type = 'button';
+          sb.className = 'sb-cfg-swatch';
+          sb.dataset.xxsbBgSwatch = sw.hex;
+          sb.style.background = sw.preview;
+          const swName = zh ? sw.zh : sw.en;
+          sb.title = sw.hex ? `${swName} (${sw.hex})` : swName;
+          sb.setAttribute('aria-label', sb.title);
+          sb.setAttribute('aria-pressed', String(sw.hex === bgHex));
+          sb.addEventListener('click', e => {
+            if (e.isTrusted === false) return;
+            applyColBgPreference(col.id, sw.hex);
+          });
+          swatchWrap.append(sb);
+          swatchBtns.push(sb);
+        }
+        const bgPicker = document.createElement('input');
+        bgPicker.type = 'color';
+        bgPicker.className = 'sb-cfg-color';
+        bgPicker.dataset.xxsbBgPicker = col.id;
+        bgPicker.value = bgHex || '#111114';
+        bgPicker.title = zh ? '自定义背景颜色' : 'Custom background color';
+        bgPicker.setAttribute('aria-label', bgPicker.title);
+        bgPicker.addEventListener('input', e => {
+          if (e.isTrusted === false) return;
+          applyColBgPreference(col.id, bgPicker.value);
+        });
+        bgPicker.addEventListener('change', e => {
+          if (e.isTrusted === false) return;
+          applyColBgPreference(col.id, bgPicker.value);
+        });
+        const bgHexLbl = document.createElement('span');
+        bgHexLbl.className = 'sb-cfg-bghex';
+        bgHexLbl.textContent = bgHex ? bgHex.toUpperCase() : (zh ? '默认' : 'Default');
+        const bgResetBtn = document.createElement('button');
+        bgResetBtn.type = 'button';
+        bgResetBtn.className = 'sb-cfg-bgreset';
+        bgResetBtn.dataset.xxsbBgReset = col.id;
+        bgResetBtn.textContent = zh ? '默认' : 'Reset';
+        bgResetBtn.disabled = !bgHex;
+        bgResetBtn.addEventListener('click', e => {
+          if (e.isTrusted === false) return;
+          applyColBgPreference(col.id, '');
+        });
+        bgRow.append(bgLabel, swatchWrap, bgPicker, bgHexLbl, bgResetBtn);
+        view.cfgBgRefs = { swatchBtns, bgPicker, bgHexLbl, bgResetBtn, zh };
+
         const widthRow = document.createElement('div');
         widthRow.className = 'sb-cfg-widths';
         const wLabel = document.createElement('span');
@@ -7021,8 +8226,30 @@
         });
         widthRow.append(wLabel, widthSeg, wPx, doneBtn);
 
-        view.configBox.append(titleRow, checks, widthRow);
+        const fontBox = document.createElement('div');
+        fontBox.className = 'sb-cfg-fonts';
+        fontBox.setAttribute('role', 'group');
+        fontBox.setAttribute('aria-label', zh ? '字体大小' : 'Font size');
+        view.cfgFontBox = fontBox;
+        view.cfgFontSig = '';
+        view.cfgFontRefs = null;
+
+        view.configBox.append(titleRow, checks, bgRow, fontBox, widthRow);
       }
+      if (view.cfgBgRefs) {
+        for (const sb of view.cfgBgRefs.swatchBtns) {
+          sb.setAttribute('aria-pressed', String((sb.dataset.xxsbBgSwatch || '') === bgHex));
+        }
+        const picker = view.cfgBgRefs.bgPicker;
+        const pickerVal = bgHex || '#111114';
+        const isPickerFocused = typeof document !== 'undefined' && document.activeElement === picker;
+        if (!isPickerFocused && String(picker.value || '').toLowerCase() !== pickerVal) {
+          picker.value = pickerVal;
+        }
+        view.cfgBgRefs.bgHexLbl.textContent = bgHex ? bgHex.toUpperCase() : (zh ? '默认' : 'Default');
+        view.cfgBgRefs.bgResetBtn.disabled = !bgHex;
+      }
+      syncCfgFontSection(view, col, zh);
     }
 
     view.xbar.hidden = collapsed || col.active !== 'twitter';

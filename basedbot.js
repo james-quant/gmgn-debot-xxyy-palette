@@ -198,12 +198,44 @@
   const MIN_COL_WIDTH = 200;
   const MAX_COL_WIDTH = 620;
   const DEFAULT_COL_WIDTH = 288;
+  const DEFAULT_COL_BG = '#111114';
+  const BG_SWATCHES = [
+    { key: 'default', hex: '', zh: '默认', en: 'Default', preview: '#111114' },
+    { key: 'obsidian', hex: '#09090b', zh: '极夜黑', en: 'Obsidian', preview: '#09090b' },
+    { key: 'navy', hex: '#0d1520', zh: '深海蓝', en: 'Navy', preview: '#0d1520' },
+    { key: 'violet', hex: '#161224', zh: '暗夜紫', en: 'Violet', preview: '#161224' },
+    { key: 'emerald', hex: '#0e1a16', zh: '墨玉绿', en: 'Emerald', preview: '#0e1a16' },
+    { key: 'amber', hex: '#1c1510', zh: '暖焦糖', en: 'Amber', preview: '#1c1510' },
+    { key: 'crimson', hex: '#1f1116', zh: '暗酒红', en: 'Crimson', preview: '#1f1116' },
+    { key: 'slate', hex: '#181c24', zh: '石板灰', en: 'Slate', preview: '#181c24' }
+  ];
   const FEED_LABELS = {
     zh: { monitor: '监控', track: '追踪', fav: '自选', twitter: '推特', trending: '热门', recent: '最近' },
     en: { monitor: 'Monitor', track: 'Track', fav: 'Watch', twitter: 'X Feed', trending: 'Hot', recent: 'Recent' }
   };
+  const FONT_MIN = 9;
+  const FONT_MAX = 24;
+  const FONT_FIELDS = Object.freeze({
+    monitor: Object.freeze(['title', 'mc', 'price', 'pct', 'age', 'value']),
+    fav: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    trending: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    recent: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    track: Object.freeze(['maker', 'side', 'amount', 'symbol', 'mc', 'time']),
+    twitter: Object.freeze(['author', 'body', 'meta'])
+  });
+  const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
+  const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_PRESET_ITEMS = Object.freeze([
+    { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (紧凑 12/11/10px)', tipEn: 'Preset A (Compact 12/11/10px)' },
+    { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (默认 13/12/11px)', tipEn: 'Preset B (Default 13/12/11px)' }
+  ]);
+  function cleanColBg(raw) {
+    if (typeof raw !== 'string') return '';
+    const v = raw.trim();
+    return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '';
+  }
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.2';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.3';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };
@@ -342,6 +374,88 @@
       return p.setCols(nextCols);
     }
     if (typeof p.updateCol === 'function') return p.updateCol(colId, { width: w });
+  }
+  function commitColBg(colId, rawBg) {
+    const p = globalThis.xxBasedbotPrefs;
+    if (!p) return;
+    const bg = cleanColBg(rawBg);
+    if (typeof p.setColBg === 'function') return p.setColBg(colId, bg);
+    if (typeof p.updateCol === 'function') return p.updateCol(colId, { bg });
+    if (typeof p.setCols === 'function') {
+      const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, bg } : c));
+      return p.setCols(nextCols);
+    }
+  }
+  function cleanColFontPx(raw) {
+    if (typeof raw === 'string' ? raw.trim() === '' : typeof raw !== 'number') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return null;
+    return Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(n)));
+  }
+  function cleanColFonts(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const src = raw[feed];
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      const fields = {};
+      for (const field of FONT_FIELDS[feed]) {
+        const px = cleanColFontPx(src[field]);
+        if (px !== null) fields[field] = px;
+      }
+      if (Object.keys(fields).length) out[feed] = fields;
+    }
+    return out;
+  }
+  function localDetectColFontPreset(colOrFonts) {
+    const raw = colOrFonts && typeof colOrFonts === 'object' && !Array.isArray(colOrFonts)
+      && ('fonts' in colOrFonts || 'id' in colOrFonts || 'active' in colOrFonts || 'tabs' in colOrFonts)
+      ? colOrFonts.fonts
+      : colOrFonts;
+    const cleaned = cleanColFonts(raw);
+    let allB = true;
+    let allA = true;
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const fMap = cleaned[feed] || {};
+      for (const field of FONT_FIELDS[feed]) {
+        const eff = Object.hasOwn(fMap, field) ? fMap[field] : FONT_PRESET_B[field];
+        if (eff !== FONT_PRESET_B[field]) allB = false;
+        if (eff !== FONT_PRESET_A[field]) allA = false;
+      }
+    }
+    if (allB) return 'b';
+    if (allA) return 'a';
+    return '';
+  }
+  function resolveColFontPreset(col) {
+    return globalThis.xxBasedbotPrefs?.getColFontPreset?.(col) ?? localDetectColFontPreset(col);
+  }
+  function buildColPresetFonts(presetKey) {
+    const key = String(presetKey || '').trim().toLowerCase();
+    if (key === 'b') return {};
+    if (key !== 'a') return null;
+    const out = {};
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const fields = {};
+      for (const field of FONT_FIELDS[feed]) {
+        fields[field] = FONT_PRESET_A[field];
+      }
+      out[feed] = fields;
+    }
+    return out;
+  }
+  function commitColFontPreset(colId, rawPreset) {
+    const p = globalThis.xxBasedbotPrefs;
+    if (!p) return;
+    const key = String(rawPreset || '').trim().toLowerCase();
+    const fonts = buildColPresetFonts(key);
+    if (!fonts) return;
+    if (typeof p.applyColFontPreset === 'function') return p.applyColFontPreset(colId, key);
+    if (typeof p.updateCol === 'function') return p.updateCol(colId, { fonts });
+    if (typeof p.setCols === 'function') {
+      const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, fonts } : c));
+      return p.setCols(nextCols);
+    }
   }
   let chartBarHost, chartBarRefs, chartFrameRef = null;
   let chartWatchMut = null, chartPollTimer = 0;
@@ -1219,6 +1333,38 @@
       .col-width-reset{width:18px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:1px solid #2c2d35;background:#18181a;color:#8d8f9e;font-size:11px;line-height:1}
       .col-width-reset:hover:not(:disabled){border-color:#444654;color:#fdfbfc}
       .col-width-reset:disabled{opacity:.42;cursor:not-allowed}
+      .col-bgs{display:flex;flex-direction:column;gap:6px;margin-top:7px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.08)}
+      .col-bgs[data-disabled="true"]{opacity:.52}
+      .col-bg-row{display:flex;flex-direction:column;gap:4px}
+      .col-bg-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:18px}
+      .col-bg-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#a5a7b1}
+      .col-bg-hex{flex:none;padding:0 5px;border-radius:4px;border:1px solid #2c2d35;background:#18181a;color:#8d8f9e;font:500 10px/16px ${FONT_MONO};letter-spacing:.02em}
+      .col-bg-hex[data-custom="true"]{color:#dce6ff;border-color:rgba(86,138,250,.5)}
+      .col-bg-ctrl{display:flex;align-items:center;justify-content:space-between;gap:6px}
+      .col-bg-swatches{display:inline-flex;align-items:center;gap:4px;flex:none}
+      .col-bg-swatch{width:15px;height:15px;padding:0;border-radius:50%;border:1.5px solid rgba(255,255,255,.22);flex:none;transition:transform .12s ease,border-color .12s ease,box-shadow .12s ease}
+      .col-bg-swatch[data-bg=""]{box-shadow:inset 0 0 0 1px rgba(255,255,255,.24)}
+      .col-bg-swatch:hover:not(:disabled){transform:scale(1.12);border-color:rgba(255,255,255,.58)}
+      .col-bg-swatch[aria-pressed="true"]{border-color:#568afa;box-shadow:0 0 0 1.5px rgba(86,138,250,.48)}
+      .col-bg-swatch:disabled{cursor:not-allowed}
+      .col-bg-tools{display:inline-flex;align-items:center;gap:4px;flex:none}
+      .col-bg-picker{width:22px;height:18px;padding:0;border-radius:4px;border:1px solid #2c2d35;background:#18181a;cursor:pointer;-webkit-appearance:none;appearance:none}
+      .col-bg-picker::-webkit-color-swatch-wrapper{padding:2px}
+      .col-bg-picker::-webkit-color-swatch{border:0;border-radius:2px}
+      .col-bg-picker:focus-visible{outline:none;border-color:#568afa}
+      .col-bg-picker:disabled{opacity:.55;cursor:not-allowed}
+      .col-bg-reset{width:18px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:1px solid #2c2d35;background:#18181a;color:#8d8f9e;font-size:11px;line-height:1}
+      .col-bg-reset:hover:not(:disabled){border-color:#444654;color:#fdfbfc}
+      .col-bg-reset:disabled{opacity:.42;cursor:not-allowed}
+      .col-font-presets{display:flex;flex-direction:column;gap:5px;margin-top:7px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.08)}
+      .col-font-presets[data-disabled="true"]{opacity:.52}
+      .col-font-preset-row{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:22px}
+      .col-font-preset-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#a5a7b1}
+      .col-font-preset-ctrl{display:inline-flex;align-items:center;gap:4px;flex:none}
+      .col-font-preset-btn{padding:2px 7px;border-radius:999px;border:1px solid #2c2d35;background:#18181a;color:#8d8f9e;font-size:11px;line-height:16px;white-space:nowrap}
+      .col-font-preset-btn:hover:not(:disabled){border-color:#444654;color:#fdfbfc}
+      .col-font-preset-btn[aria-pressed="true"]{background:rgba(86,138,250,.18);border-color:#568afa;color:#dce6ff;font-weight:600}
+      .col-font-preset-btn:disabled{opacity:.42;cursor:not-allowed}
       .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#8d8f9e;font-size:11px}
     `;
     popoverBox = document.createElement('section');
@@ -1255,6 +1401,29 @@
           commitColWidth(colId, DEFAULT_COL_WIDTH);
         }
       }
+      else if (action === 'colBgSwatch' || btn.dataset.colBgSwatch) {
+        const colId = btn.dataset.colId || btn.dataset.colBgSwatch;
+        if (colId) {
+          const bg = cleanColBg(btn.dataset.bg ?? btn.getAttribute?.('data-bg') ?? '');
+          syncPopoverBgControls(colId, bg);
+          commitColBg(colId, bg);
+        }
+      }
+      else if (action === 'colBgReset' || btn.dataset.colBgReset) {
+        const colId = btn.dataset.colId || btn.dataset.colBgReset;
+        if (colId) {
+          syncPopoverBgControls(colId, '');
+          commitColBg(colId, '');
+        }
+      }
+      else if (action === 'colFontPreset' || btn.dataset.fontPreset || btn.dataset.colFontPreset) {
+        const colId = btn.dataset.colId || btn.dataset.colFontPreset || btn.getAttribute?.('data-col-id') || btn.getAttribute?.('data-col-font-preset');
+        const presetKey = String(btn.dataset.fontPreset ?? btn.getAttribute?.('data-font-preset') ?? '').trim().toLowerCase();
+        if (colId && (presetKey === 'a' || presetKey === 'b')) {
+          syncPopoverFontPresetControls(colId, presetKey);
+          commitColFontPreset(colId, presetKey);
+        }
+      }
       else if (action === 'forceDark') globalThis.xxBasedbotPrefs?.opt('forceDark', true);
       else if (action === 'preset1m') triggerPreset();
       else if (action === 'reset') globalThis.xxBasedbotPrefs?.reset();
@@ -1263,12 +1432,21 @@
     popoverBox.addEventListener('input', e => {
       if (!e.isTrusted) return;
       const range = e.target?.closest?.('[data-col-width-range]');
-      if (!range) return;
-      const colId = range.dataset.colId || range.dataset.colWidthRange;
+      if (range) {
+        const colId = range.dataset.colId || range.dataset.colWidthRange;
+        if (!colId) return;
+        const w = clampColWidth(range.value);
+        syncPopoverWidthInputs(colId, w, range);
+        commitColWidth(colId, w);
+        return;
+      }
+      const picker = e.target?.closest?.('[data-col-bg-picker]');
+      if (!picker) return;
+      const colId = picker.dataset.colId || picker.dataset.colBgPicker;
       if (!colId) return;
-      const w = clampColWidth(range.value);
-      syncPopoverWidthInputs(colId, w, range);
-      commitColWidth(colId, w);
+      const bg = cleanColBg(picker.value);
+      syncPopoverBgControls(colId, bg, picker);
+      commitColBg(colId, bg);
     });
 
     popoverBox.addEventListener('change', e => {
@@ -1283,7 +1461,18 @@
         return;
       }
       const num = e.target?.closest?.('[data-col-width-num]');
-      if (num) commitPopoverNumberInput(num);
+      if (num) {
+        commitPopoverNumberInput(num);
+        return;
+      }
+      const picker = e.target?.closest?.('[data-col-bg-picker]');
+      if (picker) {
+        const colId = picker.dataset.colId || picker.dataset.colBgPicker;
+        if (!colId) return;
+        const bg = cleanColBg(picker.value);
+        syncPopoverBgControls(colId, bg, picker);
+        commitColBg(colId, bg);
+      }
     });
 
     popoverBox.addEventListener('keydown', e => {
@@ -1349,6 +1538,83 @@
     }
   }
 
+  function syncPopoverBgControls(colId, bg, sourceEl = null) {
+    if (!popoverBox?.querySelectorAll) return;
+    const pickerHex = bg || DEFAULT_COL_BG;
+    for (const el of popoverBox.querySelectorAll('[data-col-bg-swatch],[data-col-bg-picker],[data-col-bg-hex]') || []) {
+      const id = el.dataset?.colId || el.dataset?.colBgSwatch || el.dataset?.colBgPicker || el.dataset?.colBgHex;
+      if (id !== colId) continue;
+      if (el.dataset?.colBgSwatch) {
+        const swBg = el.dataset?.bg ?? el.getAttribute?.('data-bg') ?? '';
+        el.setAttribute?.('aria-pressed', String(swBg === bg));
+      } else if (el.dataset?.colBgPicker) {
+        if (el !== sourceEl) el.value = pickerHex;
+      } else if (el.dataset?.colBgHex) {
+        el.textContent = pickerHex;
+        el.dataset.custom = String(Boolean(bg));
+        el.setAttribute?.('data-custom', String(Boolean(bg)));
+      }
+    }
+  }
+
+  function syncPopoverBgControlsInPlace(cols, sidebarOn, activeInput) {
+    if (!popoverBox?.querySelectorAll) return;
+    const wrap = popoverBox.querySelector?.('[data-part="col-bgs"]');
+    if (wrap) {
+      if (wrap.dataset) wrap.dataset.disabled = String(!sidebarOn);
+      wrap.setAttribute?.('data-disabled', String(!sidebarOn));
+    }
+    const byId = new Map(cols.map((c, idx) => [getColId(c, idx), cleanColBg(c?.bg)]));
+    for (const el of popoverBox.querySelectorAll('[data-col-bg-swatch],[data-col-bg-picker],[data-col-bg-hex],[data-col-bg-reset]') || []) {
+      const id = el.dataset?.colId || el.dataset?.colBgSwatch || el.dataset?.colBgPicker || el.dataset?.colBgHex || el.dataset?.colBgReset;
+      if (!id || !byId.has(id)) continue;
+      const bg = byId.get(id);
+      const pickerHex = bg || DEFAULT_COL_BG;
+      if (el.dataset?.colBgSwatch) {
+        el.disabled = !sidebarOn;
+        const swBg = el.dataset?.bg ?? el.getAttribute?.('data-bg') ?? '';
+        el.setAttribute?.('aria-pressed', String(swBg === bg));
+      } else if (el.dataset?.colBgPicker) {
+        el.disabled = !sidebarOn;
+        if (el !== activeInput) el.value = pickerHex;
+      } else if (el.dataset?.colBgHex) {
+        el.textContent = pickerHex;
+        el.dataset.custom = String(Boolean(bg));
+        el.setAttribute?.('data-custom', String(Boolean(bg)));
+      } else if (el.dataset?.colBgReset) {
+        el.disabled = !sidebarOn;
+      }
+    }
+  }
+
+  function syncPopoverFontPresetControls(colId, presetKey) {
+    if (!popoverBox?.querySelectorAll) return;
+    for (const el of popoverBox.querySelectorAll('[data-col-font-preset],[data-font-preset]') || []) {
+      const id = el.dataset?.colId || el.dataset?.colFontPreset || el.getAttribute?.('data-col-id') || el.getAttribute?.('data-col-font-preset');
+      if (id !== colId) continue;
+      const key = el.dataset?.fontPreset ?? el.getAttribute?.('data-font-preset') ?? '';
+      el.setAttribute?.('aria-pressed', String(key === presetKey));
+    }
+  }
+
+  function syncPopoverFontPresetControlsInPlace(cols, sidebarOn) {
+    if (!popoverBox?.querySelectorAll) return;
+    const wrap = popoverBox.querySelector?.('[data-part="col-font-presets"]');
+    if (wrap) {
+      if (wrap.dataset) wrap.dataset.disabled = String(!sidebarOn);
+      wrap.setAttribute?.('data-disabled', String(!sidebarOn));
+    }
+    const byId = new Map(cols.map((c, idx) => [getColId(c, idx), resolveColFontPreset(c)]));
+    for (const el of popoverBox.querySelectorAll('[data-col-font-preset],[data-font-preset]') || []) {
+      const id = el.dataset?.colId || el.dataset?.colFontPreset || el.getAttribute?.('data-col-id') || el.getAttribute?.('data-col-font-preset');
+      if (!id || !byId.has(id)) continue;
+      const activePreset = byId.get(id);
+      const key = el.dataset?.fontPreset ?? el.getAttribute?.('data-font-preset') ?? '';
+      el.disabled = !sidebarOn;
+      el.setAttribute?.('aria-pressed', String(key === activePreset));
+    }
+  }
+
   function commitPopoverNumberInput(numEl) {
     const colId = numEl?.dataset?.colId || numEl?.dataset?.colWidthNum;
     if (!colId) return;
@@ -1378,6 +1644,8 @@
     const activeInput = getActivePopoverInput();
     if (activeInput) {
       syncPopoverWidthInputsInPlace(cols, sidebarOn, activeInput);
+      syncPopoverBgControlsInPlace(cols, sidebarOn, activeInput);
+      syncPopoverFontPresetControlsInPlace(cols, sidebarOn);
       syncChartStateUI();
       return false;
     }
@@ -1392,6 +1660,37 @@
       const feedName = escHtml(feedDict[feedKey] || feedKey);
       const label = escHtml(zh ? `分栏 ${idx + 1} · ` : `Col ${idx + 1} · `) + feedName;
       return `<div class="col-width-row" data-col-id="${safeId}"><span class="col-width-label">${label}</span><div class="col-width-ctrl"><input type="range" class="col-width-range" data-action="colWidth" data-col-width-range="${safeId}" data-col-id="${safeId}" min="${MIN_COL_WIDTH}" max="${MAX_COL_WIDTH}" step="4" value="${w}" ${sidebarOn ? '' : 'disabled'} aria-label="${label}"><input type="number" class="col-width-num" data-action="colWidth" data-col-width-num="${safeId}" data-col-id="${safeId}" min="${MIN_COL_WIDTH}" max="${MAX_COL_WIDTH}" step="4" value="${w}" ${sidebarOn ? '' : 'disabled'} aria-label="${label}"><span class="col-width-unit">px</span><button type="button" class="col-width-reset" data-action="colWidthReset" data-col-width-reset="${safeId}" data-col-id="${safeId}" title="${resetTip}" aria-label="${resetTip}" ${sidebarOn ? '' : 'disabled'}>↺</button></div></div>`;
+    }).join('')}</div>`;
+    const bgPickerTip = zh ? '自定义背景颜色' : 'Custom background color';
+    const bgResetTip = zh ? '恢复默认背景' : 'Reset background';
+    const colBgsHtml = `<div class="col-bgs" data-part="col-bgs" data-disabled="${!sidebarOn}">${cols.map((col, idx) => {
+      const colId = getColId(col, idx);
+      const safeId = escHtml(colId);
+      const bg = cleanColBg(col?.bg);
+      const pickerHex = bg || DEFAULT_COL_BG;
+      const feedKey = col?.active || 'monitor';
+      const feedName = escHtml(feedDict[feedKey] || feedKey);
+      const label = escHtml(zh ? `分栏 ${idx + 1} · ` : `Col ${idx + 1} · `) + feedName;
+      const swatchesHtml = BG_SWATCHES.map(sw => {
+        const swTip = `${label} · ${escHtml(zh ? sw.zh : sw.en)}`;
+        return `<button type="button" class="col-bg-swatch" data-action="colBgSwatch" data-col-bg-swatch="${safeId}" data-col-id="${safeId}" data-bg="${sw.hex}" aria-pressed="${bg === sw.hex}" title="${swTip}" aria-label="${swTip}" style="background:${sw.preview}" ${sidebarOn ? '' : 'disabled'}></button>`;
+      }).join('');
+      return `<div class="col-bg-row" data-col-id="${safeId}"><div class="col-bg-head"><span class="col-bg-label">${label}</span><span class="col-bg-hex" data-col-bg-hex="${safeId}" data-col-id="${safeId}" data-custom="${Boolean(bg)}">${pickerHex}</span></div><div class="col-bg-ctrl"><div class="col-bg-swatches">${swatchesHtml}</div><div class="col-bg-tools"><input type="color" class="col-bg-picker" data-action="colBgPicker" data-col-bg-picker="${safeId}" data-col-id="${safeId}" value="${pickerHex}" title="${escHtml(bgPickerTip)}" aria-label="${label} · ${escHtml(bgPickerTip)}" ${sidebarOn ? '' : 'disabled'}><button type="button" class="col-bg-reset" data-action="colBgReset" data-col-bg-reset="${safeId}" data-col-id="${safeId}" title="${escHtml(bgResetTip)}" aria-label="${escHtml(bgResetTip)}" ${sidebarOn ? '' : 'disabled'}>↺</button></div></div></div>`;
+    }).join('')}</div>`;
+    const fontGroupSuffix = escHtml(zh ? '字号预设' : 'Font preset');
+    const colFontPresetsHtml = `<div class="col-font-presets" data-part="col-font-presets" data-disabled="${!sidebarOn}">${cols.map((col, idx) => {
+      const colId = getColId(col, idx);
+      const safeId = escHtml(colId);
+      const activePreset = resolveColFontPreset(col);
+      const feedKey = col?.active || 'monitor';
+      const feedName = escHtml(feedDict[feedKey] || feedKey);
+      const label = escHtml(zh ? `分栏 ${idx + 1} · ` : `Col ${idx + 1} · `) + feedName;
+      const pillsHtml = FONT_PRESET_ITEMS.map(item => {
+        const text = escHtml(zh ? item.zh : item.en);
+        const tip = `${label} · ${escHtml(zh ? item.tipZh : item.tipEn)}`;
+        return `<button type="button" class="col-font-preset-btn" data-action="colFontPreset" data-col-font-preset="${safeId}" data-col-id="${safeId}" data-font-preset="${item.key}" aria-pressed="${activePreset === item.key}" title="${tip}" aria-label="${tip}" ${sidebarOn ? '' : 'disabled'}>${text}</button>`;
+      }).join('');
+      return `<div class="col-font-preset-row" data-col-id="${safeId}"><span class="col-font-preset-label">${label}</span><div class="col-font-preset-ctrl" role="group" aria-label="${label} · ${fontGroupSuffix}">${pillsHtml}</div></div>`;
     }).join('')}</div>`;
     const rawChart = findChartFrame();
     const diagItems = [
@@ -1446,6 +1745,8 @@
             <button type="button" class="chip" data-action="addCol" ${sidebarOn && colCount < 3 ? '' : 'disabled'}>${c.addCol} (${colCount}/3)</button>
           </div>
           ${colWidthsHtml}
+          ${colBgsHtml}
+          ${colFontPresetsHtml}
         </div>
         <div class="mod">
           <div class="mod-main"><span class="mod-name">${c.navTitle}</span>${chipHtml('quickNav', state.mode !== 'native' && !sidebarOn)}</div>

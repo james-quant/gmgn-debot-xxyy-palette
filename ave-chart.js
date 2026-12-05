@@ -104,6 +104,55 @@
     });
   }
 
+  const MIN_BAR_SPACING = 0.02;
+
+  function getInternalTimeScale(s) {
+    try {
+      const cw = s?.frame?.contentWindow;
+      return (
+        cw?.chartWidget?.model?.()?.model?.()?.timeScale?.()
+        || cw?.chartWidget?._model?.timeScale?.()
+        || s?.api?.getTimeScale?.()?._timeScale
+        || null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  function unlockMinBarSpacing(s) {
+    try {
+      const ts = getInternalTimeScale(s);
+      if (!ts || !ts._options || typeof ts._options !== 'object') return;
+      if (s.origMinBarSpacing === undefined) {
+        s.origMinBarSpacing = Number.isFinite(ts._options.minBarSpacing)
+          ? ts._options.minBarSpacing
+          : 0.5;
+      }
+      if (!Number.isFinite(ts._options.minBarSpacing) || ts._options.minBarSpacing > MIN_BAR_SPACING) {
+        ts._options.minBarSpacing = MIN_BAR_SPACING;
+      }
+      if (typeof ts._minBarSpacing === 'number' && (!Number.isFinite(ts._minBarSpacing) || ts._minBarSpacing > MIN_BAR_SPACING)) {
+        ts._minBarSpacing = MIN_BAR_SPACING;
+      }
+    } catch {}
+  }
+
+  function restoreMinBarSpacing(s) {
+    try {
+      if (typeof s?.origMinBarSpacing === 'number') {
+        const ts = getInternalTimeScale(s);
+        if (ts && ts._options && typeof ts._options === 'object') {
+          ts._options.minBarSpacing = s.origMinBarSpacing;
+        }
+        if (ts && typeof ts._minBarSpacing === 'number') {
+          ts._minBarSpacing = s.origMinBarSpacing;
+        }
+        delete s.origMinBarSpacing;
+      }
+    } catch {}
+  }
+
   function defaultDensity(s) {
     try {
       if (s.densityChecked || document.visibilityState === 'hidden') return;
@@ -205,6 +254,7 @@
   }
 
   function applyFeatures(s) {
+    unlockMinBarSpacing(s);
     const wantDensity = root.dataset.xxyyAveChartDensity === 'on';
     if (wantDensity) {
       defaultDensity(s);
@@ -227,6 +277,7 @@
       s.densityUndo();
       reset.then(s.densityUndo);
     }
+    restoreMinBarSpacing(s);
     s.volumeUndo?.();
     s.undo();
     s.style.remove();

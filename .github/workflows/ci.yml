@@ -35,7 +35,7 @@ jobs:
             exit 1
           fi
           echo "gmgn-tap.js, debot-tap.js, basedbot-tap.js, ave-tap.js security checks clean"
-      - name: Run 73-check Node VM & real-time stream test suites
+      - name: Run 82-check Node VM & real-time stream test suites
         run: |
           node tests/rt_basedbot.mjs
           node tests/rt_ave_debot.mjs

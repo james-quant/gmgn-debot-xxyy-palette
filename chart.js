@@ -297,6 +297,38 @@
   // 21px bodies; plot width ~1808 (about 68.4 slots), not the site's default 6px.
   const screenshotSpacing=t=>{const w=t.width?.();return Math.round((Number.isFinite(w)&&w>0?w/68.4:26.45)*100)/100;};
   const getZh=()=>root.dataset.xxyyLang?root.dataset.xxyyLang==='zh':/^zh/i.test(root.lang||navigator.language||'');
+  const MIN_BAR_SPACING=0.02;
+  function getInternalTimeScale(s){
+    try{
+      const cw=s?.frame?.contentWindow;
+      return cw?.chartWidget?.model?.()?.model?.()?.timeScale?.()||cw?.chartWidget?._model?.timeScale?.()||s?.api?.getTimeScale?.()?._timeScale||null;
+    }catch{return null;}
+  }
+  function unlockMinBarSpacing(s){
+    try{
+      const ts=getInternalTimeScale(s);
+      if(!ts||!ts._options||typeof ts._options!=='object')return;
+      if(s.origMinBarSpacing===undefined){
+        s.origMinBarSpacing=Number.isFinite(ts._options.minBarSpacing)?ts._options.minBarSpacing:0.5;
+      }
+      if(!Number.isFinite(ts._options.minBarSpacing)||ts._options.minBarSpacing>MIN_BAR_SPACING){
+        ts._options.minBarSpacing=MIN_BAR_SPACING;
+      }
+      if(typeof ts._minBarSpacing==='number'&&(!Number.isFinite(ts._minBarSpacing)||ts._minBarSpacing>MIN_BAR_SPACING)){
+        ts._minBarSpacing=MIN_BAR_SPACING;
+      }
+    }catch{}
+  }
+  function restoreMinBarSpacing(s){
+    try{
+      if(typeof s?.origMinBarSpacing==='number'){
+        const ts=getInternalTimeScale(s);
+        if(ts&&ts._options&&typeof ts._options==='object')ts._options.minBarSpacing=s.origMinBarSpacing;
+        if(ts&&typeof ts._minBarSpacing==='number')ts._minBarSpacing=s.origMinBarSpacing;
+        delete s.origMinBarSpacing;
+      }
+    }catch{}
+  }
   function defaultDensity(s){try{
     if(s.densityChecked||document.visibilityState==='hidden')return;
     const t=s.api.getTimeScale();if(!(t.width?.()>0)||!(s.frame.contentWindow.chartWidget.model().mainSeries().bars().size()>0))return;
@@ -324,7 +356,7 @@
     }catch{}}
   function drop(frame){
     const s=sessions.get(frame);if(!s)return;
-    const reset=restoreView(s);if(s.densityUndo){s.densityUndo();reset.then(s.densityUndo);}s.brand?.stop();s.marker?.stop();s.volumeUndo?.();s.undoFont();s.undo();s.style.remove();frame.removeAttribute('data-xx-chart');frame.removeAttribute('data-xx-preset-active');sessions.delete(frame);
+    const reset=restoreView(s);if(s.densityUndo){s.densityUndo();reset.then(s.densityUndo);}restoreMinBarSpacing(s);s.brand?.stop();s.marker?.stop();s.volumeUndo?.();s.undoFont();s.undo();s.style.remove();frame.removeAttribute('data-xx-chart');frame.removeAttribute('data-xx-preset-active');sessions.delete(frame);
   }
   const vp={'volume.color.0':v=>v.palettes.volumePalette.colors[0].color,'volume.color.1':v=>v.palettes.volumePalette.colors[1].color,'volume.transparency':v=>v.styles.vol.transparency};
   function volume(session){try{
@@ -369,6 +401,7 @@
     }catch{}
   }
   function applyFeatures(s){
+    unlockMinBarSpacing(s);
     const wantMarks=root.dataset.xxyyChartMarks==='on';
     const wantDensity=root.dataset.xxyyChartDensity==='on';
     const wantWatermark=root.dataset.xxyyChartWatermark==='on';

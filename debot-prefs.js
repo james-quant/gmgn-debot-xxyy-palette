@@ -26,6 +26,52 @@ globalThis.xxDebotPrefs = (() => {
   const MIN_COL_WIDTH = 200;
   const MAX_COL_WIDTH = 620;
   const DEFAULT_COL_WIDTH = 288;
+  const DEFAULT_COL_BG = '';
+  const BG_SWATCHES = ['', '#09090b', '#0d1520', '#161224', '#0e1a16', '#1c1510', '#1f1116', '#181c24'];
+
+  function cleanBg(raw) {
+    if (typeof raw !== 'string') return DEFAULT_COL_BG;
+    const s = raw.trim();
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : DEFAULT_COL_BG;
+  }
+
+  const FONT_MIN = 9;
+  const FONT_MAX = 24;
+  const FONT_FIELDS = Object.freeze({
+    monitor: Object.freeze(['title', 'mc', 'price', 'pct', 'age', 'value']),
+    fav: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    trending: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    recent: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    track: Object.freeze(['maker', 'side', 'amount', 'symbol', 'mc', 'time']),
+    twitter: Object.freeze(['author', 'body', 'meta'])
+  });
+  const FONT_DEFAULTS = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
+  const FONT_PRESET_B = FONT_DEFAULTS;
+  const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
+
+  function cleanFontPx(raw) {
+    if (typeof raw === 'string' ? raw.trim() === '' : typeof raw !== 'number') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return null;
+    return Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(n)));
+  }
+
+  function cleanFonts(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const src = raw[feed];
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      const fields = {};
+      for (const field of FONT_FIELDS[feed]) {
+        const px = cleanFontPx(src[field]);
+        if (px !== null) fields[field] = px;
+      }
+      if (Object.keys(fields).length) out[feed] = fields;
+    }
+    return out;
+  }
 
   function clampWidth(w, fallback = DEFAULT_COL_WIDTH) {
     if (w === undefined || w === null || w === '' || typeof w === 'boolean') return fallback;
@@ -90,6 +136,8 @@ globalThis.xxDebotPrefs = (() => {
         active: 'monitor',
         collapsed: false,
         width: 288,
+        bg: DEFAULT_COL_BG,
+        fonts: {},
         xSub: 'all',
         cfg: false,
         chainFilter: 'auto',
@@ -115,6 +163,8 @@ globalThis.xxDebotPrefs = (() => {
         active,
         collapsed: Boolean(c?.collapsed),
         width: clampWidth(c?.width, 288),
+        bg: cleanBg(c?.bg),
+        fonts: cleanFonts(c?.fonts),
         xSub: c?.xSub === 'mine' ? 'mine' : (c?.xSub === 'rec' ? 'rec' : 'all'),
         cfg: Boolean(c?.cfg),
         chainFilter: cleanChainFilter(c?.chainFilter),
@@ -386,6 +436,8 @@ globalThis.xxDebotPrefs = (() => {
       active: feed,
       collapsed: false,
       width: cols[0]?.width || 288,
+      bg: DEFAULT_COL_BG,
+      fonts: {},
       xSub: 'all',
       cfg: false,
       chainFilter: 'auto',
@@ -415,7 +467,10 @@ globalThis.xxDebotPrefs = (() => {
       const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
       if (!upd || typeof upd !== 'object') return c;
       changed = true;
-      return { ...c, ...upd, id: c.id };
+      const nextCol = { ...c, ...upd, id: c.id };
+      if ('bg' in upd) nextCol.bg = cleanBg(upd.bg);
+      if ('fonts' in upd) nextCol.fonts = cleanFonts(upd.fonts);
+      return nextCol;
     });
     if (!changed) return;
     return setCols(next);
@@ -423,6 +478,88 @@ globalThis.xxDebotPrefs = (() => {
 
   function setColWidth(colIdOrIndex, width) {
     return updateCol(colIdOrIndex, { width: clampWidth(width, DEFAULT_COL_WIDTH) });
+  }
+
+  function setColBg(colIdOrIndex, bg) {
+    return updateCol(colIdOrIndex, { bg: cleanBg(bg) });
+  }
+
+  function setColFont(colIdOrIndex, feed, field, px) {
+    if (!Object.hasOwn(FONT_FIELDS, feed) || !FONT_FIELDS[feed].includes(field)) return Promise.resolve();
+    const remove = px === null || px === undefined || px === '';
+    const val = remove ? null : cleanFontPx(px);
+    if (!remove && val === null) return Promise.resolve();
+    return updateCol(colIdOrIndex, c => {
+      const fonts = cleanFonts(c.fonts);
+      const fields = { ...(fonts[feed] || {}) };
+      if (remove) delete fields[field];
+      else fields[field] = val;
+      if (Object.keys(fields).length) fonts[feed] = fields;
+      else delete fonts[feed];
+      return { fonts };
+    });
+  }
+
+  function resetColFonts(colIdOrIndex, feed) {
+    if (feed === undefined || feed === null || feed === '') return updateCol(colIdOrIndex, { fonts: {} });
+    if (!Object.hasOwn(FONT_FIELDS, feed)) return Promise.resolve();
+    return updateCol(colIdOrIndex, c => {
+      const fonts = cleanFonts(c.fonts);
+      delete fonts[feed];
+      return { fonts };
+    });
+  }
+
+  function buildFeedPresetA(feed) {
+    const fields = {};
+    for (const field of FONT_FIELDS[feed]) fields[field] = FONT_PRESET_A[field];
+    return fields;
+  }
+
+  function getColFontPreset(colOrFonts, feed) {
+    const rawFonts = (colOrFonts && typeof colOrFonts === 'object' && !Array.isArray(colOrFonts) && 'fonts' in colOrFonts)
+      ? colOrFonts.fonts
+      : colOrFonts;
+    const cleaned = cleanFonts(rawFonts);
+    let targetFeeds;
+    if (feed === undefined || feed === null || feed === '' || feed === 'all') {
+      targetFeeds = Object.keys(FONT_FIELDS);
+    } else if (typeof feed === 'string' && Object.hasOwn(FONT_FIELDS, feed)) {
+      targetFeeds = [feed];
+    } else {
+      return '';
+    }
+    let allB = true;
+    let allA = true;
+    for (const f of targetFeeds) {
+      const feedFonts = cleaned[f] || {};
+      for (const field of FONT_FIELDS[f]) {
+        const px = Object.hasOwn(feedFonts, field) ? feedFonts[field] : FONT_DEFAULTS[field];
+        if (px !== FONT_PRESET_B[field]) allB = false;
+        if (px !== FONT_PRESET_A[field]) allA = false;
+      }
+    }
+    if (allB) return 'b';
+    if (allA) return 'a';
+    return '';
+  }
+
+  function applyColFontPreset(colIdOrIndex, presetKey, feed) {
+    const key = String(presetKey || '').trim().toLowerCase();
+    if (key !== 'a' && key !== 'b') return Promise.resolve();
+    if (feed === undefined || feed === null || feed === '' || feed === 'all') {
+      if (key === 'b') return updateCol(colIdOrIndex, { fonts: {} });
+      const nextFonts = {};
+      for (const f of Object.keys(FONT_FIELDS)) nextFonts[f] = buildFeedPresetA(f);
+      return updateCol(colIdOrIndex, { fonts: nextFonts });
+    }
+    if (typeof feed !== 'string' || !Object.hasOwn(FONT_FIELDS, feed)) return Promise.resolve();
+    return updateCol(colIdOrIndex, c => {
+      const nextFonts = cleanFonts(c.fonts);
+      if (key === 'b') delete nextFonts[feed];
+      else nextFonts[feed] = buildFeedPresetA(feed);
+      return { fonts: nextFonts };
+    });
   }
 
   return {
@@ -435,6 +572,8 @@ globalThis.xxDebotPrefs = (() => {
     MIN_COL_WIDTH,
     MAX_COL_WIDTH,
     DEFAULT_COL_WIDTH,
+    DEFAULT_COL_BG,
+    BG_SWATCHES,
     cleanNavItems,
     cleanCols,
     CHAIN_FILTERS,
@@ -444,6 +583,17 @@ globalThis.xxDebotPrefs = (() => {
     cleanTokSort,
     cleanWidth: clampWidth,
     clampWidth,
+    cleanBg,
+    FONT_MIN,
+    FONT_MAX,
+    FONT_FIELDS,
+    FONT_DEFAULTS,
+    FONT_PRESET_A,
+    FONT_PRESET_B,
+    FONT_PRESETS,
+    cleanFonts,
+    getColFontPreset,
+    applyColFontPreset,
     part: (k, v) => parts.includes(k) && storageSet({ ['debot_' + k]: cleanMode(v) }),
     mode: v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['debot_' + k, cleanMode(v)]))),
     opt: setOpt,
@@ -453,6 +603,9 @@ globalThis.xxDebotPrefs = (() => {
     removeCol,
     updateCol,
     setColWidth,
+    setColBg,
+    setColFont,
+    resetColFonts,
     setNavItems: arr => storageSet({ debot_navItems: cleanNavItems(arr) }),
     lang: v => storageSet({ language: v === 'zh' ? 'zh' : 'en' }),
     reset: () => {

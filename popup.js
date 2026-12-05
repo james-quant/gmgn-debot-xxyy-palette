@@ -234,10 +234,37 @@
   const DEFAULT_COL_WIDTH = 288;
   const MIN_COL_WIDTH = 200;
   const MAX_COL_WIDTH = 620;
+  const DEFAULT_COL_BG = '#111114';
+  const BG_SWATCHES = [
+    { key: 'default', hex: '', zh: '默认', en: 'Default', preview: '#111114' },
+    { key: 'obsidian', hex: '#09090b', zh: '极夜黑', en: 'Obsidian', preview: '#09090b' },
+    { key: 'navy', hex: '#0d1520', zh: '深海蓝', en: 'Navy', preview: '#0d1520' },
+    { key: 'violet', hex: '#161224', zh: '暗夜紫', en: 'Violet', preview: '#161224' },
+    { key: 'emerald', hex: '#0e1a16', zh: '墨玉绿', en: 'Emerald', preview: '#0e1a16' },
+    { key: 'amber', hex: '#1c1510', zh: '暖焦糖', en: 'Amber', preview: '#1c1510' },
+    { key: 'crimson', hex: '#1f1116', zh: '暗酒红', en: 'Crimson', preview: '#1f1116' },
+    { key: 'slate', hex: '#181c24', zh: '石板灰', en: 'Slate', preview: '#181c24' }
+  ];
   const FEED_LABELS = {
     zh: { monitor: '监控', track: '追踪', fav: '收藏', twitter: '推特', trending: '热门', recent: '最近' },
     en: { monitor: 'Monitor', track: 'Track', fav: 'Watch', twitter: 'Twitter', trending: 'Hot', recent: 'Recent' }
   };
+  const FONT_MIN = 9;
+  const FONT_MAX = 24;
+  const FONT_FIELDS = Object.freeze({
+    monitor: Object.freeze(['title', 'mc', 'price', 'pct', 'age', 'value']),
+    fav: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    trending: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    recent: Object.freeze(['title', 'mc', 'price', 'pct', 'age']),
+    track: Object.freeze(['maker', 'side', 'amount', 'symbol', 'mc', 'time']),
+    twitter: Object.freeze(['author', 'body', 'meta'])
+  });
+  const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
+  const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_PRESET_ITEMS = Object.freeze([
+    { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (紧凑 12/11/10px)', tipEn: 'Preset A (Compact 12/11/10px)' },
+    { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (默认 13/12/11px)', tipEn: 'Preset B (Default 13/12/11px)' }
+  ]);
 
   let groups = {};
   let chipBtns = {};
@@ -246,6 +273,16 @@
   let navItemBtns = {};
   let colWidthsEl = null;
   let colWidthRows = [];
+  let colBgsEl = null;
+  let colBgRows = [];
+  let colFontPresetsEl = null;
+  let colFontPresetRows = [];
+
+  function cleanColBg(raw) {
+    if (typeof raw !== 'string') return '';
+    const v = raw.trim();
+    return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '';
+  }
 
   function clampColWidth(raw, fallback = DEFAULT_COL_WIDTH) {
     if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return fallback;
@@ -257,7 +294,7 @@
   function getSiteCols(site) {
     const raw = states[site]?.opts?.sidebarCols;
     if (!Array.isArray(raw) || !raw.length) {
-      return [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH }];
+      return [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH, bg: '' }];
     }
     return raw.slice(0, 3);
   }
@@ -278,6 +315,110 @@
     }
     if (typeof prefs.updateCol === 'function') {
       return prefs.updateCol(colId, { width: w });
+    }
+  }
+
+  function commitColBg(site, colId, rawBg) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    if (!prefs) return;
+    const bg = cleanColBg(rawBg);
+    if (typeof prefs.setColBg === 'function') {
+      return prefs.setColBg(colId, bg);
+    }
+    if (typeof prefs.updateCol === 'function') {
+      return prefs.updateCol(colId, { bg });
+    }
+    if (typeof prefs.setCols === 'function') {
+      const nextCols = getSiteCols(site).map((c, idx) => {
+        const id = (typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1));
+        return id === colId ? { ...c, id, bg } : c;
+      });
+      return prefs.setCols(nextCols);
+    }
+  }
+
+  function cleanColFontPx(raw) {
+    if (typeof raw === 'string' ? raw.trim() === '' : typeof raw !== 'number') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return null;
+    return Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(n)));
+  }
+
+  function cleanColFonts(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const src = raw[feed];
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      const fields = {};
+      for (const field of FONT_FIELDS[feed]) {
+        const px = cleanColFontPx(src[field]);
+        if (px !== null) fields[field] = px;
+      }
+      if (Object.keys(fields).length) out[feed] = fields;
+    }
+    return out;
+  }
+
+  function localDetectColFontPreset(colOrFonts) {
+    const raw = colOrFonts && typeof colOrFonts === 'object' && !Array.isArray(colOrFonts)
+      && ('fonts' in colOrFonts || 'id' in colOrFonts || 'active' in colOrFonts || 'tabs' in colOrFonts)
+      ? colOrFonts.fonts
+      : colOrFonts;
+    const cleaned = cleanColFonts(raw);
+    let allB = true;
+    let allA = true;
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const fMap = cleaned[feed] || {};
+      for (const field of FONT_FIELDS[feed]) {
+        const eff = Object.hasOwn(fMap, field) ? fMap[field] : FONT_PRESET_B[field];
+        if (eff !== FONT_PRESET_B[field]) allB = false;
+        if (eff !== FONT_PRESET_A[field]) allA = false;
+      }
+    }
+    if (allB) return 'b';
+    if (allA) return 'a';
+    return '';
+  }
+
+  function resolveColFontPreset(site, col) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    return prefs?.getColFontPreset?.(col) ?? localDetectColFontPreset(col);
+  }
+
+  function buildColPresetFonts(presetKey) {
+    const key = String(presetKey || '').trim().toLowerCase();
+    if (key === 'b') return {};
+    if (key !== 'a') return null;
+    const out = {};
+    for (const feed of Object.keys(FONT_FIELDS)) {
+      const fields = {};
+      for (const field of FONT_FIELDS[feed]) {
+        fields[field] = FONT_PRESET_A[field];
+      }
+      out[feed] = fields;
+    }
+    return out;
+  }
+
+  function commitColFontPreset(site, colId, rawPreset) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    if (!prefs) return;
+    const key = String(rawPreset || '').trim().toLowerCase();
+    const fonts = buildColPresetFonts(key);
+    if (!fonts) return;
+    if (typeof prefs.applyColFontPreset === 'function') {
+      return prefs.applyColFontPreset(colId, key);
+    }
+    if (typeof prefs.updateCol === 'function') {
+      return prefs.updateCol(colId, { fonts });
+    }
+    if (typeof prefs.setCols === 'function') {
+      const nextCols = getSiteCols(site).map((c, idx) => {
+        const id = (typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1));
+        return id === colId ? { ...c, id, fonts } : c;
+      });
+      return prefs.setCols(nextCols);
     }
   }
 
@@ -316,6 +457,10 @@
     navItemBtns = {};
     colWidthsEl = null;
     colWidthRows = [];
+    colBgsEl = null;
+    colBgRows = [];
+    colFontPresetsEl = null;
+    colFontPresetRows = [];
     if (!prefs) return;
 
     for (const key of prefs.parts) {
@@ -373,6 +518,18 @@
         colWidthsEl.dataset.part = 'col-widths';
         colWidthsEl.setAttribute('data-part', 'col-widths');
         block.append(colWidthsEl);
+
+        colBgsEl = document.createElement('div');
+        colBgsEl.className = 'col-bgs';
+        colBgsEl.dataset.part = 'col-bgs';
+        colBgsEl.setAttribute('data-part', 'col-bgs');
+        block.append(colBgsEl);
+
+        colFontPresetsEl = document.createElement('div');
+        colFontPresetsEl.className = 'col-font-presets';
+        colFontPresetsEl.dataset.part = 'col-font-presets';
+        colFontPresetsEl.setAttribute('data-part', 'col-font-presets');
+        block.append(colFontPresetsEl);
       }
 
       container.append(block);
@@ -484,6 +641,8 @@
     }
 
     renderColWidths(activeSite, st, zh);
+    renderColBgs(activeSite, st, zh);
+    renderColFontPresets(activeSite, st, zh);
 
     $('modules').setAttribute('aria-label', zh ? '分板块外观' : 'Panel appearance');
     $('detail').textContent = st.mode === 'mixed'
@@ -628,6 +787,237 @@
     }
   }
 
+  function applyColBgRowVisuals(r, bg, disabled) {
+    const pickerHex = bg || DEFAULT_COL_BG;
+    for (const { btn, hex } of r.swatches) {
+      btn.setAttribute('aria-pressed', String(bg === hex));
+      btn.disabled = disabled;
+    }
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (activeEl !== r.pickerEl) r.pickerEl.value = pickerHex;
+    r.pickerEl.disabled = disabled;
+    r.hexEl.textContent = pickerHex;
+    r.hexEl.dataset.custom = String(Boolean(bg));
+    r.hexEl.setAttribute('data-custom', String(Boolean(bg)));
+    r.resetBtn.disabled = disabled;
+  }
+
+  function renderColBgs(site, st, zh) {
+    if (!colBgsEl) return;
+    const cols = getSiteCols(site);
+    const disabled = st.parts.sidebar !== 'xxyy';
+    colBgsEl.dataset.disabled = String(disabled);
+    colBgsEl.setAttribute('data-disabled', String(disabled));
+
+    const ids = cols.map((c, idx) => ((typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1))));
+    const sameShape = colBgRows.length === ids.length && colBgRows.every((r, i) => r.id === ids[i]);
+    if (!sameShape) {
+      colBgsEl.textContent = '';
+      colBgRows = [];
+      for (let i = 0; i < cols.length; i++) {
+        const colId = ids[i];
+        const rowEl = document.createElement('div');
+        rowEl.className = 'col-bg-row';
+        rowEl.dataset.colId = colId;
+        rowEl.setAttribute('data-col-id', colId);
+
+        const headEl = document.createElement('div');
+        headEl.className = 'col-bg-head';
+
+        const labelEl = document.createElement('span');
+        labelEl.className = 'col-bg-label';
+
+        const hexEl = document.createElement('span');
+        hexEl.className = 'col-bg-hex';
+        hexEl.dataset.colBgHex = colId;
+        hexEl.setAttribute('data-col-bg-hex', colId);
+        hexEl.dataset.colId = colId;
+        hexEl.setAttribute('data-col-id', colId);
+
+        headEl.append(labelEl, hexEl);
+
+        const ctrlEl = document.createElement('div');
+        ctrlEl.className = 'col-bg-ctrl';
+
+        const swatchesEl = document.createElement('div');
+        swatchesEl.className = 'col-bg-swatches';
+
+        const toolsEl = document.createElement('div');
+        toolsEl.className = 'col-bg-tools';
+
+        const pickerEl = document.createElement('input');
+        pickerEl.type = 'color';
+        pickerEl.className = 'col-bg-picker';
+        pickerEl.dataset.colBgPicker = colId;
+        pickerEl.setAttribute('data-col-bg-picker', colId);
+        pickerEl.dataset.colId = colId;
+        pickerEl.setAttribute('data-col-id', colId);
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'col-bg-reset';
+        resetBtn.dataset.colBgReset = colId;
+        resetBtn.setAttribute('data-col-bg-reset', colId);
+        resetBtn.dataset.colId = colId;
+        resetBtn.setAttribute('data-col-id', colId);
+        resetBtn.textContent = '↺';
+
+        const rowRec = { id: colId, rowEl, labelEl, hexEl, swatches: [], pickerEl, resetBtn };
+
+        for (const sw of BG_SWATCHES) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'col-bg-swatch';
+          btn.dataset.colBgSwatch = colId;
+          btn.setAttribute('data-col-bg-swatch', colId);
+          btn.dataset.colId = colId;
+          btn.setAttribute('data-col-id', colId);
+          btn.dataset.bg = sw.hex;
+          btn.setAttribute('data-bg', sw.hex);
+          btn.setAttribute('aria-pressed', 'false');
+          if (btn.style) btn.style.background = sw.preview;
+          else btn.setAttribute('style', `background:${sw.preview}`);
+          bindEv(btn, 'click', () => {
+            const curDisabled = colBgsEl?.dataset?.disabled === 'true';
+            applyColBgRowVisuals(rowRec, sw.hex, curDisabled);
+            return commitColBg(site, colId, sw.hex);
+          });
+          swatchesEl.append(btn);
+          rowRec.swatches.push({ btn, sw, hex: sw.hex });
+        }
+
+        const syncFromPicker = () => {
+          const nextBg = cleanColBg(pickerEl.value);
+          const curDisabled = colBgsEl?.dataset?.disabled === 'true';
+          applyColBgRowVisuals(rowRec, nextBg, curDisabled);
+          return commitColBg(site, colId, nextBg);
+        };
+        bindEv(pickerEl, 'input', syncFromPicker);
+        bindEv(pickerEl, 'change', syncFromPicker);
+
+        bindEv(resetBtn, 'click', () => {
+          const curDisabled = colBgsEl?.dataset?.disabled === 'true';
+          applyColBgRowVisuals(rowRec, '', curDisabled);
+          return commitColBg(site, colId, '');
+        });
+
+        toolsEl.append(pickerEl, resetBtn);
+        ctrlEl.append(swatchesEl, toolsEl);
+        rowEl.append(headEl, ctrlEl);
+        colBgsEl.append(rowEl);
+        colBgRows.push(rowRec);
+      }
+    }
+
+    const feedDict = FEED_LABELS[zh ? 'zh' : 'en'];
+    const pickerTip = zh ? '自定义背景颜色' : 'Custom background color';
+    const resetTip = zh ? '恢复默认背景' : 'Reset background';
+    for (let i = 0; i < cols.length; i++) {
+      const col = cols[i];
+      const r = colBgRows[i];
+      const bg = cleanColBg(col?.bg);
+      const feedKey = col?.active || 'monitor';
+      const feedName = feedDict[feedKey] || feedKey;
+      const labelText = (zh ? `分栏 ${i + 1}` : `Col ${i + 1}`) + ` · ${feedName}`;
+
+      if (r.labelEl.textContent !== labelText) r.labelEl.textContent = labelText;
+      for (const { btn, sw } of r.swatches) {
+        const swLabel = `${labelText} · ${zh ? sw.zh : sw.en}`;
+        btn.setAttribute('title', swLabel);
+        btn.setAttribute('aria-label', swLabel);
+      }
+      r.pickerEl.setAttribute('title', pickerTip);
+      r.pickerEl.setAttribute('aria-label', `${labelText} · ${pickerTip}`);
+      r.resetBtn.setAttribute('title', resetTip);
+      r.resetBtn.setAttribute('aria-label', resetTip);
+      applyColBgRowVisuals(r, bg, disabled);
+    }
+  }
+
+  function applyColFontPresetRowVisuals(r, activePreset, disabled) {
+    for (const { btn, key } of r.pills) {
+      btn.setAttribute('aria-pressed', String(activePreset === key));
+      btn.disabled = disabled;
+    }
+  }
+
+  function renderColFontPresets(site, st, zh) {
+    if (!colFontPresetsEl) return;
+    const cols = getSiteCols(site);
+    const disabled = st.parts.sidebar !== 'xxyy';
+    colFontPresetsEl.dataset.disabled = String(disabled);
+    colFontPresetsEl.setAttribute('data-disabled', String(disabled));
+
+    const ids = cols.map((c, idx) => ((typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1))));
+    const sameShape = colFontPresetRows.length === ids.length && colFontPresetRows.every((r, i) => r.id === ids[i]);
+    if (!sameShape) {
+      colFontPresetsEl.textContent = '';
+      colFontPresetRows = [];
+      for (let i = 0; i < cols.length; i++) {
+        const colId = ids[i];
+        const rowEl = document.createElement('div');
+        rowEl.className = 'col-font-preset-row';
+        rowEl.dataset.colId = colId;
+        rowEl.setAttribute('data-col-id', colId);
+
+        const labelEl = document.createElement('span');
+        labelEl.className = 'col-font-preset-label';
+
+        const ctrlEl = document.createElement('div');
+        ctrlEl.className = 'col-font-preset-ctrl';
+        ctrlEl.setAttribute('role', 'group');
+
+        const rowRec = { id: colId, rowEl, labelEl, ctrlEl, pills: [] };
+
+        for (const item of FONT_PRESET_ITEMS) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'col-font-preset-btn';
+          btn.dataset.fontPreset = item.key;
+          btn.setAttribute('data-font-preset', item.key);
+          btn.dataset.colFontPreset = colId;
+          btn.setAttribute('data-col-font-preset', colId);
+          btn.dataset.colId = colId;
+          btn.setAttribute('data-col-id', colId);
+          btn.setAttribute('aria-pressed', 'false');
+          bindEv(btn, 'click', () => {
+            const curDisabled = colFontPresetsEl?.dataset?.disabled === 'true';
+            applyColFontPresetRowVisuals(rowRec, item.key, curDisabled);
+            return commitColFontPreset(site, colId, item.key);
+          });
+          ctrlEl.append(btn);
+          rowRec.pills.push({ btn, item, key: item.key });
+        }
+
+        rowEl.append(labelEl, ctrlEl);
+        colFontPresetsEl.append(rowEl);
+        colFontPresetRows.push(rowRec);
+      }
+    }
+
+    const feedDict = FEED_LABELS[zh ? 'zh' : 'en'];
+    const groupSuffix = zh ? '字号预设' : 'Font preset';
+    for (let i = 0; i < cols.length; i++) {
+      const col = cols[i];
+      const r = colFontPresetRows[i];
+      const activePreset = resolveColFontPreset(site, col);
+      const feedKey = col?.active || 'monitor';
+      const feedName = feedDict[feedKey] || feedKey;
+      const labelText = (zh ? `分栏 ${i + 1}` : `Col ${i + 1}`) + ` · ${feedName}`;
+
+      if (r.labelEl.textContent !== labelText) r.labelEl.textContent = labelText;
+      r.ctrlEl.setAttribute('aria-label', `${labelText} · ${groupSuffix}`);
+      for (const { btn, item } of r.pills) {
+        const btnText = zh ? item.zh : item.en;
+        const tipText = `${labelText} · ${zh ? item.tipZh : item.tipEn}`;
+        if (btn.textContent !== btnText) btn.textContent = btnText;
+        btn.setAttribute('title', tipText);
+        btn.setAttribute('aria-label', tipText);
+      }
+      applyColFontPresetRowVisuals(r, activePreset, disabled);
+    }
+  }
+
   function selectSite(next) {
     if (!SITES.includes(next)) return;
     activeSite = next;
@@ -640,7 +1030,7 @@
     if (tab) tab.onclick = () => selectSite(s);
   }
 
-  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.4.2');
+  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.4.3');
   $('language').onclick = () => SITE_CONFIG[activeSite].prefs()?.lang(lang === 'zh' ? 'en' : 'zh');
   $('reset').onclick = () => SITE_CONFIG[activeSite].prefs()?.reset();
   $('xxyy').onclick = () => SITE_CONFIG[activeSite].prefs()?.mode('xxyy');

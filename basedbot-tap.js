@@ -13,9 +13,12 @@
   const WHITELIST_PREFIXES = [
     '/api/tokens',
     '/api/token/',
+    '/api/registry/factories',
     '/api/v1/thesis/',
     '/api/track',
     '/api/tracker/',
+    '/api/v1/tracker/',
+    '/api/v2/tracker/',
     '/api/wallet',
     '/api/monitor',
     '/api/watchlist',
@@ -23,6 +26,7 @@
     '/api/social',
     '/api/social-posts/',
     '/api/x-tracker/',
+    '/api/v1/social-copytrading/',
     '/api/pulse/',
     '/api/v2/notifications',
     '/api/v1/token-alert'
@@ -169,7 +173,85 @@
     return { event: eventName, body };
   }
 
-  function emitTap(u, body, transport = 'http', eventName = '') {
+  function extractReqUsernames(path, rawBody) {
+    try {
+      const p = String(path || '');
+      if (!p.startsWith('/api/x-tracker/')) return null;
+      if (!p.includes('/tweets') && !p.includes('/verified-handles')) return null;
+      if (typeof rawBody !== 'string' || !rawBody || rawBody.length > 65536) return null;
+      const parsed = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.usernames)) return null;
+      const out = [];
+      for (let i = 0; i < parsed.usernames.length && out.length < 200; i++) {
+        const h = String(parsed.usernames[i] == null ? '' : parsed.usernames[i]).trim().replace(/^@+/, '').toLowerCase();
+        if (h && h.length <= 30 && /^[a-z0-9_.-]+$/.test(h)) out.push(h);
+      }
+      return out;
+    } catch {}
+    return null;
+  }
+
+  const EARLY_TAP_MAX = 40;
+  const EARLY_STICKY_MAX = 24;
+  const earlyStickyTaps = new Map();
+  const earlyTapQueue = [];
+  let tapReadyAcked = false;
+  let tapSeq = 0;
+
+  function stickyTapKey(msg) {
+    const p = String(msg?.path || '');
+    if (p.startsWith('/api/v1/social-copytrading/')) return 'http:' + p;
+    if (p.startsWith('/api/x-tracker/')) {
+      const reqPart = Array.isArray(msg?.reqUsernames) && msg.reqUsernames.length
+        ? (':' + msg.reqUsernames.length + ':' + msg.reqUsernames.join(',').slice(0, 240))
+        : '';
+      return 'http:' + p + ':' + String(msg?.search || '') + reqPart;
+    }
+    if (p.startsWith('/api/tracker/') || p.startsWith('/api/v1/tracker/') || p.startsWith('/api/v2/tracker/') || p.startsWith('/api/watchlist') || p.startsWith('/api/monitor') || p.startsWith('/api/track')) {
+      return 'http:' + p + ':' + String(msg?.search || '');
+    }
+    if (msg?.transport === 'ws' || msg?.transport === 'sse') {
+      const b = msg?.body;
+      if (b && typeof b === 'object') {
+        const t = String(b.type || b.event || msg?.event || '').toLowerCase();
+        if (Array.isArray(b.socials) || t.includes('subscribed')) return 'ws:subscribed';
+        if (t.includes('social') || t.includes('tweet') || t === 'post_insert') return 'ws:social';
+        if (t.includes('trade') || t.includes('tracker')) return 'ws:trade';
+      }
+    }
+    return '';
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    try {
+      document.addEventListener('xxbb:tap-ready', () => {
+        tapReadyAcked = true;
+        if (!earlyStickyTaps.size && !earlyTapQueue.length) return;
+        const loc = getLocation();
+        const targetOrigin = loc && typeof loc.origin === 'string' ? loc.origin : '';
+        const topWin = window.top;
+        if (!targetOrigin || targetOrigin === 'null' || !topWin || typeof topWin.postMessage !== 'function') {
+          earlyStickyTaps.clear();
+          earlyTapQueue.length = 0;
+          return;
+        }
+        const sentSeqs = new Set();
+        for (const msg of earlyStickyTaps.values()) {
+          if (msg && typeof msg._tapSeq === 'number') sentSeqs.add(msg._tapSeq);
+          try { topWin.postMessage(msg, targetOrigin); } catch {}
+        }
+        earlyStickyTaps.clear();
+        const pending = earlyTapQueue.splice(0, earlyTapQueue.length);
+        for (let i = 0; i < pending.length; i++) {
+          const m = pending[i];
+          if (m && typeof m._tapSeq === 'number' && sentSeqs.has(m._tapSeq)) continue;
+          try { topWin.postMessage(m, targetOrigin); } catch {}
+        }
+      }, { once: true });
+    } catch {}
+  }
+
+  function emitTap(u, body, transport = 'http', eventName = '', extra = null) {
     try {
       if (!isEligibleFrame()) return;
       const loc = getLocation();
@@ -190,6 +272,22 @@
       };
       if (transport !== 'http') msg.transport = transport;
       if (eventName) msg.event = eventName;
+      if (extra && Array.isArray(extra.reqUsernames)) msg.reqUsernames = extra.reqUsernames;
+      if (window === topWin && !tapReadyAcked) {
+        msg._tapSeq = ++tapSeq;
+        const sKey = stickyTapKey(msg);
+        if (sKey) {
+          if (earlyStickyTaps.has(sKey)) earlyStickyTaps.delete(sKey);
+          else if (earlyStickyTaps.size >= EARLY_STICKY_MAX) {
+            const oldest = earlyStickyTaps.keys().next().value;
+            if (oldest !== undefined) earlyStickyTaps.delete(oldest);
+          }
+          earlyStickyTaps.set(sKey, msg);
+        } else {
+          if (earlyTapQueue.length >= EARLY_TAP_MAX) earlyTapQueue.shift();
+          earlyTapQueue.push(msg);
+        }
+      }
       topWin.postMessage(msg, targetOrigin);
     } catch {}
   }
@@ -226,8 +324,8 @@
           const u = parseTapUrl(meta.url);
           if (!u) return;
           const p = String(u.pathname || '');
-          const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
-          const isMut = !isReadPost && ((meta.method && meta.method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet')));
+          const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/v1/tracker/') || p.startsWith('/api/v2/tracker/') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
+          const isMut = !isReadPost && ((meta.method && meta.method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet') || p.startsWith('/api/v1/social-copytrading/')));
           if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
 
           const rt = String(this.responseType || '').toLowerCase();
@@ -250,7 +348,7 @@
           }
           if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
           if (!body || typeof body !== 'object') return;
-          emitTap(u, body, 'http', isMut ? 'mutation' : '');
+          emitTap(u, body, 'http', isMut ? 'mutation' : '', meta.reqUsernames ? { reqUsernames: meta.reqUsernames } : null);
         } catch {}
       };
 
@@ -260,7 +358,9 @@
             const meta = xhrMeta.get(this);
             if (meta) {
               meta.done = false;
-              if (parseTapUrl(meta.url)) {
+              const tappedU = parseTapUrl(meta.url);
+              if (tappedU) {
+                meta.reqUsernames = extractReqUsernames(tappedU.pathname || '', arguments.length ? arguments[0] : null);
                 if (typeof this.addEventListener === 'function') {
                   if (!meta.listening) {
                     meta.listening = true;
@@ -300,18 +400,20 @@
         if (!u || !promise || typeof promise.then !== 'function') return promise;
         const method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
         const p = String(u.pathname || '');
-        const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
-        const isMut = !isReadPost && (method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet'));
+        const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/v1/tracker/') || p.startsWith('/api/v2/tracker/') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
+        const isMut = !isReadPost && (method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet') || p.startsWith('/api/v1/social-copytrading/'));
+        const reqUsernames = extractReqUsernames(p, init && typeof init.body === 'string' ? init.body : '');
+        const tapExtra = reqUsernames ? { reqUsernames } : null;
         promise.then(res => {
           try {
             if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
             if (typeof res.clone !== 'function') {
-              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation', tapExtra);
               return;
             }
             const cloned = res.clone();
             if (!cloned) {
-              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+              if (isMut) emitTap(u, { ok: true }, 'http', 'mutation', tapExtra);
               return;
             }
             if (typeof cloned.text === 'function') {
@@ -323,10 +425,10 @@
                   }
                   if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
                   if (!body || typeof body !== 'object') return;
-                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '', tapExtra);
                 } catch {}
               }, () => {
-                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation', tapExtra);
               });
             } else if (typeof cloned.json === 'function') {
               cloned.json().then(obj => {
@@ -338,13 +440,13 @@
                   }
                   if (!body && isMut) body = { ok: true };
                   if (!body) return;
-                  emitTap(u, body, 'http', isMut ? 'mutation' : '');
+                  emitTap(u, body, 'http', isMut ? 'mutation' : '', tapExtra);
                 } catch {}
               }, () => {
-                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation', tapExtra);
               });
             } else if (isMut) {
-              emitTap(u, { ok: true }, 'http', 'mutation');
+              emitTap(u, { ok: true }, 'http', 'mutation', tapExtra);
             }
           } catch {}
         }, () => {});

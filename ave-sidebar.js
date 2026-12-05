@@ -531,6 +531,58 @@
     return (v > 0 && !clean.startsWith('+')) ? ('+' + clean + '%') : (clean + '%');
   }
 
+  const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+
+  function toSubscriptDigits(num) {
+    return String(num).replace(/\d/g, d => SUBSCRIPT_DIGITS[Number(d)] || d);
+  }
+
+  function parseUsdPriceNumber(raw) {
+    if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') return NaN;
+    if (typeof raw === 'number') return (Number.isFinite(raw) && raw > 0) ? raw : NaN;
+    const expanded = expandSubscriptNumber(String(raw)).replace(/[$,\s]/g, '');
+    if (!expanded) return NaN;
+    const n = Number(expanded);
+    return (Number.isFinite(n) && n > 0) ? n : NaN;
+  }
+
+  function formatCompactPriceUsd(val) {
+    if (typeof val === 'string') {
+      const s = val.trim();
+      if (!s) return '';
+      if (/^\$0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+$/.test(s)) return s;
+    }
+    const n = parseUsdPriceNumber(val);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const trim = s => s.replace(/(\.\d*[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    if (n >= 1e9) return '$' + trim((n / 1e9).toFixed(2)) + 'B';
+    if (n >= 1e6) return '$' + trim((n / 1e6).toFixed(2)) + 'M';
+    if (n >= 1e3) return '$' + trim((n / 1e3).toFixed(2)) + 'K';
+    if (n >= 1) return '$' + trim(n.toFixed(n >= 100 ? 2 : 3));
+    const rounded4 = Number(n.toPrecision(4));
+    const expStr = rounded4.toExponential();
+    const expM = expStr.match(/^(\d+(?:\.\d+)?)e([+-]\d+)$/i);
+    if (expM) {
+      const exp = Number(expM[2]);
+      if (exp <= -4) {
+        const rounded3 = Number(n.toPrecision(3));
+        const expStr3 = rounded3.toExponential();
+        const expM3 = expStr3.match(/^(\d+(?:\.\d+)?)e([+-]\d+)$/i);
+        if (expM3) {
+          const exp3 = Number(expM3[2]);
+          const zeros3 = Math.abs(exp3) - 1;
+          if (zeros3 >= 3) {
+            const sig = expM3[1].replace('.', '').replace(/0+$/, '') || '1';
+            return '$0.0' + toSubscriptDigits(zeros3) + sig;
+          }
+          return '$' + trim(rounded3.toFixed(Math.min(8, Math.abs(exp3) + 3)));
+        }
+      }
+      return '$' + trim(rounded4.toFixed(Math.min(8, Math.abs(exp) + 4)));
+    }
+    return '$' + trim(String(rounded4));
+  }
+
   function formatCompactUsd(num) {
     const n = Number(num);
     if (!Number.isFinite(n) || n <= 0) return '';
@@ -729,6 +781,12 @@
     if (!item || typeof item !== 'object') return null;
     const out = { ...item };
     if (out.avatar) out.avatar = sanitizeHttpUrl(out.avatar);
+    if (out.launchpadIcon) {
+      const safeLpIcon = (/^\/[^/]/.test(String(out.launchpadIcon).trim()))
+        ? String(out.launchpadIcon).trim()
+        : sanitizeHttpUrl(out.launchpadIcon);
+      out.launchpadIcon = safeLpIcon || '';
+    }
     if (out.walletAvatar) out.walletAvatar = sanitizeHttpUrl(out.walletAvatar);
     if (out.authorAvatar) out.authorAvatar = sanitizeHttpUrl(out.authorAvatar);
     if (out.mediaUrl) out.mediaUrl = sanitizeHttpUrl(out.mediaUrl);
@@ -871,6 +929,10 @@
       address: item.address,
       chain: item.chain,
       mc: item.mc,
+      price: item.price,
+      priceNum: item.priceNum,
+      launchpad: item.launchpad,
+      launchpadIcon: item.launchpadIcon,
       pct24h: item.pct24h,
       pct1h: item.pct1h,
       pct5m: item.pct5m,
@@ -1237,6 +1299,229 @@
     return ch + ':' + (/^0x/i.test(addr) ? addr.toLowerCase() : addr);
   }
 
+  const LAUNCHPAD_ALIAS_MAP = Object.freeze({
+    pump: 'pump',
+    pumpfun: 'pump',
+    pump_fun: 'pump',
+    pump_dot_fun: 'pump',
+    pumpfun_v1: 'pump',
+    pump_v1: 'pump',
+    fourmeme: 'fourmeme',
+    four_meme: 'fourmeme',
+    four_dot_meme: 'fourmeme',
+    four: 'fourmeme',
+    '4meme': 'fourmeme',
+    bonk: 'bonk',
+    letsbonk: 'bonk',
+    lets_bonk: 'bonk',
+    bonkfun: 'bonk',
+    bonk_fun: 'bonk',
+    launchlab: 'launchlab',
+    raydium_launchlab: 'launchlab',
+    ray_launchlab: 'launchlab',
+    moonshot: 'moonshot',
+    dexscreener_moonshot: 'moonshot',
+    moonit: 'moonshot',
+    bags: 'bags',
+    bags_fm: 'bags',
+    bagsfm: 'bags',
+    believe: 'believe',
+    believe_app: 'believe',
+    believeapp: 'believe',
+    launchcoin: 'believe',
+    boop: 'boop',
+    boop_fun: 'boop',
+    boopfun: 'boop',
+    clanker: 'clanker',
+    clanker_world: 'clanker',
+    virtuals: 'virtuals',
+    virtual: 'virtuals',
+    virtual_protocol: 'virtuals',
+    zora: 'zora',
+    zora_co: 'zora',
+    sunpump: 'sunpump',
+    sun_pump: 'sunpump',
+    flap: 'flap',
+    flap_sh: 'flap',
+    flapsh: 'flap',
+    nad: 'nadfun',
+    nadfun: 'nadfun',
+    nad_fun: 'nadfun',
+    grafun: 'grafun',
+    gra_fun: 'grafun',
+    heaven: 'heaven',
+    heaven_xyz: 'heaven',
+    jup_studio: 'jup_studio',
+    jupstudio: 'jup_studio',
+    jupiter_studio: 'jup_studio',
+    noxa: 'noxa',
+    noxafun: 'noxa',
+    noxa_fun: 'noxa',
+    basemint: 'basemint',
+    base_mint: 'basemint',
+    torch: 'torch',
+    apestore: 'apestore',
+    ape_store: 'apestore',
+    pinksale: 'pinksale',
+    mintclub: 'mintclub',
+    mint_club: 'mintclub'
+  });
+
+  const LAUNCHPAD_META = Object.freeze({
+    pump: { label: 'Pump.fun', color: '#10b981', accent: '#ffffff', shape: 'pill' },
+    fourmeme: { label: 'Four.meme', color: '#facc15', accent: '#18181b', shape: 'four' },
+    bonk: { label: 'LetsBonk', color: '#f97316', accent: '#ffffff', shape: 'flame' },
+    launchlab: { label: 'LaunchLab', color: '#0ea5e9', accent: '#ffffff', shape: 'rocket' },
+    moonshot: { label: 'Moonshot', color: '#eab308', accent: '#18181b', shape: 'moon' },
+    bags: { label: 'Bags', color: '#22c55e', accent: '#052e16', shape: 'bag' },
+    believe: { label: 'Believe', color: '#14b8a6', accent: '#ffffff', shape: 'leaf' },
+    boop: { label: 'Boop', color: '#38bdf8', accent: '#082f49', shape: 'orb' },
+    clanker: { label: 'Clanker', color: '#6366f1', accent: '#ffffff', shape: 'bot' },
+    virtuals: { label: 'Virtuals', color: '#06b6d4', accent: '#083344', shape: 'diamond' },
+    zora: { label: 'Zora', color: '#3b82f6', accent: '#ffffff', shape: 'orb' },
+    sunpump: { label: 'SunPump', color: '#f59e0b', accent: '#18181b', shape: 'flame' },
+    flap: { label: 'Flap', color: '#a855f7', accent: '#ffffff', shape: 'rocket' },
+    nadfun: { label: 'Nad.fun', color: '#c084fc', accent: '#1e1b4b', shape: 'spark' },
+    grafun: { label: 'Gra.fun', color: '#ec4899', accent: '#ffffff', shape: 'spark' },
+    heaven: { label: 'Heaven', color: '#38bdf8', accent: '#ffffff', shape: 'spark' },
+    jup_studio: { label: 'Jup Studio', color: '#22c55e', accent: '#052e16', shape: 'orb' },
+    noxa: { label: 'Noxa.fun', color: '#8b5cf6', accent: '#ffffff', shape: 'bolt' },
+    basemint: { label: 'BaseMint', color: '#2563eb', accent: '#ffffff', shape: 'orb' },
+    torch: { label: 'Torch', color: '#ea580c', accent: '#ffffff', shape: 'flame' },
+    apestore: { label: 'Ape.store', color: '#84cc16', accent: '#1a2e05', shape: 'bag' },
+    pinksale: { label: 'PinkSale', color: '#ec4899', accent: '#ffffff', shape: 'pill' },
+    mintclub: { label: 'MintClub', color: '#10b981', accent: '#ffffff', shape: 'diamond' }
+  });
+
+  function sanitizeLaunchpadIconUrl(raw, baseOrigin = 'https://ave.ai') {
+    if (typeof raw !== 'string') return '';
+    const s = raw.trim();
+    if (!s) return '';
+    if (/^\/[^/]/.test(s)) return s;
+    const unwrapped = unwrapImgUrl(s, baseOrigin)?.src || '';
+    if (unwrapped) return unwrapped;
+    return sanitizeHttpUrl(s, baseOrigin);
+  }
+
+  function normalizeLaunchpadSlug(raw, strictKnownOnly = false) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return '';
+    const s = String(raw).trim();
+    if (!s || /^(?:null|undefined|none|false|unknown|default|native|normal|spot|cex|dex|-|0)$/i.test(s)) return '';
+    const key = s.toLowerCase().replace(/[\s.-]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!key) return '';
+    if (Object.hasOwn(LAUNCHPAD_ALIAS_MAP, key)) return LAUNCHPAD_ALIAS_MAP[key];
+    const bare = key.replace(/_/g, '');
+    if (Object.hasOwn(LAUNCHPAD_ALIAS_MAP, bare)) return LAUNCHPAD_ALIAS_MAP[bare];
+    const noVer = key.replace(/_v\d+$/, '');
+    if (Object.hasOwn(LAUNCHPAD_ALIAS_MAP, noVer)) return LAUNCHPAD_ALIAS_MAP[noVer];
+    const strippedTld = key.replace(/_(?:fun|meme|sh|fm|app|ai|xyz|co|store)$/, '');
+    if (strippedTld && Object.hasOwn(LAUNCHPAD_ALIAS_MAP, strippedTld)) return LAUNCHPAD_ALIAS_MAP[strippedTld];
+    if (strictKnownOnly) return '';
+    return key.replace(/[^a-z0-9_]/g, '');
+  }
+
+  function resolveAveLaunchpadFromRecord(raw, tokObj = null, mi = {}, baseOrigin = 'https://ave.ai') {
+    if (!raw || typeof raw !== 'object') return { launchpad: '', launchpadIcon: '' };
+    const explicitCandidates = [
+      raw.launchpad,
+      raw.launch_platform,
+      raw.launchPlatform,
+      raw.issue_platform,
+      raw.issuePlatform,
+      tokObj?.launchpad,
+      tokObj?.launch_platform,
+      tokObj?.launchPlatform,
+      tokObj?.issue_platform,
+      tokObj?.issuePlatform,
+      mi?.launchpad,
+      mi?.launch_platform,
+      mi?.issue_platform
+    ];
+    let launchpad = '';
+    for (const c of explicitCandidates) {
+      const slug = normalizeLaunchpadSlug(c, false);
+      if (slug) {
+        launchpad = slug;
+        break;
+      }
+    }
+    if (!launchpad) {
+      const genericCandidates = [
+        raw.platform,
+        raw.dex,
+        raw.protocol,
+        raw.pool_type,
+        raw.poolType,
+        tokObj?.platform,
+        tokObj?.dex,
+        tokObj?.protocol,
+        tokObj?.pool_type,
+        tokObj?.poolType,
+        mi?.platform,
+        mi?.dex,
+        mi?.protocol,
+        mi?.pool_type
+      ];
+      for (const c of genericCandidates) {
+        const slug = normalizeLaunchpadSlug(c, true);
+        if (slug) {
+          launchpad = slug;
+          break;
+        }
+      }
+    }
+
+    const explicitIconCandidates = [
+      raw.launchpad_icon,
+      raw.launchpadIcon,
+      raw.launch_platform_icon,
+      raw.launchPlatformIcon,
+      raw.issue_platform_icon,
+      raw.issuePlatformIcon,
+      raw.launchpad_logo,
+      raw.launchpadLogo,
+      tokObj?.launchpad_icon,
+      tokObj?.launchpadIcon,
+      tokObj?.launch_platform_icon,
+      tokObj?.issue_platform_icon,
+      mi?.launchpad_icon,
+      mi?.launchpadIcon
+    ];
+    let launchpadIcon = '';
+    for (const ic of explicitIconCandidates) {
+      const safe = sanitizeLaunchpadIconUrl(ic, baseOrigin);
+      if (safe) {
+        launchpadIcon = safe;
+        break;
+      }
+    }
+    if (!launchpadIcon && launchpad) {
+      const scopedIconCandidates = [
+        raw.platform_icon,
+        raw.platform_logo,
+        raw.protocol_logo,
+        raw.dex_logo,
+        raw.dex_icon,
+        tokObj?.platform_icon,
+        tokObj?.platform_logo,
+        mi?.platform_icon,
+        mi?.platform_logo
+      ];
+      for (const ic of scopedIconCandidates) {
+        const safe = sanitizeLaunchpadIconUrl(ic, baseOrigin);
+        if (safe) {
+          launchpadIcon = safe;
+          break;
+        }
+      }
+    }
+    if (!launchpad && launchpadIcon) {
+      const fname = launchpadIcon.match(/\/([^/?#]+?)\.(?:svg|png|webp|jpe?g|gif)(?:[?#].*)?$/i)?.[1] || '';
+      launchpad = normalizeLaunchpadSlug(fname, false) || 'launchpad';
+    }
+    return { launchpad, launchpadIcon };
+  }
+
   function rememberTokenMeta(item, opts = {}) {
     if (!item || typeof item !== 'object') return false;
     const parsed = parseAveTokenHref(item.href || '', item.chain || '');
@@ -1258,8 +1543,11 @@
     const href = pickNonEmpty(item.href, parsed.href || prev.href);
     const title = pickTokenTitle(item.title || item.symbol, prev.title, address);
     const avatar = pickNonEmpty(sanitizeHttpUrl(item.avatar || ''), prev.avatar);
+    const launchpad = pickNonEmpty(normalizeLaunchpadSlug(item.launchpad || '', false), prev.launchpad);
+    const launchpadIcon = pickNonEmpty(sanitizeLaunchpadIconUrl(item.launchpadIcon || ''), prev.launchpadIcon);
 
-    const priceNum = Number(item.priceNum ?? item.uprice ?? item.price ?? 0);
+    const parsedInPrice = parseUsdPriceNumber(item.priceNum ?? item.uprice ?? item.price);
+    const priceNum = Number.isFinite(parsedInPrice) && parsedInPrice > 0 ? parsedInPrice : 0;
     const explicitMcNum = Number(item.mcNum ?? 0);
     const inSupply = Number(item.supply ?? 0);
     const effectiveSupply = (Number.isFinite(inSupply) && inSupply > 0)
@@ -1281,7 +1569,12 @@
       ? Math.max(inMcAt, forceLive ? now : 0, mcChanged ? (prevMcAt + 1) : prevMcAt)
       : prevMcAt;
     const storedMcNum = nextMcNum > 0 && (!prev.mcNum || forceLive || inMcAt >= prevMcAt) ? nextMcNum : (Number(prev.mcNum) || 0);
-    const storedPriceNum = (Number.isFinite(priceNum) && priceNum > 0) ? priceNum : (Number(prev.priceNum) || 0);
+    const storedPriceNum = (Number.isFinite(priceNum) && priceNum > 0 && (!prev.priceNum || forceLive || inMcAt >= prevMcAt))
+      ? priceNum
+      : (Number(prev.priceNum) || 0);
+    const price = storedPriceNum > 0
+      ? formatCompactPriceUsd(storedPriceNum)
+      : pickNonEmpty(typeof item.price === 'string' ? item.price.trim() : '', prev.price);
 
     const pct5mIn = item.pct5m ?? item.pcts?.['5m'];
     const pct1hIn = item.pct1h ?? item.pcts?.['1h'];
@@ -1297,12 +1590,23 @@
       ? Math.max(inPctAt, forceLive ? now : 0, pctChanged ? (prevPctAt + 1) : prevPctAt)
       : prevPctAt;
     const down = pct !== '' ? String(pct).trim().startsWith('-') : (typeof item.down === 'boolean' ? item.down : Boolean(prev.down));
-    const changed = prev.mc !== mc || prev.pct24h !== pct24h || prev.pct1h !== pct1h || prev.pct5m !== pct5m || prev.title !== title || prev.priceNum !== storedPriceNum;
+    const changed = prev.mc !== mc
+      || prev.price !== price
+      || prev.priceNum !== storedPriceNum
+      || prev.launchpad !== launchpad
+      || prev.launchpadIcon !== launchpadIcon
+      || prev.pct24h !== pct24h
+      || prev.pct1h !== pct1h
+      || prev.pct5m !== pct5m
+      || prev.title !== title;
     tokenMetaMap.set(key, {
       title,
       avatar,
+      launchpad,
+      launchpadIcon,
       mc,
       mcNum: storedMcNum,
+      price,
       priceNum: storedPriceNum,
       supply: effectiveSupply,
       mcAt,
@@ -1329,10 +1633,18 @@
     const title = pickTokenTitle(item.title || item.symbol, meta.title, addr);
     const symbol = pickTokenTitle(item.symbol || item.title, meta.title, addr);
     const avatar = pickNonEmpty(item.avatar, meta.avatar);
+    const launchpad = pickNonEmpty(item.launchpad, meta.launchpad);
+    const launchpadIcon = pickNonEmpty(item.launchpadIcon, meta.launchpadIcon);
     const metaMcAt = Number(meta.mcAt) || 0;
     const itemMcAt = Number(item.mcAt) || 0;
     const mc = (meta.mc && (!item.mc || metaMcAt > itemMcAt)) ? meta.mc : pickNonEmpty(item.mc, meta.mc);
     const mcNum = (meta.mcNum > 0 && (!item.mcNum || metaMcAt > itemMcAt)) ? meta.mcNum : (Number(item.mcNum) || Number(meta.mcNum) || 0);
+    const priceNum = (meta.priceNum > 0 && (!item.priceNum || metaMcAt > itemMcAt))
+      ? meta.priceNum
+      : (Number(item.priceNum) || Number(meta.priceNum) || 0);
+    const price = priceNum > 0
+      ? formatCompactPriceUsd(priceNum)
+      : ((meta.price && (!item.price || metaMcAt > itemMcAt)) ? meta.price : pickNonEmpty(item.price, meta.price));
     const nextMcAt = Math.max(metaMcAt, itemMcAt);
 
     const metaPctAt = Number(meta.pctAt) || 0;
@@ -1362,8 +1674,12 @@
       title: title || item.title || '',
       symbol: symbol || item.symbol || title || '',
       avatar,
+      ...(launchpad ? { launchpad } : {}),
+      ...(launchpadIcon ? { launchpadIcon } : {}),
       mc,
       ...(mcNum > 0 ? { mcNum } : {}),
+      ...(price ? { price } : {}),
+      ...(priceNum > 0 ? { priceNum } : {}),
       ...(nextMcAt ? { mcAt: nextMcAt } : {}),
       pct5m,
       pct1h,
@@ -1444,21 +1760,34 @@
       raw.t_uprice,
       raw.current_price_usd,
       raw.price_usd,
+      raw.priceUsd,
+      raw.currentPriceUsd,
       raw.price,
       mi.uprice,
       mi.current_price_usd,
       mi.price_usd,
+      mi.priceUsd,
+      mi.currentPriceUsd,
       mi.price,
+      tokObj?.current_price_usd,
+      tokObj?.price_usd,
+      tokObj?.priceUsd,
+      tokObj?.uprice,
+      tokObj?.price,
       matchedPairPrice
     ];
     let priceNum = 0;
     for (const pc of priceCandidates) {
-      const n = Number(pc);
+      const n = parseUsdPriceNumber(pc);
       if (Number.isFinite(n) && n > 0) {
         priceNum = n;
         break;
       }
     }
+    const price = priceNum > 0
+      ? formatCompactPriceUsd(priceNum)
+      : (typeof raw.price === 'string' && /^\$/.test(raw.price.trim()) ? raw.price.trim() : '');
+    const { launchpad, launchpadIcon } = resolveAveLaunchpadFromRecord(raw, tokObj, mi, baseOrigin);
     const supplyRaw = Number(raw.total_supply ?? raw.circulating_supply ?? raw.supply ?? raw.total ?? tokObj?.total_supply ?? 0);
     const supply = Number.isFinite(supplyRaw) && supplyRaw > 0 ? supplyRaw : 0;
     const mc = mcNum > 0
@@ -1498,8 +1827,11 @@
       chain: itemChain,
       href,
       avatar,
+      ...(launchpad ? { launchpad } : {}),
+      ...(launchpadIcon ? { launchpadIcon } : {}),
       mc,
       ...(mcNum > 0 ? { mcNum } : {}),
+      ...(price ? { price } : {}),
       ...(priceNum > 0 ? { priceNum } : {}),
       ...(supply > 0 ? { supply } : {}),
       ...(isMainPair !== undefined ? { isMainPair } : {}),
@@ -1667,7 +1999,11 @@
         symbol: tok?.symbol || 'TOKEN',
         href: tok?.href || '',
         avatar: tok?.avatar || '',
+        ...(tok?.launchpad ? { launchpad: tok.launchpad } : {}),
+        ...(tok?.launchpadIcon ? { launchpadIcon: tok.launchpadIcon } : {}),
         mc: tok?.mc || '',
+        ...(tok?.price ? { price: tok.price } : {}),
+        ...(tok?.priceNum > 0 ? { priceNum: tok.priceNum } : {}),
         maker: remark,
         walletAddress: wAddr,
         walletAvatar: wAvatar,
@@ -1706,7 +2042,11 @@
           chain: r.chain || 'solana',
           href: r.href,
           avatar: r.avatar || '',
+          ...(r.launchpad ? { launchpad: r.launchpad } : {}),
+          ...(r.launchpadIcon ? { launchpadIcon: r.launchpadIcon } : {}),
           mc: r.mc || '',
+          ...(r.price ? { price: r.price } : {}),
+          ...(r.priceNum > 0 ? { priceNum: r.priceNum } : {}),
           pct: '',
           pct5m: '',
           pct1h: '',
@@ -1902,6 +2242,8 @@
     }
 
     let mc = '';
+    let price = '';
+    let priceNum = 0;
     let pct5m = '';
     let pct1h = '';
     let pct24h = '';
@@ -1912,6 +2254,30 @@
       const mcLabeled = headerTxt.match(/(?:Market\s*Cap|Mkt\s*Cap|MCap|MC|市值|流通市值)\s*[:：]?\s*(\$\s*\d[\d,]*(?:\.\d+)?\s*[KMBT]?)/i);
       if (mcLabeled) {
         mc = mcLabeled[1].replace(/\s+/g, '');
+      }
+      const priceEl = headerRoot.querySelector?.('[class*="price"]:not([class*="change"]):not([class*="pct"])');
+      if (priceEl && !isExcludedTokenDomEl(priceEl) && isNodeVisible(priceEl)) {
+        const pt = compact(readSubscriptAwareDomText(priceEl));
+        const pm = pt.match(/\$\s*0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+|\$\s*\d[\d,]*(?:\.\d+)?/);
+        if (pm) {
+          const pn = parseUsdPriceNumber(pm[0]);
+          if (Number.isFinite(pn) && pn > 0) {
+            priceNum = pn;
+            price = formatCompactPriceUsd(pn);
+          }
+        }
+      }
+      if (!price) {
+        const subHeaderTxt = compact(readSubscriptAwareDomText(headerRoot));
+        const pLab = subHeaderTxt.match(/(?:Price|价格|现价)\s*[:：]?\s*(\$\s*0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+|\$\s*\d[\d,]*(?:\.\d+)?)/i)
+          || subHeaderTxt.match(/(\$\s*0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+)/);
+        if (pLab) {
+          const pn = parseUsdPriceNumber(pLab[1] || pLab[0]);
+          if (Number.isFinite(pn) && pn > 0) {
+            priceNum = pn;
+            price = formatCompactPriceUsd(pn);
+          }
+        }
       }
       const p5Lab = headerTxt.match(/(?:5m|5分)\s*[:：]?\s*([+-]?\d[\d,]*(?:\.\d+)?\s*%)/i);
       if (p5Lab) {
@@ -1975,7 +2341,7 @@
       }
     }
 
-    return { title, avatar, mc, pct5m, pct1h, pct24h };
+    return { title, avatar, mc, price, priceNum, pct5m, pct1h, pct24h };
   }
 
   function recordAveTokenVisit(infoOrHref) {
@@ -1999,6 +2365,10 @@
       href: parsed.href,
       avatar: sanitizeHttpUrl(pickNonEmpty(infoObj.avatar, domMeta.avatar)),
       mc: pickNonEmpty(infoObj.mc, domMeta.mc),
+      ...((infoObj.priceNum > 0 || domMeta.priceNum > 0) ? { priceNum: Number(infoObj.priceNum || domMeta.priceNum) } : {}),
+      ...(pickNonEmpty(infoObj.price, domMeta.price) ? { price: pickNonEmpty(infoObj.price, domMeta.price) } : {}),
+      ...(pickNonEmpty(infoObj.launchpad, domMeta.launchpad) ? { launchpad: pickNonEmpty(infoObj.launchpad, domMeta.launchpad) } : {}),
+      ...(pickNonEmpty(infoObj.launchpadIcon, domMeta.launchpadIcon) ? { launchpadIcon: pickNonEmpty(infoObj.launchpadIcon, domMeta.launchpadIcon) } : {}),
       pct5m: pickNonEmpty(infoObj.pct5m ?? infoObj.pcts?.['5m'], domMeta.pct5m),
       pct1h: pickNonEmpty(infoObj.pct1h ?? infoObj.pcts?.['1h'], domMeta.pct1h),
       pct24h: pickNonEmpty(infoObj.pct24h ?? infoObj.pcts?.['24h'], domMeta.pct24h),
@@ -2102,6 +2472,107 @@
     return appendUniqueTokenItems(step1, histItems, 40).items.map(applyRememberedTokenMeta);
   }
 
+  function readSubscriptAwareDomText(node, depth = 0) {
+    if (!node || depth > 12) return '';
+    if (node.nodeType === 3) return node.nodeValue || node.textContent || '';
+    if (node.nodeType === 1 && String(node.tagName || '').toUpperCase() === 'SUB') {
+      const subTxt = compact(node.textContent || '');
+      if (/^\d{1,2}$/.test(subTxt)) return toSubscriptDigits(subTxt);
+      return subTxt;
+    }
+    const kids = node.childNodes;
+    if (!kids || !kids.length) return node.textContent || '';
+    let out = '';
+    for (const ch of kids) {
+      out += readSubscriptAwareDomText(ch, depth + 1);
+    }
+    return out;
+  }
+
+  function extractDomRowPrice(row, mcVal = '') {
+    if (!row) return { price: '', priceNum: 0 };
+    const priceEls = row.querySelectorAll?.('[class*="price"], [data-field*="price"], [data-col*="price"]') || [];
+    for (const el of priceEls) {
+      const cls = String(el.className || '');
+      if (/(?:change|pct|percent|mcap|market)/i.test(cls)) continue;
+      const t = compact(readSubscriptAwareDomText(el));
+      if (!t || t.includes('%')) continue;
+      const m = t.match(/\$\s*0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+|\$\s*\d[\d,]*(?:\.\d+)?/);
+      if (m) {
+        const pn = parseUsdPriceNumber(m[0]);
+        if (Number.isFinite(pn) && pn > 0) {
+          return { price: formatCompactPriceUsd(pn), priceNum: pn };
+        }
+      }
+    }
+    const subTxt = compact(readSubscriptAwareDomText(row));
+    const labeled = subTxt.match(/(?:Price|价格|现价)\s*[:：]?\s*(\$\s*0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+|\$\s*\d[\d,]*(?:\.\d+)?)/i)
+      || subTxt.match(/(\$\s*0\.0[₀₁₂₃₄₅₆₇₈₉]+\d+)/);
+    if (labeled) {
+      const pn = parseUsdPriceNumber(labeled[1] || labeled[0]);
+      if (Number.isFinite(pn) && pn > 0) {
+        return { price: formatCompactPriceUsd(pn), priceNum: pn };
+      }
+    }
+    const matches = subTxt.match(/\$\s*\d[\d,]*(?:\.\d+)?(?![KMBT%])/gi) || [];
+    for (const m of matches) {
+      const clean = m.replace(/\s+/g, '');
+      if (mcVal && clean === mcVal) continue;
+      const pn = parseUsdPriceNumber(clean);
+      if (Number.isFinite(pn) && pn > 0 && (pn < 1000 || !mcVal)) {
+        return { price: formatCompactPriceUsd(pn), priceNum: pn };
+      }
+    }
+    return { price: '', priceNum: 0 };
+  }
+
+  const AVE_DOM_CHAIN_ICON_RE = /^(?:solana|sol|bsc|bnb|ethereum|eth|base|tron|trx|arbitrum|arb|polygon|matic|avalanche|avax|sui|ton|optimism|op|xlayer|okb|sonic|berachain|bera|monad|linea|scroll|zksync|blast|mantle|fantom|cronos|opbnb|chain)$/i;
+  const AVE_DOM_LAUNCHPAD_RE = /launchpad|launch[-_]?platform|issue[-_]?platform|lp[-_]?badge|pump|fourmeme|four\.meme|letsbonk|bonk|launchlab|moonshot|believe|bags|boop|clanker|virtuals|zora|sunpump|flap|nadfun|grafun|heaven|jup[-_]?studio|noxa|basemint|torch|apestore|pinksale|mintclub/i;
+
+  function extractDomRowLaunchpad(row, avatarImg = null) {
+    if (!row) return { launchpad: '', launchpadIcon: '' };
+    const attrHost = row.querySelector?.('[data-launchpad], [data-launch-platform], [data-issue-platform]') || row;
+    const rawAttrLp = attrHost?.getAttribute?.('data-launchpad')
+      || attrHost?.getAttribute?.('data-launch-platform')
+      || attrHost?.getAttribute?.('data-issue-platform')
+      || '';
+    let launchpad = normalizeLaunchpadSlug(rawAttrLp, false);
+    let launchpadIcon = '';
+
+    const searchRoot = (avatarImg?.closest?.('[class*="avatar"], [class*="logo"], [class*="icon"]') || avatarImg?.parentElement || row);
+    const imgs = [
+      ...(searchRoot?.querySelectorAll?.('img') || []),
+      ...(row.querySelectorAll?.('[class*="launchpad"] img, [class*="launch-platform"] img, [class*="issue-platform"] img, [class*="lp-badge"] img, [class*="corner"] img') || [])
+    ];
+    const seenImgs = new Set();
+    for (const img of imgs) {
+      if (!img || img === avatarImg || seenImgs.has(img)) continue;
+      seenImgs.add(img);
+      const rawSrc = img.getAttribute?.('src') || img.src || '';
+      const safeSrc = sanitizeLaunchpadIconUrl(rawSrc);
+      const alt = String(img.getAttribute?.('alt') || img.alt || '').trim();
+      const title = String(img.getAttribute?.('title') || img.title || '').trim();
+      const cls = String(img.className || '');
+      const parentCls = String(img.parentElement?.className || '');
+      if (/\/chains?\//i.test(rawSrc) || /\bchain[-_]?(?:icon|logo|badge)\b/i.test(cls + ' ' + parentCls + ' ' + alt)) continue;
+      const fname = rawSrc.match(/\/([^/?#]+?)(?:\.(?:svg|png|webp|jpe?g|gif))?(?:[?#].*)?$/i)?.[1] || '';
+      if (AVE_DOM_CHAIN_ICON_RE.test(fname) || AVE_DOM_CHAIN_ICON_RE.test(alt)) continue;
+      const combined = [rawSrc, alt, title, cls, parentCls].filter(Boolean).join(' ');
+      const inExplicitSlot = Boolean(img.closest?.('[class*="launchpad"], [class*="launch-platform"], [class*="issue-platform"], [class*="lp-badge"], [data-launchpad], [data-launch-platform], [data-issue-platform]'));
+      if (!AVE_DOM_LAUNCHPAD_RE.test(combined) && !inExplicitSlot) continue;
+      if (safeSrc) launchpadIcon = safeSrc;
+      if (!launchpad) {
+        launchpad = normalizeLaunchpadSlug(alt || title || fname, false) || (inExplicitSlot && safeSrc ? 'launchpad' : '');
+      }
+      if (launchpad || launchpadIcon) break;
+    }
+    if (!launchpad && launchpadIcon) {
+      const fname = launchpadIcon.match(/\/([^/?#]+?)\.(?:svg|png|webp|jpe?g|gif)(?:[?#].*)?$/i)?.[1] || '';
+      launchpad = normalizeLaunchpadSlug(fname, false) || 'launchpad';
+    }
+    return { launchpad, launchpadIcon };
+  }
+
   function readAveDomTokenCandidates(doc, chainHint = '') {
     if (!doc) return [];
     const out = [];
@@ -2124,6 +2595,8 @@
       const now = Date.now();
       const mcVal = mcM ? (mcM[1] || mcM[0]).replace(/\s+/g, '') : '';
       const pctVal = pctM ? pctM[1] : '';
+      const { price: priceVal, priceNum: priceNumVal } = extractDomRowPrice(row, mcVal);
+      const { launchpad: lpVal, launchpadIcon: lpIconVal } = extractDomRowLaunchpad(row, img);
       const item = {
         kind: 'token',
         title: rawSym,
@@ -2132,8 +2605,12 @@
         chain: parsed.chain,
         href: parsed.href,
         avatar,
+        ...(lpVal ? { launchpad: lpVal } : {}),
+        ...(lpIconVal ? { launchpadIcon: lpIconVal } : {}),
         mc: mcVal,
         ...(mcVal ? { mcAt: now } : {}),
+        ...(priceVal ? { price: priceVal } : {}),
+        ...(priceNumVal > 0 ? { priceNum: priceNumVal } : {}),
         pct: pctVal,
         pct24h: pctVal,
         ...(pctVal ? { pctAt: now } : {}),
@@ -2146,16 +2623,29 @@
       const prevDom = lastDomHeaderByKey.get(domKey);
       const hasKnownMeta = Boolean(tokenMetaMap.get(parsed.key)?.mc || tokenMetaMap.get(parsed.key)?.pct24h);
       if (!prevDom) {
-        lastDomHeaderByKey.set(domKey, { mc: mcVal, pct24h: pctVal });
-        rememberTokenMeta(item, { forceLive: Boolean(!hasKnownMeta && (mcVal || pctVal)) });
-      } else if ((mcVal && mcVal !== prevDom.mc) || (pctVal && pctVal !== prevDom.pct24h)) {
-        lastDomHeaderByKey.set(domKey, { mc: mcVal || prevDom.mc, pct24h: pctVal || prevDom.pct24h });
+        lastDomHeaderByKey.set(domKey, { mc: mcVal, price: priceVal, pct24h: pctVal, launchpad: lpVal });
+        rememberTokenMeta(item, { forceLive: Boolean(!hasKnownMeta && (mcVal || priceVal || pctVal || lpVal)) });
+      } else if ((mcVal && mcVal !== prevDom.mc) || (priceVal && priceVal !== prevDom.price) || (pctVal && pctVal !== prevDom.pct24h) || (lpVal && lpVal !== prevDom.launchpad)) {
+        lastDomHeaderByKey.set(domKey, {
+          mc: mcVal || prevDom.mc,
+          price: priceVal || prevDom.price,
+          pct24h: pctVal || prevDom.pct24h,
+          launchpad: lpVal || prevDom.launchpad
+        });
         rememberTokenMeta(item, { forceLive: true });
       }
       out.push(applyRememberedTokenMeta(item));
       if (out.length >= 80) break;
     }
     return out;
+  }
+
+  function readAveFavDom(doc, chainHint = '') {
+    return readAveDomTokenCandidates(doc, chainHint);
+  }
+
+  function readAveTrendingDom(doc, chainHint = '') {
+    return readAveDomTokenCandidates(doc, chainHint);
   }
 
   function readAveVirtualTableTrackRows(doc, chainHint = '') {
@@ -2230,8 +2720,8 @@
     const base = feedBaseKey(feedKey);
     const p = typeof location !== 'undefined' ? String(location.pathname || '').toLowerCase() : '';
     if (base === 'recent') return readAveRecent(document, targetChain);
-    if (base === 'trending' && /^\/markets\b/.test(p)) return readAveDomTokenCandidates(document, targetChain);
-    if (base === 'fav' && /^\/watchlist\b/.test(p)) return readAveDomTokenCandidates(document, targetChain);
+    if (base === 'trending' && /^\/markets\b/.test(p)) return readAveTrendingDom(document, targetChain);
+    if (base === 'fav' && /^\/watchlist\b/.test(p)) return readAveFavDom(document, targetChain);
     if (base === 'monitor' && /^\/smart\b/.test(p)) return readAveDomTokenCandidates(document, targetChain);
     if (base === 'track' && /^\/follow\/addr\b/.test(p)) return readAveVirtualTableTrackRows(document, targetChain);
     return [];
@@ -2616,6 +3106,8 @@
       const next = applyRememberedTokenMeta(it);
       if (
         next.mc !== it.mc || next.mcNum !== it.mcNum
+        || next.price !== it.price || next.priceNum !== it.priceNum
+        || next.launchpad !== it.launchpad || next.launchpadIcon !== it.launchpadIcon
         || next.pct !== it.pct || next.pct5m !== it.pct5m
         || next.pct1h !== it.pct1h || next.pct24h !== it.pct24h
         || next.title !== it.title || next.value !== it.value || next.down !== it.down
@@ -2973,8 +3465,13 @@
             else if (t.fdv != null) rec.fdv = t.fdv;
             if (t.current_price_usd != null) rec.current_price_usd = t.current_price_usd;
             else if (t.uprice != null) rec.uprice = t.uprice;
+            else if (t.price_usd != null) rec.price_usd = t.price_usd;
             else if (t.price != null) rec.price = t.price;
             if (t.total_supply != null) rec.total_supply = t.total_supply;
+            for (const lpKey of ['launchpad', 'launch_platform', 'issue_platform', 'platform', 'dex', 'protocol', 'pool_type', 'launchpad_icon', 'launchpadIcon']) {
+              if (t[lpKey] != null && rec[lpKey] == null) rec[lpKey] = t[lpKey];
+              else if (pair?.[lpKey] != null && rec[lpKey] == null) rec[lpKey] = pair[lpKey];
+            }
             const norm = normalizeAveTokenRecord(rec, chain, origin);
             if (norm) {
               preferredApiOrigin = origin;
@@ -3074,6 +3571,477 @@
       return { sides, amtOn, minAmt };
     })());
 
+  const COL_BG_SWATCHES = Object.freeze([
+    { key: 'default', bg: '', preview: '#111114', zh: '默认', en: 'Default' },
+    { key: 'obsidian', bg: '#09090b', preview: '#09090b', zh: '极夜黑', en: 'Obsidian' },
+    { key: 'navy', bg: '#0d1520', preview: '#0d1520', zh: '深海蓝', en: 'Navy' },
+    { key: 'violet', bg: '#161224', preview: '#161224', zh: '暗夜紫', en: 'Violet' },
+    { key: 'emerald', bg: '#0e1a16', preview: '#0e1a16', zh: '墨玉绿', en: 'Emerald' },
+    { key: 'amber', bg: '#1c1510', preview: '#1c1510', zh: '暖焦糖', en: 'Amber' },
+    { key: 'crimson', bg: '#1f1116', preview: '#1f1116', zh: '暗酒红', en: 'Crimson' },
+    { key: 'slate', bg: '#181c24', preview: '#181c24', zh: '石板灰', en: 'Slate' }
+  ]);
+
+  function cleanColBg(raw) {
+    if (typeof globalThis.xxAvePrefs?.cleanBg === 'function') {
+      return globalThis.xxAvePrefs.cleanBg(raw);
+    }
+    if (typeof raw !== 'string') return '';
+    const s = raw.trim();
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : '';
+  }
+
+  function applyColBgToAside(aside, rawBg) {
+    if (!aside) return '';
+    const bg = cleanColBg(rawBg);
+    if (bg) {
+      aside.style?.setProperty?.('--xxav-sb-bg', bg);
+      if (aside.dataset) aside.dataset.customBg = 'true';
+    } else {
+      if (typeof aside.style?.removeProperty === 'function') {
+        aside.style.removeProperty('--xxav-sb-bg');
+      } else if (aside.style) {
+        aside.style.setProperty?.('--xxav-sb-bg', '');
+        delete aside.style['--xxav-sb-bg'];
+      }
+      if (aside.dataset) delete aside.dataset.customBg;
+    }
+    return bg;
+  }
+
+  function syncCfgBgControls(view, cleanBg, zh) {
+    if (!view) return;
+    if (Array.isArray(view.cfgBgSwatches)) {
+      for (const btn of view.cfgBgSwatches) {
+        const swBg = btn.dataset?.xxavBgSwatch || '';
+        btn.setAttribute('aria-pressed', String(cleanBg === swBg));
+      }
+    }
+    if (view.cfgBgPicker) {
+      const targetVal = cleanBg || '#111114';
+      if (String(view.cfgBgPicker.value || '').toLowerCase() !== targetVal) {
+        view.cfgBgPicker.value = targetVal;
+      }
+      const pTitle = zh ? '自定义背景颜色' : 'Custom background color';
+      view.cfgBgPicker.title = pTitle;
+      view.cfgBgPicker.setAttribute('aria-label', pTitle);
+    }
+    if (view.cfgBgHex) {
+      view.cfgBgHex.textContent = cleanBg ? cleanBg.toUpperCase() : (zh ? '默认' : 'Default');
+    }
+    if (view.cfgBgReset) {
+      view.cfgBgReset.textContent = zh ? '重置' : 'Reset';
+      view.cfgBgReset.disabled = !cleanBg;
+    }
+  }
+
+  function applyColBg(view, colId, rawBg) {
+    const nextBg = cleanColBg(rawBg);
+    if (view?.aside) applyColBgToAside(view.aside, nextBg);
+    syncCfgBgControls(view, nextBg, isZh());
+    const curCols = getCols().map(c => (c.id === colId ? { ...c, bg: nextBg } : c));
+    currentOpts = { ...currentOpts, sidebarCols: curCols, cols: curCols };
+    const prefs = globalThis.xxAvePrefs;
+    if (typeof prefs?.setColBg === 'function') {
+      prefs.setColBg(colId, nextBg);
+    } else if (typeof prefs?.updateCol === 'function') {
+      prefs.updateCol(colId, { bg: nextBg });
+    } else if (typeof prefs?.setCols === 'function') {
+      prefs.setCols(curCols);
+    }
+    return nextBg;
+  }
+
+  const CHAIN_UNIT_COLORS = Object.freeze({
+    base: '#4C8DFF',
+    eth: '#8EA2F2', ethereum: '#8EA2F2',
+    arbitrum: '#28A0F0', arb: '#28A0F0',
+    optimism: '#FF4D5E', op: '#FF4D5E',
+    bsc: '#F0B90B', bnb: '#F0B90B',
+    solana: '#B07CFF', sol: '#B07CFF',
+    robinhood: '#CCFF00',
+    abstract: '#2DD881',
+    megaeth: '#FF8FA3',
+    ink: '#9B6BFF',
+    unichain: '#FF4FD8',
+    monad: '#9D8CFF',
+    avalanche: '#E84142', avax: '#E84142',
+    hyperevm: '#97FCE4', hyperliquid: '#97FCE4', hype: '#97FCE4',
+    elysium: '#F5A623',
+    story: '#E2E8F0',
+    plasma: '#4FD1C5',
+    xlayer: '#D7DCE5', okb: '#D7DCE5',
+    tempo: '#7DD3FC',
+    arc: '#60A5FA',
+    stable: '#26A17B',
+    polygon: '#A47CF5', matic: '#A47CF5', pol: '#A47CF5',
+    linea: '#61DFFF',
+    blast: '#FCFC03',
+    sonic: '#FE9A4C',
+    berachain: '#C58B4E', bera: '#C58B4E',
+    tron: '#FF4D4F', trx: '#FF4D4F',
+    sui: '#4DA2FF',
+    ton: '#0098EA',
+    zksync: '#8C8DFC',
+    scroll: '#F4C998',
+    mantle: '#65B3AE', mnt: '#65B3AE'
+  });
+
+  const CHAIN_TITLE_OVERRIDES = Object.freeze({ eth: 'Ethereum', solana: 'Solana' });
+
+  function chainUnitColor(chainRaw) {
+    const raw = String(chainRaw || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (Object.prototype.hasOwnProperty.call(CHAIN_UNIT_COLORS, raw)) return CHAIN_UNIT_COLORS[raw];
+    const norm = normalizeAveChainKey(raw);
+    return (norm && Object.prototype.hasOwnProperty.call(CHAIN_UNIT_COLORS, norm)) ? CHAIN_UNIT_COLORS[norm] : '';
+  }
+
+  const NATIVE_UNIT_SET = new Set(Object.values(AVE_CHAIN_UNITS).map(u => String(u || '').toUpperCase()).filter(Boolean));
+
+  // Renders "<num> <UNIT>" as text + colored unit span; anything else stays plain text.
+  // Always mutates via replaceChildren (never mixing textContent setter + replaceChildren) for fake-DOM compatibility.
+  function setAmountWithUnit(el, text, chainRaw, unitHint = '') {
+    if (!el) return;
+    const str = String(text ?? '');
+    const chain = normalizeAveChainKey(chainRaw || '') || '';
+    const hasChain = Boolean(chain && chain !== 'all' && chain !== 'auto' && chain !== 'unknown');
+    const color = hasChain ? chainUnitColor(chain) : '';
+    const m = hasChain ? /^(.*?\S)\s+([A-Za-z][A-Za-z0-9.]{0,9})$/.exec(str) : null;
+    const unit = m ? m[2].toUpperCase() : '';
+    const hint = String(unitHint || '').toUpperCase();
+    const isNative = Boolean(unit) && (unit === hint || NATIVE_UNIT_SET.has(unit));
+    const sig = isNative ? (str + '|' + chain + '|' + color) : ('plain|' + str);
+    if (el._xxAmtSig === sig) return;
+    el._xxAmtSig = sig;
+    if (typeof el.replaceChildren !== 'function') {
+      el.textContent = str;
+      return;
+    }
+    if (!str) {
+      el.replaceChildren();
+      return;
+    }
+    if (!isNative) {
+      el.replaceChildren(str);
+      return;
+    }
+    const existing = el.children?.length === 1 && el.children[0]?.className === 'xxav-sb-unit' ? el.children[0] : null;
+    const span = existing || document.createElement('span');
+    if (!existing) span.className = 'xxav-sb-unit';
+    span.dataset.chain = chain;
+    span.title = CHAIN_TITLE_OVERRIDES[chain] || AVE_CHAIN_LABELS[chain]?.en || chain;
+    if (color) {
+      span.style?.setProperty?.('--xxav-unit-color', color);
+    } else if (typeof span.style?.removeProperty === 'function') {
+      span.style.removeProperty('--xxav-unit-color');
+    } else if (span.style) {
+      delete span.style['--xxav-unit-color'];
+    }
+    if (typeof span.replaceChildren === 'function') span.replaceChildren(m[2]);
+    else span.textContent = m[2];
+    el.replaceChildren(m[1] + ' ', span);
+  }
+
+  const FONT_MIN_LOCAL = 9;
+  const FONT_MAX_LOCAL = 24;
+  const FONT_FIELDS_LOCAL = Object.freeze({
+    monitor: ['title', 'mc', 'price', 'pct', 'age', 'value'],
+    fav: ['title', 'mc', 'price', 'pct', 'age'],
+    trending: ['title', 'mc', 'price', 'pct', 'age'],
+    recent: ['title', 'mc', 'price', 'pct', 'age'],
+    track: ['maker', 'side', 'amount', 'symbol', 'mc', 'time'],
+    twitter: ['author', 'body', 'meta']
+  });
+  const FONT_DEFAULTS_LOCAL = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
+  const FONT_PRESET_B = FONT_DEFAULTS_LOCAL;
+  const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
+  const FONT_FIELD_LABELS = Object.freeze({
+    title: ['名称', 'Symbol'], mc: ['市值', 'MC'], price: ['价格', 'Price'], pct: ['涨跌', 'Change'],
+    age: ['时间', 'Age'], value: ['流入', 'Inflow'], maker: ['钱包', 'Wallet'], side: ['方向', 'Side'],
+    amount: ['金额', 'Amount'], symbol: ['代币', 'Token'], time: ['时间', 'Time'],
+    author: ['作者', 'Author'], body: ['正文', 'Body'], meta: ['附注', 'Meta']
+  });
+
+  function fontSpec() {
+    const p = globalThis.xxAvePrefs;
+    const fields = (p?.FONT_FIELDS && typeof p.FONT_FIELDS === 'object') ? p.FONT_FIELDS : FONT_FIELDS_LOCAL;
+    const defs = (p?.FONT_DEFAULTS && typeof p.FONT_DEFAULTS === 'object') ? p.FONT_DEFAULTS : FONT_DEFAULTS_LOCAL;
+    const min = Number.isFinite(p?.FONT_MIN) ? p.FONT_MIN : FONT_MIN_LOCAL;
+    const max = Number.isFinite(p?.FONT_MAX) ? p.FONT_MAX : FONT_MAX_LOCAL;
+    return { fields, defs, min, max };
+  }
+
+  function cleanColFonts(raw) {
+    const { fields, min, max } = fontSpec();
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const feed of Object.keys(fields)) {
+      const src = raw[feed];
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      const clean = {};
+      for (const field of fields[feed]) {
+        const v = src[field];
+        if (v === null || v === undefined || v === '') continue;
+        const n = Number(v);
+        if (!Number.isFinite(n)) continue;
+        clean[field] = Math.min(max, Math.max(min, Math.round(n)));
+      }
+      if (Object.keys(clean).length) out[feed] = clean;
+    }
+    return out;
+  }
+
+  const fontFeedForCol = col => {
+    const base = feedBaseKey(col?.active || 'monitor');
+    return Object.prototype.hasOwnProperty.call(fontSpec().fields, base) ? base : 'monitor';
+  };
+
+  function detectColFontPreset(colOrFonts, feed) {
+    const { fields, defs } = fontSpec();
+    const isCol = Boolean(
+      colOrFonts && typeof colOrFonts === 'object' && !Array.isArray(colOrFonts)
+      && (Object.hasOwn(colOrFonts, 'fonts') || Object.hasOwn(colOrFonts, 'active') || Object.hasOwn(colOrFonts, 'tabs') || Object.hasOwn(colOrFonts, 'id'))
+    );
+    const cleaned = cleanColFonts(isCol ? colOrFonts.fonts : colOrFonts);
+    let feedList;
+    if (feed === 'all') {
+      feedList = Object.keys(fields);
+    } else if (typeof feed === 'string' && Object.hasOwn(fields, feed)) {
+      feedList = [feed];
+    } else if (isCol) {
+      const activeFeed = fontFeedForCol(colOrFonts);
+      feedList = Object.hasOwn(fields, activeFeed) ? [activeFeed] : Object.keys(fields);
+    } else {
+      feedList = Object.keys(fields);
+    }
+    if (!feedList.length) return '';
+    let allB = true;
+    let allA = true;
+    for (const f of feedList) {
+      const over = cleaned[f] || {};
+      for (const field of fields[f]) {
+        const eff = Object.hasOwn(over, field) ? over[field] : defs[field];
+        if (eff !== FONT_PRESET_B[field]) allB = false;
+        if (eff !== FONT_PRESET_A[field]) allA = false;
+        if (!allB && !allA) return '';
+      }
+    }
+    return allB ? 'b' : (allA ? 'a' : '');
+  }
+
+  function buildColPresetFonts(presetKey) {
+    if (presetKey !== 'a') return {};
+    const { fields } = fontSpec();
+    const out = {};
+    for (const f of Object.keys(fields)) {
+      const feedMap = {};
+      for (const field of fields[f]) feedMap[field] = FONT_PRESET_A[field];
+      out[f] = feedMap;
+    }
+    return out;
+  }
+
+  function fontScaleForWidth(width) {
+    const w = Number(width);
+    const s = Number.isFinite(w) && w > 0 ? w / 288 : 1;
+    return Math.round(Math.min(1.2, Math.max(0.88, s)) * 1000) / 1000;
+  }
+
+  function applyColFontsToAside(aside, col, width) {
+    if (!aside?.style?.setProperty) return;
+    const { defs } = fontSpec();
+    const feed = fontFeedForCol(col);
+    const over = cleanColFonts(col?.fonts)[feed] || {};
+    for (const field of Object.keys(defs)) {
+      const px = Number.isFinite(over[field]) ? over[field] : defs[field];
+      aside.style.setProperty('--xxav-fs-' + field, px + 'px');
+    }
+    aside.style.setProperty('--xxav-fs-scale', String(fontScaleForWidth(width)));
+    if (aside.dataset) aside.dataset.xxavFontFeed = feed;
+  }
+
+  function syncCfgFontControls(view, col) {
+    if (!view?.cfgFontRows) return;
+    const { defs, min, max } = fontSpec();
+    const feed = fontFeedForCol(col);
+    const over = cleanColFonts(col?.fonts)[feed] || {};
+    for (const [field, r] of Object.entries(view.cfgFontRows)) {
+      const px = Number.isFinite(over[field]) ? over[field] : defs[field];
+      const txt = px + 'px';
+      if (r.val.textContent !== txt) r.val.textContent = txt;
+      r.val.dataset.custom = String(Number.isFinite(over[field]) && over[field] !== defs[field]);
+      r.dec.disabled = px <= min;
+      r.inc.disabled = px >= max;
+    }
+    if (view.cfgFontReset) view.cfgFontReset.disabled = !Object.keys(over).length;
+    if (view.cfgFontPresets) {
+      const activePreset = detectColFontPreset(col, feed);
+      view.cfgFontPresets.a?.setAttribute('aria-pressed', String(activePreset === 'a'));
+      view.cfgFontPresets.b?.setAttribute('aria-pressed', String(activePreset === 'b'));
+    }
+  }
+
+  function applyColFontPresetLocal(view, colId, presetKey) {
+    const key = String(presetKey || '').trim().toLowerCase();
+    if (key !== 'a' && key !== 'b') return;
+    const cur = getCols().find(c => c.id === colId);
+    if (!cur) return;
+    const nextFonts = cleanColFonts(buildColPresetFonts(key));
+    const curCols = getCols().map(c => (c.id === colId ? { ...c, fonts: nextFonts } : c));
+    currentOpts = { ...currentOpts, sidebarCols: curCols, cols: curCols };
+    const nextCol = curCols.find(c => c.id === colId);
+    const targetView = view || colViews.get(colId);
+    if (targetView?.aside && nextCol) {
+      applyColFontsToAside(targetView.aside, nextCol, clampColWidth(nextCol.width, 288));
+    }
+    if (targetView && nextCol) {
+      syncCfgFontControls(targetView, nextCol);
+    }
+    const prefs = globalThis.xxAvePrefs;
+    if (typeof prefs?.applyColFontPreset === 'function') {
+      prefs.applyColFontPreset(colId, key);
+    } else if (typeof prefs?.updateCol === 'function') {
+      prefs.updateCol(colId, { fonts: nextFonts });
+    } else if (typeof prefs?.setCols === 'function') {
+      mutateCol(colId, c => { c.fonts = nextFonts; });
+    }
+  }
+
+  function applyColFont(view, colId, feed, field, px) {
+    const { defs } = fontSpec();
+    const cur = getCols().find(c => c.id === colId);
+    if (!cur) return;
+    const fonts = cleanColFonts(cur.fonts);
+    const feedFonts = { ...(fonts[feed] || {}) };
+    if (field === null) {
+      delete fonts[feed];
+    } else if (px === null || px === undefined || px === defs[field]) {
+      delete feedFonts[field];
+      if (Object.keys(feedFonts).length) fonts[feed] = feedFonts;
+      else delete fonts[feed];
+    } else {
+      feedFonts[field] = px;
+      fonts[feed] = feedFonts;
+    }
+    const nextFonts = cleanColFonts(fonts);
+    const curCols = getCols().map(c => (c.id === colId ? { ...c, fonts: nextFonts } : c));
+    currentOpts = { ...currentOpts, sidebarCols: curCols, cols: curCols };
+    const nextCol = curCols.find(c => c.id === colId);
+    if (view?.aside) applyColFontsToAside(view.aside, nextCol, clampColWidth(nextCol.width, 288));
+    syncCfgFontControls(view, nextCol);
+    const prefs = globalThis.xxAvePrefs;
+    if (field === null && typeof prefs?.resetColFonts === 'function') {
+      prefs.resetColFonts(colId, feed);
+    } else if (field !== null && typeof prefs?.setColFont === 'function') {
+      prefs.setColFont(colId, feed, field, Number.isFinite(nextFonts[feed]?.[field]) ? nextFonts[feed][field] : null);
+    } else if (typeof prefs?.updateCol === 'function') {
+      prefs.updateCol(colId, { fonts: nextFonts });
+    } else if (typeof prefs?.setCols === 'function') {
+      prefs.setCols(curCols);
+    }
+  }
+
+  function buildCfgFontSection(view, col, zh) {
+    const box = view.cfgFontBox;
+    if (!box) return;
+    const { fields, defs, min, max } = fontSpec();
+    const feed = fontFeedForCol(col);
+    const sig = JSON.stringify([feed, zh, fields[feed]]);
+    if (view.cfgFontSig !== sig) {
+      view.cfgFontSig = sig;
+      box.replaceChildren();
+      const head = document.createElement('div');
+      head.className = 'xxav-sb-cfg-font-head';
+      const lbl = document.createElement('span');
+      lbl.className = 'xxav-sb-cfg-font-lbl';
+      const feedMeta = FEEDS[feed];
+      lbl.textContent = (zh ? '字体大小' : 'Font size') + (feedMeta ? ' · ' + (zh ? feedMeta.zh : feedMeta.en) : '');
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'xxav-sb-cfg-font-reset';
+      reset.textContent = zh ? '重置' : 'Reset';
+      reset.addEventListener('click', e => {
+        e.stopPropagation();
+        applyColFont(view, col.id, feed, null, null);
+      });
+      head.append(lbl, reset);
+      const presetRow = document.createElement('div');
+      presetRow.className = 'xxav-sb-cfg-font-presets';
+      presetRow.setAttribute('data-xxav-sb-part', 'cfg-font-presets');
+      presetRow.dataset.xxavSbPart = 'cfg-font-presets';
+      presetRow.setAttribute('role', 'group');
+      presetRow.setAttribute('aria-label', zh ? '字号快速预设' : 'Quick font presets');
+      const mkPresetBtn = (pKey, label, tip) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'xxav-sb-cfg-font-preset';
+        b.setAttribute('data-font-preset', pKey);
+        b.dataset.fontPreset = pKey;
+        b.textContent = label;
+        b.title = tip;
+        b.setAttribute('aria-label', tip);
+        b.setAttribute('aria-pressed', 'false');
+        b.addEventListener('click', e => {
+          e?.stopPropagation?.();
+          applyColFontPresetLocal(view, col.id, pKey);
+        });
+        return b;
+      };
+      const presetA = mkPresetBtn(
+        'a',
+        zh ? '快速设置 A' : 'Preset A',
+        zh ? '快速设置 A · 原生紧凑 (12/11/10px)' : 'Preset A · Native compact (12/11/10px)'
+      );
+      const presetB = mkPresetBtn(
+        'b',
+        zh ? '快速设置 B' : 'Preset B',
+        zh ? '快速设置 B · 默认字号 (13/12/11px)' : 'Preset B · Default (13/12/11px)'
+      );
+      presetRow.append(presetA, presetB);
+      const grid = document.createElement('div');
+      grid.className = 'xxav-sb-cfg-font-grid';
+      const rows = {};
+      for (const field of (fields[feed] || [])) {
+        const row = document.createElement('div');
+        row.className = 'xxav-sb-cfg-font-row';
+        row.dataset.xxavFontField = field;
+        const name = document.createElement('span');
+        name.className = 'xxav-sb-cfg-font-name';
+        const pair = FONT_FIELD_LABELS[field] || [field, field];
+        name.textContent = zh ? pair[0] : pair[1];
+        const mkBtn = (txt, delta) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'xxav-sb-cfg-font-step';
+          b.textContent = txt;
+          b.setAttribute('aria-label', (zh ? pair[0] : pair[1]) + ' ' + (delta > 0 ? '+1px' : '-1px'));
+          b.addEventListener('click', e => {
+            e.stopPropagation();
+            const curCol = getCols().find(c => c.id === col.id) || col;
+            const curPx = cleanColFonts(curCol.fonts)[feed]?.[field] ?? defs[field];
+            const next = Math.min(max, Math.max(min, curPx + delta));
+            if (next !== curPx) applyColFont(view, col.id, feed, field, next);
+          });
+          return b;
+        };
+        const dec = mkBtn('−', -1);
+        const val = document.createElement('span');
+        val.className = 'xxav-sb-cfg-font-val';
+        const inc = mkBtn('+', 1);
+        row.append(name, dec, val, inc);
+        rows[field] = { dec, val, inc };
+        grid.append(row);
+      }
+      view.cfgFontRows = rows;
+      view.cfgFontReset = reset;
+      view.cfgFontPresets = { a: presetA, b: presetB };
+      box.append(head, presetRow, grid);
+    }
+    syncCfgFontControls(view, col);
+  }
+
   const getCols = () => {
     const rawCols = (Array.isArray(currentOpts.sidebarCols) && currentOpts.sidebarCols.length)
       ? currentOpts.sidebarCols
@@ -3089,6 +4057,8 @@
       active: 'monitor',
       collapsed: Boolean(currentOpts.sidebarCollapsed),
       width: 288,
+      bg: '',
+      fonts: {},
       xSub: 'all',
       cfg: false,
       chainFilter: 'auto',
@@ -3158,6 +4128,182 @@
       box.append(i);
     }
     return box;
+  }
+
+  function makeLaunchpadFallbackSvg(slug) {
+    const meta = LAUNCHPAD_META[slug] || { label: slug || 'Launchpad', color: '#64748b', accent: '#ffffff', shape: 'letter' };
+    const svg = makeSvgEl('svg', {
+      viewBox: '0 0 16 16',
+      width: '10',
+      height: '10',
+      'aria-hidden': 'true',
+      class: 'xxav-sb-lp-svg'
+    });
+    svg.append(makeSvgEl('circle', { cx: '8', cy: '8', r: '8', fill: meta.color }));
+    switch (meta.shape) {
+      case 'pill':
+        svg.append(makeSvgEl('rect', { x: '4.4', y: '5.5', width: '7.2', height: '5', rx: '2.5', fill: meta.accent, transform: 'rotate(-35 8 8)' }));
+        svg.append(makeSvgEl('path', { d: 'M8 8 L11 5.6', stroke: meta.color, 'stroke-width': '1.2' }));
+        break;
+      case 'four':
+        svg.append(makeSvgEl('circle', { cx: '6.3', cy: '6.3', r: '1.8', fill: meta.accent }));
+        svg.append(makeSvgEl('circle', { cx: '9.7', cy: '6.3', r: '1.8', fill: meta.accent }));
+        svg.append(makeSvgEl('circle', { cx: '6.3', cy: '9.7', r: '1.8', fill: meta.accent }));
+        svg.append(makeSvgEl('circle', { cx: '9.7', cy: '9.7', r: '1.8', fill: meta.accent }));
+        break;
+      case 'flame':
+        svg.append(makeSvgEl('path', { d: 'M8 3.2 C10.4 5.1 11.4 7.6 10.6 10.2 C10 11.7 8.9 12.4 8 12.4 C6.3 12.4 4.8 11 4.8 9 C4.8 6.8 6.4 5 8 3.2 Z', fill: meta.accent }));
+        break;
+      case 'rocket':
+        svg.append(makeSvgEl('path', { d: 'M8 2.8 L11.4 10.8 L8 9.2 L4.6 10.8 Z', fill: meta.accent }));
+        break;
+      case 'moon':
+        svg.append(makeSvgEl('path', { d: 'M9.8 3.4 A4.6 4.6 0 1 0 12.6 11.4 A3.8 3.8 0 0 1 9.8 3.4 Z', fill: meta.accent }));
+        break;
+      case 'bag':
+        svg.append(makeSvgEl('rect', { x: '4.4', y: '5.6', width: '7.2', height: '6.6', rx: '1.6', fill: meta.accent }));
+        svg.append(makeSvgEl('path', { d: 'M6.2 5.6 V4.5 a1.8 1.8 0 0 1 3.6 0 v1.1', fill: 'none', stroke: meta.accent, 'stroke-width': '1.3' }));
+        break;
+      case 'leaf':
+        svg.append(makeSvgEl('path', { d: 'M12 4 C7.2 4 4.4 6.8 4.4 11.6 C9.2 11.6 12 8.8 12 4 Z', fill: meta.accent }));
+        break;
+      case 'bot':
+        svg.append(makeSvgEl('rect', { x: '4.5', y: '5', width: '7', height: '6', rx: '1.6', fill: meta.accent }));
+        svg.append(makeSvgEl('circle', { cx: '6.6', cy: '7.8', r: '0.8', fill: meta.color }));
+        svg.append(makeSvgEl('circle', { cx: '9.4', cy: '7.8', r: '0.8', fill: meta.color }));
+        break;
+      case 'diamond':
+        svg.append(makeSvgEl('path', { d: 'M8 3.2 L12.6 8 L8 12.8 L3.4 8 Z', fill: meta.accent }));
+        break;
+      case 'bolt':
+        svg.append(makeSvgEl('path', { d: 'M9.2 2.8 L4.8 8.6 H7.8 L6.8 13.2 L11.4 7.2 H8.4 Z', fill: meta.accent }));
+        break;
+      case 'spark':
+        svg.append(makeSvgEl('path', { d: 'M8 3 L9.3 6.7 L13 8 L9.3 9.3 L8 13 L6.7 9.3 L3 8 L6.7 6.7 Z', fill: meta.accent }));
+        break;
+      case 'orb':
+        svg.append(makeSvgEl('circle', { cx: '8', cy: '8', r: '3.6', fill: meta.accent }));
+        break;
+      default: {
+        const ch = (meta.label || slug || 'L').replace(/[^A-Za-z0-9]/g, '').slice(0, 1).toUpperCase() || 'L';
+        const txtNode = makeSvgEl('text', {
+          x: '8',
+          y: '11',
+          'text-anchor': 'middle',
+          fill: meta.accent,
+          'font-size': '8.5',
+          'font-weight': '700',
+          'font-family': 'system-ui, sans-serif'
+        });
+        txtNode.textContent = ch;
+        svg.append(txtNode);
+        break;
+      }
+    }
+    return svg;
+  }
+
+  function makeLaunchpadBadgeNode(launchpad, launchpadIcon) {
+    const cleanIcon = sanitizeLaunchpadIconUrl(launchpadIcon || '');
+    const cleanLp = normalizeLaunchpadSlug(launchpad || '', false)
+      || (cleanIcon ? (normalizeLaunchpadSlug(cleanIcon.match(/\/([^/?#]+?)\.(?:svg|png|webp|jpe?g|gif)(?:[?#].*)?$/i)?.[1] || '', false) || 'launchpad') : '');
+    if (!cleanLp && !cleanIcon) return null;
+    const badge = document.createElement('span');
+    badge.className = 'xxav-sb-lp-badge';
+    if (cleanLp) badge.dataset.launchpad = cleanLp;
+    const title = LAUNCHPAD_META[cleanLp]?.label || cleanLp;
+    if (title) badge.title = title;
+    badge.setAttribute('aria-hidden', 'true');
+    if (cleanIcon) {
+      const img = document.createElement('img');
+      img.src = cleanIcon;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = () => {
+        img.remove();
+        if (cleanLp) badge.append(makeLaunchpadFallbackSvg(cleanLp));
+        else badge.remove();
+      };
+      badge.append(img);
+    } else {
+      badge.append(makeLaunchpadFallbackSvg(cleanLp));
+    }
+    return badge;
+  }
+
+  function syncTokenAvatarBox(avBox, item) {
+    if (!avBox || !item) return avBox;
+    const safeUrl = sanitizeHttpUrl(item.avatar || '');
+    const fallbackChar = Array.from(item.title || '·')[0] || '·';
+    const nextAvKey = safeUrl + '|' + fallbackChar;
+    let inner = avBox.querySelector?.('.xxav-sb-tok-av-inner');
+    if (!inner || avBox.dataset?.avKey !== nextAvKey) {
+      if (avBox.dataset) avBox.dataset.avKey = nextAvKey;
+      const freshInner = makeAvatarBox('xxav-sb-tok-av-inner', safeUrl, item.title);
+      if (inner) {
+        avBox.insertBefore(freshInner, inner);
+        inner.remove();
+      } else {
+        avBox.insertBefore(freshInner, avBox.firstElementChild || null);
+      }
+    }
+    const lp = normalizeLaunchpadSlug(item.launchpad || '', false);
+    const lpIcon = sanitizeLaunchpadIconUrl(item.launchpadIcon || '');
+    const nextLpKey = lp + '|' + lpIcon;
+    if (avBox.dataset?.lpKey !== nextLpKey) {
+      if (avBox.dataset) avBox.dataset.lpKey = nextLpKey;
+      const oldBadge = avBox.querySelector?.('.xxav-sb-lp-badge');
+      if (oldBadge) oldBadge.remove();
+      const nextBadge = makeLaunchpadBadgeNode(lp, lpIcon);
+      if (nextBadge) avBox.append(nextBadge);
+    }
+    return avBox;
+  }
+
+  function makeTokenAvatarBox(item) {
+    const av = document.createElement('span');
+    av.className = 'xxav-sb-tok-av';
+    return syncTokenAvatarBox(av, item);
+  }
+
+  function syncTokenSubRow(subEl, item, liveAge, zh) {
+    if (!subEl || !item) return;
+    const priceText = String(item.price || '').trim()
+      || (Number.isFinite(Number(item.priceNum)) && Number(item.priceNum) > 0 ? formatCompactPriceUsd(Number(item.priceNum)) : '');
+    const mcText = item.mc
+      ? ((zh ? '市值: ' : 'MC: ') + item.mc)
+      : (priceText ? (liveAge || '') : (liveAge || '—'));
+    const leftText = item.strategyGroup
+      ? (mcText ? (mcText + ' · ' + item.strategyGroup) : item.strategyGroup)
+      : mcText;
+
+    let mcEl = subEl.querySelector?.('.xxav-sb-tok-mc') || null;
+    if (leftText) {
+      if (!mcEl) {
+        mcEl = document.createElement('span');
+        mcEl.className = 'xxav-sb-tok-mc';
+        subEl.insertBefore(mcEl, subEl.firstElementChild || null);
+      }
+      if (mcEl.textContent !== leftText) mcEl.textContent = leftText;
+      mcEl.hidden = false;
+    } else if (mcEl) {
+      mcEl.remove();
+    }
+
+    let priceEl = subEl.querySelector?.('.xxav-sb-tok-price') || null;
+    if (priceText) {
+      if (!priceEl) {
+        priceEl = document.createElement('span');
+        priceEl.className = 'xxav-sb-tok-price';
+        subEl.append(priceEl);
+      }
+      if (priceEl.textContent !== priceText) priceEl.textContent = priceText;
+      if (priceEl.title !== priceText) priceEl.title = priceText;
+      priceEl.hidden = false;
+    } else if (priceEl) {
+      priceEl.remove();
+    }
   }
 
   function hashWalletSeed(raw) {
@@ -3350,6 +4496,8 @@
     const cols = getCols().map(c => ({
       ...c,
       tabs: [...c.tabs],
+      bg: cleanColBg(c.bg),
+      fonts: cleanColFonts(c.fonts),
       trFilter: cleanColTrFilter(c.trFilter),
       tokSort: normalizeTokSortSpec(c.tokSort)
     }));
@@ -3380,7 +4528,7 @@
       row.addEventListener('click', e => navigateHref(row._xxItem?.href || item.href, e, row._xxItem || item));
     }
 
-    const av = makeAvatarBox('xxav-sb-tok-av', item.avatar, item.title);
+    const av = makeTokenAvatarBox(item);
     const top = document.createElement('div');
     top.className = 'xxav-sb-tok-top';
     const title = part('span', 'title');
@@ -3402,12 +4550,11 @@
     const val = part('span', 'value');
     val.className = 'xxav-sb-tok-val';
     val.dataset.down = String(Boolean(item.down));
-    val.textContent = hasInflowValue ? rawValue : '';
+    setAmountWithUnit(val, hasInflowValue ? rawValue : '', item.chain);
 
     const sub = part('span', 'sub');
     sub.className = 'xxav-sb-tok-sub';
-    const baseSub = item.mc ? ((zh ? '市值: ' : 'MC: ') + item.mc) : (liveAge || '—');
-    sub.textContent = item.strategyGroup ? (baseSub + ' · ' + item.strategyGroup) : baseSub;
+    syncTokenSubRow(sub, item, liveAge, zh);
 
     const pct = part('span', 'pct');
     pct.className = 'xxav-sb-tok-pct';
@@ -3421,7 +4568,52 @@
     return row;
   }
 
-  function buildMonitorWalletsDom(wallets, _zh, newTab) {
+  function patchTokenLinkNode(row, item, zh, curPath, period = '24h') {
+    if (!row || !item) return false;
+    row._xxItem = item;
+    const hp = normPath(item.href);
+    if (hp) {
+      row.dataset.xxavSbHref = hp;
+      if (hp === curPath) row.setAttribute('data-xxav-sb-current', 'true');
+      else row.removeAttribute('data-xxav-sb-current');
+    }
+    const avEl = row.querySelector?.('.xxav-sb-tok-av');
+    if (avEl) syncTokenAvatarBox(avEl, item);
+    const titleEl = row.querySelector?.('[data-xxav-sb-part="title"]');
+    if (titleEl && item.title && titleEl.textContent !== item.title) {
+      titleEl.textContent = item.title;
+      titleEl.title = item.title;
+    }
+    const rawValue = String(item.value || '').trim();
+    const hasInflowValue = Boolean(rawValue && !rawValue.endsWith('%'));
+    const dispPct = resolveTokenDisplayPct(item, period);
+    const valEl = row.querySelector?.('[data-xxav-sb-part="value"]');
+    if (valEl) {
+      valEl.dataset.down = String(Boolean(item.down));
+      const nextVal = hasInflowValue ? rawValue : '';
+      setAmountWithUnit(valEl, nextVal, item.chain);
+    }
+    const liveAge = resolveItemDisplayAge(item);
+    const ageEl = row.querySelector?.('.xxav-sb-tok-age');
+    if (ageEl && liveAge && ageEl.textContent !== liveAge) ageEl.textContent = liveAge;
+    const subEl = row.querySelector?.('[data-xxav-sb-part="sub"]');
+    if (subEl) {
+      syncTokenSubRow(subEl, item, liveAge, zh);
+    }
+    const pctEl = row.querySelector?.('[data-xxav-sb-part="pct"]');
+    if (pctEl) {
+      pctEl.dataset.period = period;
+      pctEl.dataset.pctDown = String(Boolean(dispPct.down));
+      pctEl.dataset.missing = dispPct.missing ? 'true' : 'false';
+      if (!hasInflowValue) pctEl.dataset.solo = 'true';
+      else delete pctEl.dataset.solo;
+      const nextPct = dispPct.missing ? '--' : (dispPct.text || '');
+      if (pctEl.textContent !== nextPct) pctEl.textContent = nextPct;
+    }
+    return true;
+  }
+
+  function buildMonitorWalletsDom(wallets, _zh, newTab, chain = '') {
     const wBox = document.createElement('div');
     wBox.className = 'xxav-sb-mon-wallets';
     for (const w of wallets.slice(0, 6)) {
@@ -3466,12 +4658,117 @@
         const inf = document.createElement('span');
         inf.className = 'xxav-sb-mon-inflow';
         inf.dataset.down = String(w.inflow.includes('-'));
-        inf.textContent = w.inflow;
+        setAmountWithUnit(inf, w.inflow, chain);
         wRow.append(inf);
       }
       wBox.append(wRow);
     }
     return wBox;
+  }
+
+  function patchTrackCardNode(card, item, zh, curPath) {
+    if (!card || !item) return false;
+    const prev = card._xxItem || {};
+    card._xxItem = item;
+    const resolvedSide = item.side || item.dir || normalizeTrackSide(item);
+    const actionSide = resolveTrackActionKey(item) || resolvedSide;
+    const isDown = resolvedSide === 'sell' || Boolean(item.down);
+    card.dataset.side = resolvedSide;
+    card.dataset.down = String(isDown);
+    const hp = normPath(item.href);
+    if (hp) {
+      card.dataset.xxavSbHref = hp;
+      if (hp === curPath) card.setAttribute('data-xxav-sb-current', 'true');
+      else card.removeAttribute('data-xxav-sb-current');
+    } else {
+      delete card.dataset.xxavSbHref;
+      card.removeAttribute('data-xxav-sb-current');
+    }
+
+    const r1 = card.querySelector?.('.xxav-sb-tr-time');
+    if (r1) {
+      const tEl = r1.querySelector?.('time');
+      const nextTime = item.time || (zh ? '实时' : 'Live');
+      if (tEl && tEl.textContent !== nextTime) tEl.textContent = nextTime;
+      const agoEl = r1.querySelector?.('span');
+      const nextAgo = resolveItemDisplayAge(item);
+      if (agoEl && agoEl.textContent !== nextAgo) agoEl.textContent = nextAgo;
+    }
+
+    const r2 = card.querySelector?.('.xxav-sb-tr-maker');
+    if (r2) {
+      const prevSeed = String(prev.walletAddress || prev.makerHref || prev.maker || '').trim();
+      const avSeed = String(item.walletAddress || item.makerHref || item.maker || '').trim();
+      if ((prev.walletAvatar || '') !== (item.walletAvatar || '') || prevSeed !== avSeed) {
+        const oldAvW = r2.querySelector?.('.xxav-sb-av-wallet');
+        const nextAvW = makeWalletAvatarBox(item.walletAvatar, avSeed);
+        if (oldAvW) {
+          r2.insertBefore(nextAvW, oldAvW);
+          oldAvW.remove();
+        } else {
+          r2.insertBefore(nextAvW, r2.firstElementChild || null);
+        }
+      }
+      const wBtn = r2.querySelector?.('.xxav-sb-wallet-btn');
+      if (wBtn) {
+        wBtn.disabled = !item.makerHref;
+        const wb = wBtn.querySelector?.('b');
+        if (wb) {
+          const nextMaker = item.maker || 'Wallet';
+          if (wb.textContent !== nextMaker) wb.textContent = nextMaker;
+          wb.title = item.walletAddress ? `${nextMaker} (${item.walletAddress})` : nextMaker;
+        }
+      }
+      let pnlEl = r2.querySelector?.('.xxav-sb-tr-pnl');
+      if (item.pnl) {
+        if (!pnlEl) {
+          pnlEl = document.createElement('span');
+          pnlEl.className = 'xxav-sb-tr-pnl';
+          r2.append(pnlEl);
+        }
+        pnlEl.dataset.down = String(Boolean(item.pnlDown));
+        if (pnlEl.textContent !== item.pnl) pnlEl.textContent = item.pnl;
+      } else if (pnlEl) {
+        pnlEl.remove();
+      }
+    }
+
+    const r3 = card.querySelector?.('.xxav-sb-tr-trade');
+    if (r3) {
+      const dot = r3.querySelector?.('.xxav-sb-dot');
+      if (dot) dot.dataset.side = actionSide;
+      const side = r3.querySelector?.('.xxav-sb-side');
+      if (side) {
+        side.dataset.side = actionSide;
+        const nextSideText = item.sideText || '—';
+        if (side.textContent !== nextSideText) side.textContent = nextSideText;
+      }
+      const amtEl = r3.querySelector?.('.xxav-sb-amt');
+      if (amtEl) setAmountWithUnit(amtEl, item.amount || '—', item.chain, item.nativeUnit);
+      const pill = r3.querySelector?.('.xxav-sb-tok-pill');
+      if (pill) {
+        if ((prev.avatar || '') !== (item.avatar || '') || (prev.symbol || '') !== (item.symbol || '')) {
+          const oldAvTok = pill.querySelector?.('.xxav-sb-av-tok');
+          const nextAvTok = makeAvatarBox('xxav-sb-av-tok', item.avatar, item.symbol);
+          if (oldAvTok) {
+            pill.insertBefore(nextAvTok, oldAvTok);
+            oldAvTok.remove();
+          } else {
+            pill.insertBefore(nextAvTok, pill.firstElementChild || null);
+          }
+        }
+        const symEl = pill.querySelector?.('em');
+        const nextSym = item.symbol || 'TOKEN';
+        if (symEl && symEl.textContent !== nextSym) symEl.textContent = nextSym;
+      }
+    }
+
+    const r4 = card.querySelector?.('.xxav-sb-tr-foot');
+    if (r4) {
+      const nextFoot = (item.mc ? ((zh ? '市值 ' : 'MC ') + item.mc) : (item.chain || '').toUpperCase()) || '—';
+      if (r4.textContent !== nextFoot) r4.textContent = nextFoot;
+    }
+    return true;
   }
 
   function buildItemNode(item, zh, newTab, curPath, period = '24h', itemKeyOverride = '') {
@@ -3540,7 +4837,7 @@
       side.textContent = item.sideText || '—';
       const amt = document.createElement('em');
       amt.className = 'xxav-sb-amt';
-      amt.textContent = item.amount || '—';
+      setAmountWithUnit(amt, item.amount || '—', item.chain, item.nativeUnit);
       const pill = document.createElement('span');
       pill.className = 'xxav-sb-tok-pill';
       const avTok = makeAvatarBox('xxav-sb-av-tok', item.avatar, item.symbol);
@@ -3569,7 +4866,7 @@
       const link = buildTokenLinkNode(item, zh, newTab, curPath, period);
       wrap.append(link);
       if (Array.isArray(item.wallets) && item.wallets.length) {
-        wrap.append(buildMonitorWalletsDom(item.wallets, zh, newTab));
+        wrap.append(buildMonitorWalletsDom(item.wallets, zh, newTab, item.chain || parseAveTokenHref(item.href || '').chain || ''));
       }
       return wrap;
     }
@@ -3814,51 +5111,6 @@
       return;
     }
 
-  function patchTokenLinkNode(row, item, zh, curPath, period = '24h') {
-    if (!row || !item) return false;
-    row._xxItem = item;
-    const hp = normPath(item.href);
-    if (hp) {
-      row.dataset.xxavSbHref = hp;
-      if (hp === curPath) row.setAttribute('data-xxav-sb-current', 'true');
-      else row.removeAttribute('data-xxav-sb-current');
-    }
-    const titleEl = row.querySelector?.('[data-xxav-sb-part="title"]');
-    if (titleEl && item.title && titleEl.textContent !== item.title) {
-      titleEl.textContent = item.title;
-      titleEl.title = item.title;
-    }
-    const rawValue = String(item.value || '').trim();
-    const hasInflowValue = Boolean(rawValue && !rawValue.endsWith('%'));
-    const dispPct = resolveTokenDisplayPct(item, period);
-    const valEl = row.querySelector?.('[data-xxav-sb-part="value"]');
-    if (valEl) {
-      valEl.dataset.down = String(Boolean(item.down));
-      const nextVal = hasInflowValue ? rawValue : '';
-      if (valEl.textContent !== nextVal) valEl.textContent = nextVal;
-    }
-    const liveAge = resolveItemDisplayAge(item);
-    const ageEl = row.querySelector?.('.xxav-sb-tok-age');
-    if (ageEl && liveAge && ageEl.textContent !== liveAge) ageEl.textContent = liveAge;
-    const subEl = row.querySelector?.('[data-xxav-sb-part="sub"]');
-    if (subEl) {
-      const baseSub = item.mc ? ((zh ? '市值: ' : 'MC: ') + item.mc) : (liveAge || '—');
-      const nextSub = item.strategyGroup ? (baseSub + ' · ' + item.strategyGroup) : baseSub;
-      if (subEl.textContent !== nextSub) subEl.textContent = nextSub;
-    }
-    const pctEl = row.querySelector?.('[data-xxav-sb-part="pct"]');
-    if (pctEl) {
-      pctEl.dataset.period = period;
-      pctEl.dataset.pctDown = String(Boolean(dispPct.down));
-      pctEl.dataset.missing = dispPct.missing ? 'true' : 'false';
-      if (!hasInflowValue) pctEl.dataset.solo = 'true';
-      else delete pctEl.dataset.solo;
-      const nextPct = dispPct.missing ? '--' : (dispPct.text || '');
-      if (pctEl.textContent !== nextPct) pctEl.textContent = nextPct;
-    }
-    return true;
-  }
-
     if (!view.rowMap) view.rowMap = new Map();
     if (scopeChanged) view.rowMap.clear();
     const newKeySet = (!scopeChanged && isStream && Array.isArray(newKeys) && newKeys.length) ? new Set(newKeys) : null;
@@ -3875,8 +5127,10 @@
       seenKeys.set(baseKey, dupCount + 1);
       const rowKey = dupCount === 0 ? baseKey : (baseKey + '#' + dupCount);
       const itemSig = JSON.stringify([
-        item.kind, item.title, item.mc, item.pct5m, item.pct1h, item.pct24h, item.pct, item.value, item.down,
+        item.kind, item.title, item.avatar, item.launchpad, item.launchpadIcon,
+        item.mc, item.price, item.priceNum, item.pct5m, item.pct1h, item.pct24h, item.pct, item.value, item.down,
         item.symbol, item.amount, item.sideText, item.maker, item.walletAvatar, item.walletAddress, item.makerHref,
+        item.chain, item.nativeUnit,
         item.body, item.wallets, zh, newTab, displayPeriod
       ]);
       const prevEntry = view.rowMap.get(rowKey);
@@ -3893,12 +5147,26 @@
         } else if ((item.kind === 'token' || !item.kind) && prevEntry.node.dataset?.xxavSbKind === 'token') {
           node = prevEntry.node;
           patchTokenLinkNode(node, item, zh, curPath, displayPeriod);
+        } else if (item.kind === 'track' && prevEntry.node.dataset?.xxavSbKind === 'track') {
+          node = prevEntry.node;
+          patchTrackCardNode(node, item, zh, curPath);
         } else if (item.kind === 'monitor' && prevEntry.node.dataset?.xxavSbKind === 'monitor'
           && JSON.stringify(prevEntry.node._xxItem?.wallets || []) === JSON.stringify(item.wallets || [])) {
           node = prevEntry.node;
+          const prevChain = prevEntry.node._xxItem?.chain || parseAveTokenHref(prevEntry.node._xxItem?.href || '').chain || '';
+          const nextChain = item.chain || parseAveTokenHref(item.href || '').chain || '';
           node._xxItem = item;
           const linkEl = node.querySelector?.('a[data-xxav-sb-kind="token"]');
           if (linkEl) patchTokenLinkNode(linkEl, item, zh, curPath, displayPeriod);
+          if (prevChain !== nextChain && Array.isArray(item.wallets) && item.wallets.length) {
+            const infEls = node.querySelectorAll?.('.xxav-sb-mon-inflow') || [];
+            let idx = 0;
+            for (const w of item.wallets.slice(0, 6)) {
+              if (!w || typeof w !== 'object' || !w.inflow) continue;
+              if (infEls[idx]) setAmountWithUnit(infEls[idx], w.inflow, nextChain);
+              idx++;
+            }
+          }
         }
       }
       if (!node) {
@@ -3955,6 +5223,7 @@
       const onMove = ev => {
         latestW = clampColWidth(startW + (ev.clientX - startX), startW);
         view.aside.style.setProperty('--xxav-sb-w', latestW + 'px');
+        view.aside.style.setProperty('--xxav-fs-scale', String(fontScaleForWidth(latestW)));
       };
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
@@ -4402,6 +5671,8 @@
     const zh = isZh();
     const collapsed = Boolean(col.collapsed);
     const width = clampColWidth(col.width, 288);
+    const cleanBg = applyColBgToAside(view.aside, col.bg);
+    applyColFontsToAside(view.aside, col, width);
     view.aside.dataset.xxavSbCollapsed = String(collapsed);
     if (view.aside.dataset.xxavSbResizing !== 'true') {
       view.aside.style.setProperty('--xxav-sb-w', width + 'px');
@@ -4605,8 +5876,75 @@
         doneBtn.textContent = zh ? '完成' : 'Done';
         doneBtn.addEventListener('click', () => mutateCol(col.id, c => { c.cfg = false; }));
         widthRow.append(wLabel, widthSeg, pxBadge, doneBtn);
-        view.configBox.append(titleRow, checks, widthRow);
+
+        const bgRow = document.createElement('div');
+        bgRow.className = 'xxav-sb-cfg-bg';
+        bgRow.dataset.xxavSbPart = 'cfg-bg';
+        const bgLabel = document.createElement('span');
+        bgLabel.className = 'xxav-sb-cfg-bg-lbl';
+        bgLabel.textContent = zh ? '背景：' : 'Bg:';
+        const swatchWrap = document.createElement('div');
+        swatchWrap.className = 'xxav-sb-cfg-bg-swatches';
+        swatchWrap.setAttribute('role', 'group');
+        const swatches = [];
+        for (const sw of COL_BG_SWATCHES) {
+          const swBtn = document.createElement('button');
+          swBtn.type = 'button';
+          swBtn.className = 'xxav-sb-cfg-bg-swatch';
+          swBtn.dataset.xxavBgSwatch = sw.bg;
+          swBtn.title = zh ? sw.zh : sw.en;
+          swBtn.setAttribute('aria-label', swBtn.title);
+          swBtn.setAttribute('aria-pressed', String(cleanBg === sw.bg));
+          swBtn.style.background = sw.preview;
+          swBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            applyColBg(view, col.id, sw.bg);
+          });
+          swatches.push(swBtn);
+          swatchWrap.append(swBtn);
+        }
+        const picker = document.createElement('input');
+        picker.type = 'color';
+        picker.className = 'xxav-sb-cfg-bg-picker';
+        picker.dataset.xxavBgPicker = col.id;
+        picker.value = cleanBg || '#111114';
+        picker.title = zh ? '自定义背景颜色' : 'Custom background color';
+        picker.setAttribute('aria-label', picker.title);
+        picker.addEventListener('click', e => e.stopPropagation());
+        picker.addEventListener('input', e => {
+          e.stopPropagation();
+          applyColBg(view, col.id, picker.value);
+        });
+        picker.addEventListener('change', e => {
+          e.stopPropagation();
+          applyColBg(view, col.id, picker.value);
+        });
+        const hexLbl = document.createElement('span');
+        hexLbl.className = 'xxav-sb-cfg-bg-hex';
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'xxav-sb-cfg-bg-reset';
+        resetBtn.dataset.xxavBgReset = col.id;
+        resetBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          applyColBg(view, col.id, '');
+        });
+        bgRow.append(bgLabel, swatchWrap, picker, hexLbl, resetBtn);
+        view.cfgBgSwatches = swatches;
+        view.cfgBgPicker = picker;
+        view.cfgBgHex = hexLbl;
+        view.cfgBgReset = resetBtn;
+
+        const fontBox = document.createElement('div');
+        fontBox.className = 'xxav-sb-cfg-font';
+        fontBox.dataset.xxavSbPart = 'cfg-font';
+        view.cfgFontBox = fontBox;
+        view.cfgFontSig = '';
+
+        view.configBox.append(titleRow, checks, widthRow, bgRow, fontBox);
       }
+      syncCfgBgControls(view, cleanBg, zh);
+      buildCfgFontSection(view, col, zh);
     }
 
     const isTrackActive = !collapsed && col.active === 'track';
@@ -5588,6 +6926,25 @@
     OWN_MUT_SEL,
     isOwnMutRecord,
     clampColWidth,
+    COL_BG_SWATCHES,
+    cleanColBg,
+    CHAIN_UNIT_COLORS,
+    chainUnitColor,
+    setAmountWithUnit,
+    FONT_MIN: FONT_MIN_LOCAL,
+    FONT_MAX: FONT_MAX_LOCAL,
+    FONT_FIELDS: FONT_FIELDS_LOCAL,
+    FONT_DEFAULTS: FONT_DEFAULTS_LOCAL,
+    FONT_PRESET_A,
+    FONT_PRESET_B,
+    FONT_PRESETS,
+    cleanColFonts,
+    detectColFontPreset,
+    applyColFontPresetLocal,
+    fontScaleForWidth,
+    applyColFontsToAside,
+    normalizeLaunchpadSlug,
+    resolveAveLaunchpadFromRecord,
     normalizeAveChainKey,
     canonicalAveChain,
     parseAveTokenHref,
@@ -5604,6 +6961,8 @@
     parsePctValue,
     formatPctValue,
     formatCompactUsd,
+    formatCompactPriceUsd,
+    parseUsdPriceNumber,
     formatAgeFromTimestamp,
     parseAveTimestampMs,
     resolveItemDisplayAge,
@@ -5626,7 +6985,12 @@
     readAveTokenHistoryBar,
     readAveRecent,
     readAveDomTokenCandidates,
+    readAveFavDom,
+    readAveTrendingDom,
     readAveVirtualTableTrackRows,
+    buildTokenLinkNode,
+    patchTokenLinkNode,
+    patchTrackCardNode,
     getStreamItemKey,
     mergeStreamItems,
     appendUniqueTokenItems,

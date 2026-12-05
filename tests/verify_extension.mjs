@@ -51,12 +51,12 @@ check('node --check passes on all 28 JS files', () => {
   }
 });
 
-// 1. Manifest v1.4.2, strict 4-site content_scripts separation & referenced file completeness
-check('manifest.json v1.4.2, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
+// 1. Manifest v1.4.3, strict 4-site content_scripts separation & referenced file completeness
+check('manifest.json v1.4.3, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
   const m = JSON.parse(raw);
-  assert.equal(m.version, '1.4.2');
-  assert.ok(String(m.action?.default_title || '').includes('1.4.2'), 'default_title should include 1.4.2');
+  assert.equal(m.version, '1.4.3');
+  assert.ok(String(m.action?.default_title || '').includes('1.4.3'), 'default_title should include 1.4.3');
   assert.ok(m.action?.default_popup);
   assert.deepEqual(m.permissions, ['storage'], 'permissions must strictly be ["storage"]');
   assert.equal(m.host_permissions, undefined, 'manifest must not declare host_permissions');
@@ -225,7 +225,10 @@ check('All CSS files have balanced { } braces, closed comments, zero html.dark[ 
   }
 
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui.js'), 'utf8');
-  assert.ok(uiSrc.includes("'1.4.2'"), 'ui.js fallback version should be 1.4.2');
+  assert.ok(uiSrc.includes("'1.4.3'"), 'ui.js fallback version should be 1.4.3');
+  for (const vFile of ['popup.js', 'debot.js', 'basedbot.js', 'ave.js']) {
+    assert.ok(readText(vFile).includes("'1.4.3'"), `${vFile} fallback version should be 1.4.3`);
+  }
   assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(uiSrc), 'ui.js should contain Liquid Glass backdrop-filter');
 });
 
@@ -1775,7 +1778,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
     navigator: { language: 'zh-CN' },
     document: popDoc,
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.2' }) },
+      runtime: { getManifest: () => ({ version: '1.4.3' }) },
       storage: {
         local: {
           async get(keys) {
@@ -1810,7 +1813,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), popCtx);
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8'), popCtx);
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(domById.get('version').textContent, 'v1.4.2');
+  assert.equal(domById.get('version').textContent, 'v1.4.3');
   assert.equal(domById.get('site-gmgn').getAttribute('aria-selected'), 'true');
   const gmgnAddBtn = domById.get('addCol');
   assert.ok(gmgnAddBtn, 'GMGN popup tab must render + Add column button');
@@ -9787,7 +9790,7 @@ await checkAsync('Parity audit regressions: 6-col/8-col row classifiers, non-tok
   const popCtx = {
     navigator: { language: 'en-US' },
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.2' }) },
+      runtime: { getManifest: () => ({ version: '1.4.3' }) },
       storage: {
         local: {
           get: async keys => {
@@ -10594,7 +10597,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
       env.ctx.setInterval = () => 1;
       env.ctx.clearInterval = () => {};
-      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.2' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
+      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
       if (scriptFile === 'ui.js') {
         env.htmlEl.classList.add('dark');
         env.ctx.xxPrefs = { parts: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'], defaults: { forceDark: false, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false }, mode: () => {}, part: () => {}, opt: () => {}, lang: () => {}, reset: () => {}, addCol: () => {} };
@@ -10649,7 +10652,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       const popCtx55 = {
         navigator: { platform, language: 'zh-CN' },
         chrome: {
-          runtime: { getManifest: () => ({ version: '1.4.2' }) },
+          runtime: { getManifest: () => ({ version: '1.4.3' }) },
           storage: {
             local: {
               get: async keys => { const out = {}; for (const k of keys) if (k in popStore55) out[k] = popStore55[k]; return out; },
@@ -14234,7 +14237,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     ave_sidebarColsTs: 1000
   };
   popEnv.ctx.chrome = makeChromeStore(popStore);
-  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.2' }) };
+  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.3' }) };
   vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -14315,7 +14318,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
     env.ctx.setInterval = () => 1;
     env.ctx.clearInterval = () => {};
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.2' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -15290,7 +15293,7 @@ await checkAsync('72. Cross-platform tap, mutation, empty-cache clear, remark re
   }
 });
 
-// 73. BasedBot 推特 → 关注 (xSub === 'mine' / twitter_mine) zero-fallthrough, strict isolation & stale cache purge
+// 73. BasedBot 推特 → 关注 (xSub === 'mine' / twitter_mine) native X Tracker source, zero-fallthrough, strict isolation & stale cache purge
 await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM isolation & stale cache purge', async () => {
   const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
   const makeStorage = () => {
@@ -15305,7 +15308,7 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     };
   };
 
-  // (a) basedbot-tap.js security invariants, /api/x-tracker/ HTTP capture & Worker socials/posts/tweets pass-through
+  // (a) basedbot-tap.js security invariants, /api/x-tracker/ reqUsernames capture, /api/v1/social-copytrading/ & Worker pass-through
   {
     const bbTapSrc = readText('basedbot-tap.js');
     assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b|\bsessionStorage\b|postMessage\([^)]*['"]\*['"]/.test(bbTapSrc), false, 'basedbot-tap.js has zero header/cookie/storage/wildcard-origin violations');
@@ -15316,9 +15319,17 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
       _emit(data) { for (const fn of this._ls) fn({ data }); }
     }
     const loc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/trackers' };
-    const fakeFetch = async () => ({
+    const fakeFetch = async url => ({
       ok: true, status: 200,
-      clone() { return { text: async () => JSON.stringify({ posts: [{ id: 'xt1', author: { handle: 'Followed73' }, text: 'X tracker post' }] }) }; }
+      clone() {
+        return {
+          text: async () => url.includes('/social-copytrading/me')
+            ? JSON.stringify([{ arobase: 'lanaaielsa', name: 'lana', type: 'X' }, { arobase: 'zorauser', name: 'z', type: 'zora' }])
+            : (url.includes('verified-handles')
+              ? JSON.stringify({ data: { verified: ['lanaaielsa'], unseen: [] } })
+              : JSON.stringify({ data: [{ id: 'xt1', author: { username: 'lanaaielsa', displayName: 'lana', avatarUrl: 'https://pbs.twimg.com/a.jpg' }, text: 'X tracker post', createdAt: '2026-12-01 14:15:47+00' }] }))
+        };
+      }
     });
     const win = { location: loc, frameElement: null, fetch: fakeFetch, Worker: FakeWorker };
     win.top = win;
@@ -15327,20 +15338,29 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     tapCtx.globalThis = tapCtx;
     vm.runInNewContext(bbTapSrc, tapCtx);
 
-    await tapCtx.fetch('https://basedbot.app/api/x-tracker/handles', { method: 'POST', body: '{}' });
-    await tick(5);
-    assert.equal(posted.length, 1, 'basedbot-tap.js captures POST /api/x-tracker/ as read-post');
-    assert.equal(posted[0].msg.path, '/api/x-tracker/handles');
-    assert.equal(posted[0].msg.transport, undefined);
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/tweets', { method: 'POST', body: JSON.stringify({ limit: 50, usernames: ['lanaaielsa'] }) });
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/verified-handles', { method: 'POST', body: JSON.stringify({ usernames: ['lanaaielsa'] }) });
+    await tapCtx.fetch('https://api.basedbot.app/api/v1/social-copytrading/me', { method: 'GET' });
+    await tapCtx.fetch('https://api.basedbot.app/api/v1/social-copytrading/follow', { method: 'POST', body: JSON.stringify({ username: 'lanaaielsa', tracker_only: true }) });
+    await tick(10);
+    assert.equal(posted.length, 4, 'basedbot-tap.js captures x-tracker tweets, verified-handles, social-copytrading/me, and follow mutation');
+    assert.equal(posted[0].msg.path, '/api/x-tracker/tweets');
+    assert.deepEqual(Array.from(posted[0].msg.reqUsernames || []), ['lanaaielsa']);
     assert.notEqual(posted[0].msg.event, 'mutation');
+    assert.equal(posted[1].msg.path, '/api/x-tracker/verified-handles');
+    assert.deepEqual(Array.from(posted[1].msg.reqUsernames || []), ['lanaaielsa']);
+    assert.equal(posted[2].msg.path, '/api/v1/social-copytrading/me');
+    assert.notEqual(posted[2].msg.event, 'mutation');
+    assert.equal(posted[3].msg.path, '/api/v1/social-copytrading/follow');
+    assert.equal(posted[3].msg.event, 'mutation');
 
     const wk = new tapCtx.Worker('https://basedbot.app/ws-worker.js');
-    wk._emit({ socials: ['@Followed73'], posts: [{ id: 'w1', author: { handle: 'Followed73' }, text: 'worker post' }] });
-    assert.equal(posted.length, 2, 'basedbot-tap.js passes Worker objects carrying socials/posts without init handshake');
-    assert.equal(posted[1].msg.transport, 'ws');
+    wk._emit({ socials: ['@lanaaielsa'], posts: [{ id: 'w1', author: { handle: 'lanaaielsa' }, text: 'worker post' }] });
+    assert.equal(posted.length, 5, 'basedbot-tap.js passes Worker objects carrying socials/posts without init handshake');
+    assert.equal(posted[4].msg.transport, 'ws');
   }
 
-  // (b) Boot cache sanitization + xSub === 'mine' zero-fallthrough + WS/HTTP/DOM isolation + render purge
+  // (b) Boot cache purge (including legacy followedSource:'wallets'), sc:xtracker:data + /api/x-tracker/tweets + /social-copytrading/me
   {
     const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
       pathname: '/trackers',
@@ -15355,15 +15375,17 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     ctx.window.localStorage = ctx.localStorage;
     ctx.window.sessionStorage = ctx.sessionStorage;
 
-    // Seed polluted warm/session caches simulating older global tweets stuck in twitter_mine
+    // Seed polluted warm/session caches simulating older Fomo wallet tweets stuck in twitter_mine
     const pollutedMine = [{
       kind: 'twitter',
-      id: 'tw:polluted-global-73',
-      author: 'Stranger',
-      handle: '@Stranger73',
-      body: 'Global tweet leaked into mine',
-      tweetUrl: 'https://x.com/Stranger73/status/1',
-      tsMs: 1700000000000
+      id: 'tw:polluted-wallet-73',
+      author: 'bystevenr',
+      handle: '@bystevenr',
+      body: 'Clav pushing bitcope',
+      tweetUrl: 'https://x.com/bystevenr/status/1',
+      tsMs: 1700000000000,
+      mineVerified: true,
+      followedSource: 'wallets'
     }];
     const validAll = [{
       kind: 'twitter',
@@ -15384,27 +15406,35 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     }));
 
     const fetchLog = [];
-    let walletsMode = 'empty'; // 'empty' | 'fail' | 'ok'
-    ctx.fetch = async url => {
+    let xTweetsMode = 'ok'; // 'ok' | 'empty' | 'fail'
+    ctx.fetch = async (url, init) => {
       const u = String(url || '');
-      fetchLog.push(u);
-      if (u.includes('/api/social-posts/wallets')) {
-        if (walletsMode === 'fail') return { ok: false, status: 500, json: async () => ({ error: 'boom' }) };
-        if (walletsMode === 'empty') return { ok: true, status: 200, json: async () => ({ platform: 'fomo', items: [] }) };
+      const bodyStr = String(init?.body || '');
+      fetchLog.push({ url: u, body: bodyStr });
+      if (u.includes('/api/x-tracker/tweets')) {
+        if (xTweetsMode === 'fail') return { ok: false, status: 500, json: async () => ({ error: 'boom' }) };
+        if (xTweetsMode === 'empty') return { ok: true, status: 200, json: async () => ({ data: [] }) };
         return {
           ok: true, status: 200,
           json: async () => ({
-            platform: 'fomo',
-            items: [{ id: 'wal-73', platform: 'fomo', text: 'Wallet tracked post', postedAt: '2026-12-05T07:00:00Z', author: { handle: 'WalletAlpha73', displayName: 'WalletAlpha' } }]
-          })
-        };
-      }
-      if (u.includes('/api/social-posts/feed')) {
-        return {
-          ok: true, status: 200,
-          json: async () => ({
-            platform: 'fomo',
-            items: [{ id: 'feed-leak-73', platform: 'fomo', text: 'Global fomo feed tweet', postedAt: '2026-12-05T07:01:00Z', author: { handle: 'Stranger73', displayName: 'Stranger' } }]
+            data: [
+              {
+                id: '2127768627143491695',
+                text: '@niuniu255431 洗发水好用',
+                createdAt: '2026-12-01 14:15:47+00',
+                tweetUrl: 'https://x.com/lanaaielsa/status/2127768627143491695',
+                isReply: true,
+                author: { username: 'lanaaielsa', displayName: 'lana', avatarUrl: 'https://pbs.twimg.com/lana.jpg', verified: true },
+                replyTo: { username: 'niuniu255431', images: ['https://pbs.twimg.com/media/HYdJAMw.jpg'] },
+                tokenMentions: [{ address: '5qaP7oKUqKffwwo5DaEqDoTtsBLMpdbQTxEkCDaTpump', chainSlug: 'sol', symbol: 'Max', iconUrl: 'https://cdn.dexscreener.com/max.png' }]
+              },
+              {
+                id: 'stranger-leaked-73',
+                text: 'Unfollowed tweet inside api response',
+                createdAt: '2026-12-01 15:00:00+00',
+                author: { username: 'bystevenr', displayName: 'bystevenr', avatarUrl: 'https://pbs.twimg.com/bystevenr.jpg' }
+              }
+            ]
           })
         };
       }
@@ -15418,51 +15448,97 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
     const bh = ctx.xxBasedbotSidebarHelpers;
 
-    // Polluted twitter_mine cache must be purged at boot, while twitter_all remains intact
-    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'Boot sanitization purges polluted unfollowed items from twitter_mine');
+    // 1) Polluted Fomo wallets cache purged at boot even if tracked wallets exist in localStorage
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{ address: 'SoWal73', label: 'W73' }]));
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'Boot sanitization purges Fomo wallets items from twitter_mine');
     assert.equal((bh.getCache('all', 'twitter_all') || []).length, 1, 'Boot sanitization preserves twitter_all cache');
 
     doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
     const mineCols = [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'mine', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
 
-    // 1) Empty followed list -> zero fetch to /api/social-posts/feed & honest empty state
+    // 2) Empty X followed handles -> zero calls to /social-posts/feed or /social-posts/wallets & honest empty state
     ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: mineCols });
     await tick(25);
-    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'xSub=mine with empty followed list must NEVER call /api/social-posts/feed');
-    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'twitter_mine cache stays empty when nothing followed');
+    assert.equal(fetchLog.some(x => x.url.includes('/api/social-posts/feed') || x.url.includes('/api/social-posts/wallets')), false, 'xSub=mine must NEVER call /api/social-posts/feed or /api/social-posts/wallets');
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'twitter_mine cache stays empty when zero X accounts followed');
     assert.ok(/暂无已关注的推特动态/.test(doc.querySelector('.xxbb-sb-empty-text')?.textContent || ''), 'Honest Chinese empty state shown for twitter_mine');
 
-    // Also test direct fetchBasedbotTwitterApi('mine') on empty list, empty wallets API, and failed wallets API
-    const resNoWallets = await bh.fetchBasedbotTwitterApi('mine');
-    assert.equal(resNoWallets.ok, true);
-    assert.equal(resNoWallets.items.length, 0);
-    assert.equal(resNoWallets.confirmedEmpty, true);
-    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'fetchBasedbotTwitterApi("mine") with no wallets must NEVER call /api/social-posts/feed');
+    // 3) Native sessionStorage['sc:xtracker:data'] populates readBasedbotFollowedXHandles + fetchBasedbotTwitterApi('mine')
+    ctx.sessionStorage.setItem('sc:xtracker:data', JSON.stringify({
+      d: {
+        handles: [
+          { id: 'lanaaielsa', username: 'lanaaielsa', displayName: 'lana', type: 'X' },
+          { id: 'zora:foo', username: 'zora_only', type: 'zora' }
+        ],
+        followedTweets: [
+          {
+            id: '2126938224413253926',
+            handle: { id: 'lanaaielsa', username: 'lanaaielsa', displayName: 'lana', avatarUrl: 'https://pbs.twimg.com/lana.jpg' },
+            text: '币安模拟器',
+            createdAt: '2026-11-29 07:16:03+00',
+            tweetUrl: 'https://x.com/lanaaielsa/status/2126938224413253926'
+          }
+        ]
+      }
+    }));
+    const followedFromSc = bh.readBasedbotFollowedXHandles();
+    assert.deepEqual(Array.from(followedFromSc.handles), ['lanaaielsa'], 'Reads X handles from sc:xtracker:data and skips non-X types');
 
-    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{ address: 'SoWal73', label: 'W73' }]));
-    walletsMode = 'empty';
-    const resEmptyApi = await bh.fetchBasedbotTwitterApi('mine');
-    assert.equal(resEmptyApi.ok, true);
-    assert.equal(resEmptyApi.items.length, 0);
-    assert.equal(resEmptyApi.confirmedEmpty, true);
-    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'fetchBasedbotTwitterApi("mine") with empty wallets API must NEVER fall through to /api/social-posts/feed');
+    xTweetsMode = 'ok';
+    const resMine = await bh.fetchBasedbotTwitterApi('mine');
+    assert.equal(resMine.ok, true);
+    assert.equal(resMine.items.length, 1, 'Filters /api/x-tracker/tweets strictly to followed @lanaaielsa');
+    assert.equal(resMine.items[0].handle, '@lanaaielsa');
+    assert.equal(resMine.items[0].author, 'lana');
+    assert.equal(resMine.items[0].tokens[0]?.symbol, 'Max');
+    assert.ok(resMine.items[0].tsMs > 0, 'Parses Postgres-style "+00" timestamp in /api/x-tracker/tweets');
+    const lastXtCall = fetchLog.filter(x => x.url.includes('/api/x-tracker/tweets')).pop();
+    assert.deepEqual(JSON.parse(lastXtCall.body), { limit: 50, usernames: ['lanaaielsa'] }, 'Calls POST /api/x-tracker/tweets with followed usernames');
 
-    walletsMode = 'fail';
-    const resFailApi = await bh.fetchBasedbotTwitterApi('mine');
-    assert.equal(resFailApi.ok, false);
-    assert.equal(resFailApi.items.length, 0);
-    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'fetchBasedbotTwitterApi("mine") with 500 wallets API must NEVER fall through to /api/social-posts/feed');
+    // When /api/x-tracker/tweets fails, falls back to sc:xtracker:data followedTweets (not /social-posts/feed)
+    xTweetsMode = 'fail';
+    const resScFallback = await bh.fetchBasedbotTwitterApi('mine');
+    assert.equal(resScFallback.ok, true);
+    assert.equal(resScFallback.items[0]?.handle, '@lanaaielsa');
+    assert.equal(resScFallback.items[0]?.body, '币安模拟器');
 
-    // 2) Injecting unfollowed item into saveCache('all', 'twitter_mine') is immediately rejected
+    // 4) Injecting Fomo wallets tweet into saveCache or HTTP tap NEVER contaminates twitter_mine
     bh.saveCache('all', 'twitter_mine', pollutedMine);
-    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'saveCache("all", "twitter_mine") rejects unfollowed global tweets');
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'saveCache("all", "twitter_mine") rejects unfollowed Fomo wallet tweets');
 
-    // 3) WS bb:subscribed sets authoritative handles & purges unfollowed items; WS socialRecords isolates twitter_mine vs twitter_all
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/social-posts/wallets', search: '',
+      body: { platform: 'fomo', items: [{ id: 'wal-bystevenr', platform: 'fomo', text: 'Clav pushing bitcope', author: { handle: 'bystevenr', displayName: 'bystevenr' } }] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'HTTP /api/social-posts/wallets tap NEVER populates twitter_mine');
+
+    // 5) GET /api/v1/social-copytrading/me sets authoritative handles & HTTP /api/x-tracker/tweets with reqUsernames populates twitter_mine cleanly
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/v1/social-copytrading/me', search: '',
+      body: [{ arobase: 'lanaaielsa', name: 'lana', type: 'X', tracker_only: true }]
+    }, ctx.window, 'https://api.basedbot.app');
+    assert.deepEqual(Array.from(bh.readBasedbotFollowedXHandles().handles), ['lanaaielsa']);
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/x-tracker/tweets', search: '', reqUsernames: ['lanaaielsa'],
+      body: {
+        data: [
+          { id: 'xt-lana-1', text: '洗发水好用', createdAt: '2026-12-01 14:15:47+00', author: { username: 'lanaaielsa', displayName: 'lana' } },
+          { id: 'xt-other-1', text: 'Should be excluded', createdAt: '2026-12-01 14:15:47+00', author: { username: 'tvmx', displayName: 'TVMX' } }
+        ]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    const mineAfterTap = bh.getCache('all', 'twitter_mine') || [];
+    assert.equal(mineAfterTap.length, 1, 'HTTP /api/x-tracker/tweets with reqUsernames populates twitter_mine strictly with @lanaaielsa');
+    assert.equal(mineAfterTap[0].handle, '@lanaaielsa');
+    assert.equal(bh.getCache('all', 'twitter_all')?.some(x => x.handle === '@lanaaielsa' && x.body === '洗发水好用'), false, 'Followed x-tracker response does not overwrite twitter_all');
+
+    // 6) WS bb:subscribed & SOCIAL_POST isolation + empty handles purge
     bh.handleBasedbotTapMessage({
       __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
       body: { type: 'bb:subscribed', socials: ['@Followed73'], social_all: true }
     }, ctx.window, 'https://basedbot.app');
-    assert.deepEqual(Array.from(bh.readBasedbotFollowedXHandles().handles), ['followed73']);
+    assert.equal(bh.getCache('all', 'twitter_mine'), null, 'Switching authoritative handles purges old @lanaaielsa items');
 
     bh.handleBasedbotTapMessage({
       __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
@@ -15480,7 +15556,6 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     assert.equal(mineAfterWs[0].handle, '@Followed73');
     assert.equal(allAfterWs.some(x => x.handle === '@Stranger73') && allAfterWs.some(x => x.handle === '@Followed73'), true, 'WS socialRecords routes all tweets to twitter_all');
 
-    // Re-subscribing with empty socials: [] must purge previously followed @Followed73 from twitter_mine
     bh.handleBasedbotTapMessage({
       __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
       body: { type: 'bb:subscribed', socials: [], social_all: false }
@@ -15488,7 +15563,7 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     assert.equal(bh.getCache('all', 'twitter_mine'), null, 'Authoritative empty bb:subscribed socials purges stale twitter_mine items');
     assert.ok(/暂无已关注的推特动态/.test(doc.querySelector('.xxbb-sb-empty-text')?.textContent || ''), 'View re-renders honest empty state after purge');
 
-    // Re-follow @Followed73 and verify HTTP /api/social-posts/feed NEVER leaks into twitter_mine even if handle matches
+    // 7) Verify HTTP /api/social-posts/feed NEVER leaks into twitter_mine even if handle matches
     bh.recordFollowedXHandles(['@Followed73'], { replace: true, known: true });
     bh.handleBasedbotTapMessage({
       __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/social-posts/feed', search: '?platform=fomo&limit=40',
@@ -15498,20 +15573,9 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
       }
     }, ctx.window, 'https://basedbot.app');
     assert.equal(bh.getCache('all', 'twitter_mine'), null, 'HTTP /api/social-posts/feed must NEVER leak into twitter_mine');
-    assert.equal((bh.getCache('all', 'twitter_all') || []).some(x => x.id === 'tw:http-feed-73' || x.body === 'Global fomo feed post'), true, 'HTTP /api/social-posts/feed populates twitter_all');
+    assert.equal((bh.getCache('all', 'twitter_all') || []).some(x => x.id === 'http-feed-73' || x.body === 'Global fomo feed post'), true, 'HTTP /api/social-posts/feed populates twitter_all');
 
-    // HTTP /api/social-posts/wallets routes strictly to twitter_mine and NOT twitter_all
-    bh.handleBasedbotTapMessage({
-      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/social-posts/wallets', search: '',
-      body: {
-        platform: 'fomo',
-        items: [{ id: 'http-wal-73', platform: 'fomo', text: 'Wallet-only tweet', postedAt: '2026-12-05T07:07:00Z', author: { handle: 'WalletOnly73', displayName: 'WalletOnly' } }]
-      }
-    }, ctx.window, 'https://basedbot.app');
-    assert.equal((bh.getCache('all', 'twitter_mine') || []).some(x => x.body === 'Wallet-only tweet'), true, 'HTTP /api/social-posts/wallets populates twitter_mine');
-    assert.equal((bh.getCache('all', 'twitter_all') || []).some(x => x.body === 'Wallet-only tweet'), false, 'HTTP /api/social-posts/wallets does not leak into twitter_all');
-
-    // 4) readBasedbotTwitterDom: login gate ignored, strictly gated to twitter_mine, parses real X 追踪器 card
+    // 8) readBasedbotTwitterDom: login gate ignored, strictly gated to twitter_mine, parses real X 追踪器 card
     const xLoginBtn = makeEl('button', { text: '连接' });
     const xHeading = makeEl('h2', { text: 'X 追踪器' });
     const xSub = makeEl('p', { text: '你关注的 X 账号的推文，实时显示在图表旁边。' });
@@ -15531,8 +15595,3775 @@ await checkAsync('73. BasedBot twitter_mine zero-fallthrough, strict WS/HTTP/DOM
     assert.equal(domParsed[0].mineVerified, true);
     assert.equal(domParsed[0].followedSource, 'dom');
 
-    assert.equal(fetchLog.some(u => u.includes('/api/social-posts/feed')), false, 'Throughout entire xSub=mine session /api/social-posts/feed was never called');
+    assert.equal(fetchLog.some(x => x.url.includes('/api/social-posts/feed') || x.url.includes('/api/social-posts/wallets')), false, 'Throughout entire xSub=mine session neither /social-posts/feed nor /social-posts/wallets was called');
     ctx.xxBasedbotSidebarSync(false);
+  }
+});
+
+// 74. BasedBot track wallet-profile click/recycle nav & 4-DEX TradingView minBarSpacing=0.02 zoom-out
+await checkAsync('74. BasedBot track wallet-profile click/recycle nav & 4-DEX TradingView minBarSpacing=0.02 zoom-out', async () => {
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+
+  // (a) BasedBot Track (.xxbb-sb-wallet-btn & .xxbb-sb-av-wallet) click/keydown/recycle navigation
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/TokCurrent74',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    const origCreateElement = doc.createElement;
+    doc.createElement = tag => {
+      const node = origCreateElement(tag);
+      node.replaceWith = (...replacements) => {
+        const parent = node.parentElement;
+        if (!parent) return;
+        const cIdx = parent.children.indexOf(node);
+        const nIdx = parent.childNodes.indexOf(node);
+        const nodes = replacements.map(r => (typeof r === 'string' ? { nodeType: 3, nodeValue: r } : r));
+        for (const r of nodes) {
+          if (r.nodeType === 1) {
+            if (r.parentElement) r.remove();
+            r.parentElement = parent;
+          }
+        }
+        const elemNodes = nodes.filter(r => r.nodeType === 1);
+        if (cIdx >= 0) parent.children.splice(cIdx, 1, ...elemNodes);
+        if (nIdx >= 0) parent.childNodes.splice(nIdx, 1, ...nodes);
+        node.parentElement = null;
+      };
+      return node;
+    };
+
+    const dispatchBubbling = (target, type, extra = {}) => {
+      let stopped = false;
+      let prevented = false;
+      const ev = {
+        type,
+        target,
+        currentTarget: target,
+        button: 0,
+        isTrusted: true,
+        ...extra,
+        stopPropagation() { stopped = true; },
+        preventDefault() { prevented = true; }
+      };
+      let cur = target;
+      while (cur && !stopped) {
+        ev.currentTarget = cur;
+        cur.dispatchEvent(ev);
+        cur = cur.parentElement;
+      }
+      return { stopped, prevented };
+    };
+
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+    ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
+
+    const spaNavCalls = [];
+    const openCalls = [];
+    ctx.window.next = { router: { push: p => spaNavCalls.push(p) } };
+    ctx.window.open = (url, target, features) => openCalls.push({ url, target, features });
+
+    const host = makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 }, makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, host));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    // 1) resolveBasedbotWalletHref validation + warm-cache fallback
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: '/wallet/SoWalSafe1?tab=pnl#top' }), '/wallet/SoWalSafe1?tab=pnl#top', 'Accepts relative /wallet/... path');
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: 'https://basedbot.app/wallet/SoWalSameOrigin' }), '/wallet/SoWalSameOrigin', 'Accepts same-origin /wallet/... URL');
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: 'https://evil.example/wallet/SoWalEvil' }), '', 'Rejects cross-origin wallet URL');
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: 'javascript:alert(1)' }), '', 'Rejects javascript: URI');
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: '//evil.example/wallet/SoWalProtoRel' }), '', 'Rejects protocol-relative // URL');
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: '/token/solana/TokNotWallet' }), '', 'Rejects non-/wallet/ path when walletAddress absent');
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: '', walletAddress: 'SoWalWarmFallback74' }), '/wallet/SoWalWarmFallback74', 'Falls back to walletAddress when makerHref missing');
+    assert.equal(bh.resolveBasedbotWalletHref({ makerHref: 'https://evil.example/wallet/Bad', walletAddress: 'SoWalWarmFallback74' }), '/wallet/SoWalWarmFallback74', 'Falls back to walletAddress when makerHref is unsafe');
+    assert.equal(bh.resolveBasedbotWalletHref(null), '', 'Null item yields empty string');
+
+    // 2) API-parsed Track item + mounted card click/keydown/modifier/newTab navigation
+    const apiParsed = bh.parseBasedbotTrackPayload({
+      data: [{
+        id: 'api-tr-74',
+        chain: 'solana',
+        tokenAddress: 'TokApi74Mint',
+        symbol: 'APITOK',
+        walletAddress: 'SoWalApi74',
+        walletName: 'ApiWhale',
+        side: 'buy',
+        amountNative: 1.5,
+        marketCap: 120000,
+        timestamp: 1733380000000
+      }]
+    }, 'solana');
+    assert.equal(apiParsed.length, 1);
+    assert.equal(apiParsed[0].walletAddress, 'SoWalApi74');
+    assert.equal(apiParsed[0].makerHref, '/wallet/SoWalApi74');
+
+    const trackCols = [{
+      id: 'c1',
+      tabs: ['track'],
+      active: 'track',
+      collapsed: false,
+      width: 320,
+      xSub: 'all',
+      cfg: false,
+      chainFilter: 'all',
+      trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      tokSort: { period: '24h', dir: 'none' }
+    }];
+
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    bh.saveCache('all', 'track', apiParsed);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trackCols, sidebarNewTab: false });
+
+    const apiCard = doc.querySelector('[data-xxbb-sb-kind="track"]');
+    assert.ok(apiCard, 'API Track card mounted');
+    const apiBtn = apiCard.querySelector('.xxbb-sb-wallet-btn');
+    const apiAv = apiCard.querySelector('.xxbb-sb-av-wallet');
+    assert.equal(apiBtn.disabled, false);
+    assert.equal(apiAv.dataset.clickable, 'true');
+    assert.equal(apiAv.getAttribute('role'), 'link');
+
+    const rBtn = dispatchBubbling(apiBtn, 'click');
+    assert.equal(rBtn.stopped, true, 'Clicking .xxbb-sb-wallet-btn calls stopPropagation()');
+    assert.deepEqual(spaNavCalls, ['/wallet/SoWalApi74'], 'Clicking .xxbb-sb-wallet-btn navigates to /wallet/<addr> and NOT /token/...');
+
+    const rAv = dispatchBubbling(apiAv, 'click');
+    assert.equal(rAv.stopped, true, 'Clicking .xxbb-sb-av-wallet calls stopPropagation()');
+    assert.deepEqual(spaNavCalls, ['/wallet/SoWalApi74', '/wallet/SoWalApi74'], 'Clicking .xxbb-sb-av-wallet navigates to /wallet/<addr> and NOT /token/...');
+
+    const tokPill = apiCard.querySelector('.xxbb-sb-tok-pill');
+    const rCard = dispatchBubbling(tokPill, 'click');
+    assert.equal(rCard.stopped, true, 'Card click handler stops propagation inside navigateHref');
+    assert.equal(spaNavCalls[2], '/token/solana/TokApi74Mint', 'Clicking non-wallet card area still navigates to /token/...');
+
+    spaNavCalls.length = 0;
+    const rEnter = dispatchBubbling(apiBtn, 'keydown', { key: 'Enter' });
+    const rSpace = dispatchBubbling(apiBtn, 'keydown', { key: ' ' });
+    assert.equal(rEnter.stopped, true, 'Enter keydown on .xxbb-sb-wallet-btn stops propagation');
+    assert.equal(rSpace.stopped, true, 'Space keydown on .xxbb-sb-wallet-btn stops propagation');
+    assert.deepEqual(spaNavCalls, [], 'Keydown on .xxbb-sb-wallet-btn must NOT trigger card /token/ navigation');
+
+    const rCtrl = dispatchBubbling(apiBtn, 'click', { ctrlKey: true });
+    assert.equal(rCtrl.stopped, true);
+    assert.equal(spaNavCalls.length, 0, 'Modifier click uses window.open instead of SPA nav');
+    assert.equal(openCalls.length, 1);
+    assert.equal(openCalls[0].url, 'https://basedbot.app/wallet/SoWalApi74');
+
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trackCols, sidebarNewTab: true });
+    const rNewTab = dispatchBubbling(apiAv, 'click');
+    assert.equal(rNewTab.stopped, true);
+    assert.equal(spaNavCalls.length, 0, 'sidebarNewTab click on .xxbb-sb-av-wallet uses window.open');
+    assert.equal(openCalls.length, 2);
+    assert.equal(openCalls[1].url, 'https://basedbot.app/wallet/SoWalApi74');
+
+    // 3) DOM-extracted Track item & warm-cached item without makerHref
+    const domWalAddr = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+    const domTokAddr = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
+    const domRow = makeEl(
+      'tr',
+      {},
+      makeEl('td', {}, makeEl('a', { attrs: { href: `/address/${domWalAddr}` }, text: 'DomWhale ' })),
+      makeEl('td', {}, makeEl('span', { text: ' 买入 ' })),
+      makeEl('td', {}, makeEl('span', { text: ' 2.5 SOL ' })),
+      makeEl('td', {}, makeEl('a', { attrs: { href: `/token/solana/${domTokAddr}` }, text: ' DOMTOK ' })),
+      makeEl('td', {}, makeEl('span', { text: ' MC $80K ' }))
+    );
+    host.append(makeEl('table', {}, makeEl('tbody', {}, domRow)));
+    doc.location = { pathname: '/trackers' };
+    const domExtracted = bh.FEEDS.track.read(doc, 'solana');
+    delete doc.location;
+    assert.equal(domExtracted.length, 1, 'FEEDS.track.read extracts native Track DOM row');
+    assert.equal(domExtracted[0].walletAddress, domWalAddr);
+    assert.equal(domExtracted[0].makerHref, `/wallet/${domWalAddr}`);
+
+    spaNavCalls.length = 0;
+    openCalls.length = 0;
+    bh.saveCache('all', 'track', domExtracted);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trackCols, sidebarNewTab: false });
+    const domCard = doc.querySelector('[data-xxbb-sb-kind="track"]');
+    dispatchBubbling(domCard.querySelector('.xxbb-sb-wallet-btn'), 'click');
+    dispatchBubbling(domCard.querySelector('.xxbb-sb-av-wallet'), 'click');
+    assert.deepEqual(spaNavCalls, [`/wallet/${domWalAddr}`, `/wallet/${domWalAddr}`], 'Mounted DOM-extracted Track card navigates to /wallet/<addr> from both remark and avatar');
+
+    spaNavCalls.length = 0;
+    const warmNoHref = [{
+      kind: 'track',
+      id: 'warm-tr-74',
+      chain: 'solana',
+      addr: 'TokWarm74',
+      symbol: 'WARM',
+      href: '/token/solana/TokWarm74',
+      walletAddress: 'SoWalWarm74',
+      makerHref: '',
+      maker: 'WarmWhale',
+      side: 'buy',
+      sideText: '买入',
+      down: false,
+      amount: '1 SOL',
+      mc: '$10K',
+      tsMs: 1733380005000
+    }];
+    bh.saveCache('all', 'track', warmNoHref);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trackCols, sidebarNewTab: false });
+    const warmCard = doc.querySelector('[data-xxbb-sb-kind="track"]');
+    dispatchBubbling(warmCard.querySelector('.xxbb-sb-wallet-btn'), 'click');
+    dispatchBubbling(warmCard.querySelector('.xxbb-sb-av-wallet'), 'click');
+    assert.deepEqual(spaNavCalls, ['/wallet/SoWalWarm74', '/wallet/SoWalWarm74'], 'Warm-cached item missing makerHref falls back to walletAddress on mounted Track controls');
+
+    // 4) Recycling a Track row in place via renderItemsIntoView -> patchTrackCardNode
+    spaNavCalls.length = 0;
+    const baseRecycleItem = {
+      kind: 'track',
+      id: 'recycle-row-74',
+      chain: 'solana',
+      addr: 'TokOld74',
+      symbol: 'OLD74',
+      href: '/token/solana/TokOld74',
+      walletAddress: 'SoWalOld74',
+      makerHref: '/wallet/SoWalOld74',
+      maker: 'OldWhale74',
+      side: 'buy',
+      sideText: '买入',
+      down: false,
+      amount: '1.1 SOL',
+      mc: '$20K',
+      tsMs: 1733380010000
+    };
+    bh.saveCache('all', 'track', [baseRecycleItem]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trackCols, sidebarNewTab: false });
+    const recycledCard = doc.querySelector('[data-xxbb-sb-kind="track"]');
+    const recycledBtn = recycledCard.querySelector('.xxbb-sb-wallet-btn');
+    const recycledAv = recycledCard.querySelector('.xxbb-sb-av-wallet');
+
+    const updatedRecycleItem = {
+      ...baseRecycleItem,
+      addr: 'TokNew74',
+      symbol: 'NEW74',
+      href: '/token/solana/TokNew74',
+      walletAddress: 'SoWalNew74',
+      makerHref: '/wallet/SoWalNew74',
+      maker: 'NewWhale74',
+      side: 'sell',
+      sideText: '卖出',
+      down: true,
+      amount: '3.4 SOL',
+      mc: '$45K'
+    };
+    bh.saveCache('all', 'track', [updatedRecycleItem]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trackCols, sidebarNewTab: false });
+
+    assert.equal(doc.querySelector('[data-xxbb-sb-kind="track"]'), recycledCard, 'renderItemsIntoView recycles Track card DOM node in place via patchTrackCardNode');
+    assert.equal(recycledBtn.querySelector('b').textContent, 'NewWhale74');
+    dispatchBubbling(recycledBtn, 'click');
+    dispatchBubbling(recycledAv, 'click');
+    assert.deepEqual(spaNavCalls, ['/wallet/SoWalNew74', '/wallet/SoWalNew74'], 'Recycled Track row navigates to NEW wallet /wallet/SoWalNew74, never stale old wallet');
+
+    spaNavCalls.length = 0;
+    const clearedWalletItem = { ...updatedRecycleItem, walletAddress: '', makerHref: '', maker: 'Anon' };
+    bh.saveCache('all', 'track', [clearedWalletItem]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trackCols, sidebarNewTab: false });
+    assert.equal(doc.querySelector('[data-xxbb-sb-kind="track"]'), recycledCard);
+    assert.equal(recycledBtn.disabled, true, 'Patched Track row without wallet disables .xxbb-sb-wallet-btn');
+    assert.equal(recycledAv.dataset.clickable, 'false', 'Patched Track row without wallet marks .xxbb-sb-av-wallet non-clickable');
+    assert.equal(recycledAv.getAttribute('role'), null, 'Patched Track row without wallet removes role="link"');
+    dispatchBubbling(recycledAv, 'click');
+    assert.deepEqual(spaNavCalls, ['/token/solana/TokNew74'], 'Clicking non-clickable recycled avatar falls through to token card nav and never navigates to stale /wallet/');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (b) All 4 DEX chart bridges: minBarSpacing=0.02 unlock, defaultDensity, re-unlock, drop restore & basedbot /wallet SPA nav
+  {
+    const runChartZoomCheck = ({ file, hostname, origin, pathname, chartAttr, densityAttr, useFallbackTimeScale = false }) => {
+      const env = createTestDomEnv({ pathname, origin, hostname });
+      env.htmlEl.setAttribute(chartAttr, 'xxyy');
+      env.htmlEl.setAttribute(densityAttr, 'on');
+
+      const propStore = {
+        'paneProperties.background': '#000000',
+        'paneProperties.backgroundType': 'solid',
+        'paneProperties.vertGridProperties.color': '#111111',
+        'paneProperties.horzGridProperties.color': '#111111',
+        'paneProperties.crossHairProperties.color': '#222222',
+        'scalesProperties.fontSize': 12,
+        'scalesProperties.lineColor': '#333333',
+        'scalesProperties.textColor': '#aaaaaa',
+        'mainSeriesProperties.candleStyle.upColor': '#00ff00',
+        'mainSeriesProperties.candleStyle.downColor': '#ff0000',
+        'mainSeriesProperties.candleStyle.borderUpColor': '#00ff00',
+        'mainSeriesProperties.candleStyle.borderDownColor': '#ff0000',
+        'mainSeriesProperties.candleStyle.wickUpColor': '#00ff00',
+        'mainSeriesProperties.candleStyle.wickDownColor': '#ff0000'
+      };
+      const mkProp = k => ({ value: () => propStore[k] });
+      const propTree = {
+        paneProperties: {
+          background: mkProp('paneProperties.background'),
+          backgroundType: mkProp('paneProperties.backgroundType'),
+          vertGridProperties: { color: mkProp('paneProperties.vertGridProperties.color') },
+          horzGridProperties: { color: mkProp('paneProperties.horzGridProperties.color') },
+          crossHairProperties: { color: mkProp('paneProperties.crossHairProperties.color') }
+        },
+        scalesProperties: {
+          fontSize: mkProp('scalesProperties.fontSize'),
+          lineColor: mkProp('scalesProperties.lineColor'),
+          textColor: mkProp('scalesProperties.textColor')
+        },
+        mainSeriesProperties: {
+          candleStyle: {
+            upColor: mkProp('mainSeriesProperties.candleStyle.upColor'),
+            downColor: mkProp('mainSeriesProperties.candleStyle.downColor'),
+            borderUpColor: mkProp('mainSeriesProperties.candleStyle.borderUpColor'),
+            borderDownColor: mkProp('mainSeriesProperties.candleStyle.borderDownColor'),
+            wickUpColor: mkProp('mainSeriesProperties.candleStyle.wickUpColor'),
+            wickDownColor: mkProp('mainSeriesProperties.candleStyle.wickDownColor')
+          }
+        }
+      };
+
+      const internalTs = {
+        _options: { minBarSpacing: 0.5 },
+        _minBarSpacing: 0.5,
+        _barSpacing: 6,
+        _width: 1200,
+        canZoomOut() {
+          return this._barSpacing > this._options.minBarSpacing + 1e-6;
+        },
+        setBarSpacing(val) {
+          const floor = Number.isFinite(this._options.minBarSpacing) ? this._options.minBarSpacing : 0.5;
+          this._barSpacing = Math.max(floor, val);
+        },
+        zoom(delta) {
+          this.setBarSpacing(this._barSpacing * (1 + delta));
+        }
+      };
+      const publicTimeScale = {
+        _timeScale: internalTs,
+        width: () => internalTs._width,
+        barSpacing: () => internalTs._barSpacing,
+        setBarSpacing: v => internalTs.setBarSpacing(v)
+      };
+
+      const api = {
+        properties: () => propTree,
+        applyOverrides: obj => { for (const [k, v] of Object.entries(obj)) propStore[k] = v; },
+        getSeries: () => ({
+          chartStyleProperties: () => ({
+            upColor: propStore['mainSeriesProperties.candleStyle.upColor'],
+            downColor: propStore['mainSeriesProperties.candleStyle.downColor'],
+            borderUpColor: propStore['mainSeriesProperties.candleStyle.borderUpColor'],
+            borderDownColor: propStore['mainSeriesProperties.candleStyle.borderDownColor'],
+            wickUpColor: propStore['mainSeriesProperties.candleStyle.wickUpColor'],
+            wickDownColor: propStore['mainSeriesProperties.candleStyle.wickDownColor']
+          })
+        }),
+        getTimeScale: () => publicTimeScale,
+        getAllStudies: () => [],
+        symbol: () => 'SOL/USDC',
+        resolution: () => '1'
+      };
+
+      const tvHead = [];
+      const tvDoc = {
+        head: { append: n => { n.isConnected = true; tvHead.push(n); } },
+        createElement: () => ({
+          dataset: {},
+          textContent: '',
+          isConnected: false,
+          remove() { this.isConnected = false; }
+        })
+      };
+      const mainSeriesObj = { bars: () => ({ size: () => 50 }) };
+      const chartModel = useFallbackTimeScale
+        ? { mainSeries: () => mainSeriesObj }
+        : { model: () => ({ timeScale: () => internalTs }), mainSeries: () => mainSeriesObj };
+
+      const tvFrame = env.makeEl('iframe', { id: 'tradingview_74', attrs: { title: 'Financial Chart', src: origin + '/tv.html' } });
+      tvFrame.contentDocument = tvDoc;
+      tvFrame.contentWindow = {
+        tradingViewApi: { activeChart: () => api },
+        chartWidget: { model: () => chartModel }
+      };
+      env.bodyEl.append(tvFrame);
+
+      const obsCallbacks = [];
+      const intervalCbs = [];
+      const routerPushes = [];
+      env.ctx.MutationObserver = class {
+        constructor(cb) { obsCallbacks.push(cb); }
+        observe() {}
+        disconnect() {}
+      };
+      env.ctx.navigator = { language: 'zh-CN' };
+      env.ctx.setInterval = cb => { intervalCbs.push(cb); return intervalCbs.length; };
+      env.ctx.clearInterval = () => {};
+      env.ctx.setTimeout = () => 0;
+      env.ctx.clearTimeout = () => {};
+      env.ctx.matchMedia = () => ({ matches: false });
+      if (file === 'basedbot-chart.js') {
+        env.ctx.window.next = { router: { push: p => routerPushes.push(p) } };
+      }
+
+      vm.runInNewContext(readText(file), env.ctx);
+
+      // Tick 1: minBarSpacing unlocked to 0.02, densityReady armed while barSpacing stays 6
+      assert.equal(internalTs._options.minBarSpacing, 0.02, `${file}: unlocks _options.minBarSpacing to 0.02`);
+      assert.equal(internalTs._minBarSpacing, 0.02, `${file}: unlocks _minBarSpacing to 0.02`);
+      assert.equal(publicTimeScale.barSpacing(), 6, `${file}: tick 1 preserves barSpacing=6 for defaultDensity`);
+
+      // Verify zoom-out below 0.5 succeeds (canZoomOut, setBarSpacing(0.05), mouse-wheel zoom)
+      assert.equal(internalTs.canZoomOut(), true, `${file}: canZoomOut() true`);
+      publicTimeScale.setBarSpacing(0.05);
+      assert.equal(publicTimeScale.barSpacing(), 0.05, `${file}: setBarSpacing(0.05) succeeds without clamping at 0.5`);
+      internalTs.zoom(-0.6);
+      assert.ok(publicTimeScale.barSpacing() < 0.05 && publicTimeScale.barSpacing() >= 0.02, `${file}: wheel zoom() goes below 0.05 down to 0.02 floor`);
+
+      // Restore barSpacing=6 before tick 2 so defaultDensity still applies screenshotSpacing
+      internalTs._barSpacing = 6;
+      for (const cb of intervalCbs) cb();
+      assert.ok(publicTimeScale.barSpacing() > 17, `${file}: tick 2 defaultDensity applies screenshotSpacing (>17) from barSpacing=6`);
+
+      // Simulate TradingView resetting minBarSpacing back to 0.5 -> next sync re-applies 0.02
+      internalTs._options.minBarSpacing = 0.5;
+      internalTs._minBarSpacing = 0.5;
+      publicTimeScale.setBarSpacing(0.05);
+      assert.equal(publicTimeScale.barSpacing(), 0.5, `${file}: sanity check clamps at 0.5 while TradingView reset is active`);
+      for (const cb of intervalCbs) cb();
+      assert.equal(internalTs._options.minBarSpacing, 0.02, `${file}: re-applies 0.02 after TradingView reset`);
+      publicTimeScale.setBarSpacing(0.05);
+      assert.equal(publicTimeScale.barSpacing(), 0.05, `${file}: zoom-out to 0.05 works again after re-unlock`);
+
+      // Revert chart styling -> drop() restores origMinBarSpacing (0.5)
+      env.htmlEl.setAttribute(chartAttr, 'original');
+      for (const cb of obsCallbacks) cb([]);
+      assert.equal(internalTs._options.minBarSpacing, 0.5, `${file}: drop() restores _options.minBarSpacing to 0.5`);
+      assert.equal(internalTs._minBarSpacing, 0.5, `${file}: drop() restores _minBarSpacing to 0.5`);
+      publicTimeScale.setBarSpacing(0.05);
+      assert.equal(publicTimeScale.barSpacing(), 0.5, `${file}: post-drop setBarSpacing clamps back to 0.5`);
+
+      // basedbot-chart.js SPA router allows /wallet/<address> paths without blocking non-/token/ routes
+      if (file === 'basedbot-chart.js') {
+        const routed = env.ctx.xxBasedbotChartHelpers.spaNavigateBasedbot('/wallet/SoWalChartRouter74');
+        assert.equal(routed, true, 'basedbot-chart.js spaNavigateBasedbot accepts /wallet/<address>');
+        assert.deepEqual(routerPushes, ['/wallet/SoWalChartRouter74'], 'basedbot-chart.js pushes /wallet/<address> through Next router');
+        assert.equal(env.htmlEl.getAttribute('data-xxbb-spa-nav-ack'), '/wallet/SoWalChartRouter74');
+      }
+    };
+
+    runChartZoomCheck({
+      file: 'basedbot-chart.js',
+      hostname: 'basedbot.app',
+      origin: 'https://basedbot.app',
+      pathname: '/token/solana/So111',
+      chartAttr: 'data-xxyy-basedbot-chart',
+      densityAttr: 'data-xxyy-basedbot-chart-density'
+    });
+    runChartZoomCheck({
+      file: 'basedbot-chart.js',
+      hostname: 'basedbot.app',
+      origin: 'https://basedbot.app',
+      pathname: '/token/solana/So111',
+      chartAttr: 'data-xxyy-basedbot-chart',
+      densityAttr: 'data-xxyy-basedbot-chart-density',
+      useFallbackTimeScale: true
+    });
+    runChartZoomCheck({
+      file: 'debot-chart.js',
+      hostname: 'debot.ai',
+      origin: 'https://debot.ai',
+      pathname: '/token/sol/So111',
+      chartAttr: 'data-xxyy-debot-chart',
+      densityAttr: 'data-xxyy-debot-chart-density'
+    });
+    runChartZoomCheck({
+      file: 'chart.js',
+      hostname: 'gmgn.ai',
+      origin: 'https://gmgn.ai',
+      pathname: '/sol/token/So111',
+      chartAttr: 'data-xxyy-chart',
+      densityAttr: 'data-xxyy-chart-density'
+    });
+    runChartZoomCheck({
+      file: 'ave-chart.js',
+      hostname: 'ave.ai',
+      origin: 'https://ave.ai',
+      pathname: '/token/So111-solana',
+      chartAttr: 'data-xxyy-ave-chart',
+      densityAttr: 'data-xxyy-ave-chart-density'
+    });
+  }
+});
+
+// 75. 4-DEX watchlist/token compact USD prices, subscript formatting, launchpad corner badges & non-launchpad exclusion
+await checkAsync('75. 4-DEX watchlist/token compact USD prices, subscript formatting, launchpad corner badges & non-launchpad exclusion', async () => {
+  const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+
+  // (a) basedbot-tap.js passive read-only capture of /api/registry/factories & zero security violations
+  {
+    const bbTapSrc = readText('basedbot-tap.js');
+    assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b|\bsessionStorage\b|postMessage\([^)]*['"]\*['"]/.test(bbTapSrc), false, 'basedbot-tap.js has zero header/cookie/storage/wildcard-origin violations');
+    const posted = [];
+    const loc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/token/solana/So75' };
+    const fakeFetch = async () => ({
+      ok: true,
+      status: 200,
+      clone() {
+        return {
+          text: async () => JSON.stringify({
+            factories: [{ key: 'PUMP_FUN', name: 'Pump.fun', logo_cdn: 'logos/dex/pumpfun.png' }]
+          })
+        };
+      }
+    });
+    const win = { location: loc, frameElement: null, fetch: fakeFetch };
+    win.top = win;
+    win.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const tapCtx = { window: win, location: loc, fetch: fakeFetch, URL, URLSearchParams, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(bbTapSrc, tapCtx);
+    await tapCtx.fetch('https://api.basedbot.app/api/registry/factories', { method: 'GET' });
+    await tick(10);
+    assert.equal(posted.length, 1, 'basedbot-tap.js captures /api/registry/factories');
+    assert.equal(posted[0].msg.path, '/api/registry/factories');
+    assert.equal(posted[0].targetOrigin, 'https://basedbot.app');
+  }
+
+  // (b) CSS invariants across all 4 sidebars: overflow:visible outer avatar, 13x13 circular launchpad badge with --xx*-bg border, and tok-price selector
+  for (const spec of [
+    { file: 'sidebar.css', av: '.sb-tok-av', badge: '.sb-lp-badge', price: '.sb-tok-price', bgVar: '--xxsb-bg' },
+    { file: 'debot-sidebar.css', av: '.xxdb-sb-tok-av', badge: '.xxdb-sb-lp-badge', price: '.xxdb-sb-tok-price', bgVar: '--xxdb-sb-bg' },
+    { file: 'basedbot-sidebar.css', av: '.xxbb-sb-tok-av', badge: '.xxbb-sb-lp-badge', price: '.xxbb-sb-tok-price', bgVar: '--xxbb-sb-bg' },
+    { file: 'ave-sidebar.css', av: '.xxav-sb-tok-av', badge: '.xxav-sb-lp-badge', price: '.xxav-sb-tok-price', bgVar: '--xxav-sb-bg' }
+  ]) {
+    const css = readText(spec.file);
+    assert.match(css, new RegExp(`\\${spec.av}\\s*\\{[^}]*overflow\\s*:\\s*visible`, 's'), `${spec.file}: ${spec.av} must set overflow: visible`);
+    assert.match(css, new RegExp(`\\${spec.av}\\s*\\{[^}]*position\\s*:\\s*relative`, 's'), `${spec.file}: ${spec.av} must set position: relative`);
+    assert.match(css, new RegExp(`\\${spec.badge}\\s*\\{[^}]*width\\s*:\\s*13px[^}]*height\\s*:\\s*13px[^}]*border-radius\\s*:\\s*50%`, 's'), `${spec.file}: ${spec.badge} must be 13x13 circular`);
+    assert.ok(css.includes(`var(${spec.bgVar}, #111114)`), `${spec.file}: ${spec.badge} border/surface must reference var(${spec.bgVar}, #111114)`);
+    assert.ok(css.includes(spec.price), `${spec.file}: must define ${spec.price}`);
+  }
+
+  // (c) GMGN sidebar.js: formatCompactPriceUsd, API + DOM corner badge, non-launchpad exclusion, mounted fav & in-place update
+  {
+    const env = createTestDomEnv({ pathname: '/sol/token/SoFav75', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }));
+    vm.runInNewContext(readText('prefs.js'), env.ctx);
+    vm.runInNewContext(readText('sidebar.js'), env.ctx);
+    const h = env.ctx.xxSidebarHelpers;
+
+    assert.equal(h.formatCompactPriceUsd(1234), '$1.23K');
+    assert.equal(h.formatCompactPriceUsd(0.5436), '$0.5436');
+    assert.equal(h.formatCompactPriceUsd(0.0000114), '$0.0₄114');
+    assert.equal(h.formatCompactPriceUsd(0), '');
+
+    const parsed = h.parseGmgnFavTokensPayload({
+      code: 0,
+      data: {
+        list: [
+          { address: 'PumpMint75', symbol: 'PUMP75', chain: 'sol', market_cap: 92000, price_usd: 0.0000114, launchpad: 'pump', added_time: 2000 },
+          { address: 'PlainDex75', symbol: 'RAY75', chain: 'sol', market_cap: 410000, price_usd: 1234, dex: 'raydium', added_time: 1000 }
+        ]
+      }
+    }, 'sol');
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].price, '$0.0₄114');
+    assert.equal(parsed[0].launchpad, 'pump');
+    assert.equal(parsed[1].price, '$1.23K');
+    assert.equal(parsed[1].launchpad || '', '', 'Plain Raydium token must NOT get fabricated launchpad');
+
+    // DOM extraction with <sub> price & /static/lpp/pump.png badge
+    const domRow = env.makeEl(
+      'div',
+      { attrs: { 'data-recycler-key': 'row-gmgn-dom' } },
+      env.makeEl('a', { attrs: { href: '/sol/token/DomPump75' }, text: 'DOMP' },
+        env.makeEl('img', { src: 'https://gmgn.ai/static/tok/dom.png' }),
+        env.makeEl('img', { src: 'https://gmgn.ai/static/lpp/pump.png' })
+      ),
+      env.makeEl('span', { text: 'MC $50K' }),
+      env.makeEl('span', {}, env.makeEl('span', { text: '$0.0' }), env.makeEl('sub', { text: '4' }), env.makeEl('span', { text: '114' }))
+    );
+    env.bodyEl.append(domRow);
+    const domFav = h.readWatch(env.doc, 'sol');
+    assert.equal(domFav.length, 1);
+    assert.equal(domFav[0].launchpad, 'pump');
+    assert.equal(domFav[0].price, '$0.0₄114');
+
+    const favCols = [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 200, xSub: 'all', cfg: false, chainFilter: 'sol' }];
+    env.doc.documentElement.setAttribute('data-xxyy-sidebar', 'xxyy');
+    h.saveCache('sol', 'fav', parsed);
+    env.ctx.xxSidebarSync(true, 'zh', { sidebarCols: favCols });
+
+    const cards = env.doc.querySelectorAll('aside[data-xxsb] a[data-xxsb-kind="token"]');
+    assert.equal(cards.length, 2);
+    assert.equal(cards[0].querySelector('.sb-tok-price')?.textContent, '$0.0₄114');
+    assert.ok(cards[0].querySelector('.sb-tok-av .sb-lp-badge'), 'GMGN launchpad fav card renders .sb-lp-badge');
+    assert.equal(cards[1].querySelector('.sb-tok-price')?.textContent, '$1.23K');
+    assert.equal(cards[1].querySelector('.sb-lp-badge'), null, 'GMGN plain DEX fav card renders NO .sb-lp-badge');
+
+    // In-place update on same card node
+    const updated = [
+      { ...parsed[0], price: '$0.5436', priceNum: 0.5436, launchpad: '', launchpadIcon: '' },
+      parsed[1]
+    ];
+    h.saveCache('sol', 'fav', updated);
+    env.ctx.xxSidebarSync(true, 'zh', { sidebarCols: favCols });
+    const cardsAfter = env.doc.querySelectorAll('aside[data-xxsb] a[data-xxsb-kind="token"]');
+    assert.equal(cardsAfter[0], cards[0], 'GMGN fav card reused in place');
+    assert.equal(cardsAfter[0].querySelector('.sb-tok-price')?.textContent, '$0.5436');
+    assert.equal(cardsAfter[0].querySelector('.sb-lp-badge'), null, 'GMGN in-place update removes .sb-lp-badge cleanly');
+    env.ctx.xxSidebarSync(false);
+  }
+
+  // (d) DeBot debot-sidebar.js: formatCompactPriceUsd, API + DOM /images/svg/meme/clanker.svg badge, non-launchpad exclusion, in-place update
+  {
+    const env = createTestDomEnv({ pathname: '/token/solana/SoFav75', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))));
+    vm.runInNewContext(readText('debot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), env.ctx);
+    const dh = env.ctx.xxDebotSidebarHelpers;
+
+    assert.equal(dh.formatCompactPriceUsd(1234), '$1.23K');
+    assert.equal(dh.formatCompactPriceUsd(0.5436), '$0.5436');
+    assert.equal(dh.formatCompactPriceUsd(0.0000114), '$0.0₄114');
+
+    const parsed = dh.parseFavRankApiPayload({
+      data: {
+        list: [
+          { chain: 'solana', address: 'ClankMint75', symbol: 'CLK75', added_time: 2000, market_info: { mkt_cap: 85000, price: 0.0000114, percent_24h: 0.25 }, launchpad: 'clanker' },
+          { chain: 'solana', address: 'PlainOrca75', symbol: 'ORC75', added_time: 1000, market_info: { mkt_cap: 320000, price: 1234, percent_24h: -0.1 }, dex: 'orca' }
+        ]
+      }
+    }, 'solana');
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].price, '$0.0₄114');
+    assert.equal(parsed[0].launchpad, 'clanker');
+    assert.equal(parsed[1].price, '$1.23K');
+    assert.equal(parsed[1].launchpad || '', '', 'DeBot plain Orca token must NOT get fabricated launchpad');
+
+    // DOM corner badge extraction
+    const domRow = env.makeEl(
+      'tr',
+      {},
+      env.makeEl('td', {},
+        env.makeEl('img', { src: 'https://debot.ai/tok/clk.png' }),
+        env.makeEl('img', { src: 'https://debot.ai/images/svg/meme/clanker.svg' }),
+        env.makeEl('a', { attrs: { href: '/token/solana/DomClk75' }, text: 'CLKDOM' })
+      ),
+      env.makeEl('td', { text: '$0.5436' }),
+      env.makeEl('td', { text: '$60K' }),
+      env.makeEl('td', { text: '+12%' })
+    );
+    env.bodyEl.append(env.makeEl('table', {}, env.makeEl('tbody', {}, domRow)));
+    const domFav = dh.readDeBotFav(env.doc, 'solana');
+    assert.equal(domFav.length, 1);
+    assert.equal(domFav[0].launchpad, 'clanker');
+    assert.equal(domFav[0].launchpadIcon, 'https://debot.ai/images/svg/meme/clanker.svg');
+
+    const favCols = [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 200, xSub: 'all', cfg: false, chainFilter: 'solana' }];
+    env.doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    dh.saveCache('solana', 'fav', parsed);
+    env.ctx.xxDebotSidebarSync(true, 'zh', { sidebarCols: favCols });
+
+    const cards = env.doc.querySelectorAll('aside[data-xxdb-sb] a[data-xxdb-sb-kind="token"]');
+    assert.equal(cards.length, 2);
+    assert.equal(cards[0].querySelector('.xxdb-sb-tok-price')?.textContent, '$0.0₄114');
+    assert.ok(cards[0].querySelector('.xxdb-sb-tok-av .xxdb-sb-lp-badge'), 'DeBot launchpad fav card renders .xxdb-sb-lp-badge');
+    assert.equal(cards[1].querySelector('.xxdb-sb-tok-price')?.textContent, '$1.23K');
+    assert.equal(cards[1].querySelector('.xxdb-sb-lp-badge'), null, 'DeBot plain DEX fav card renders NO .xxdb-sb-lp-badge');
+
+    const updated = [
+      { ...parsed[0], price: '$0.5436', priceNum: 0.5436, launchpad: '', launchpadIcon: '' },
+      parsed[1]
+    ];
+    dh.saveCache('solana', 'fav', updated);
+    env.ctx.xxDebotSidebarSync(true, 'zh', { sidebarCols: favCols });
+    const cardsAfter = env.doc.querySelectorAll('aside[data-xxdb-sb] a[data-xxdb-sb-kind="token"]');
+    assert.equal(cardsAfter[0], cards[0], 'DeBot fav card reused in place');
+    assert.equal(cardsAfter[0].querySelector('.xxdb-sb-tok-price')?.textContent, '$0.5436');
+    assert.equal(cardsAfter[0].querySelector('.xxdb-sb-lp-badge'), null, 'DeBot in-place update removes .xxdb-sb-lp-badge cleanly');
+    env.ctx.xxDebotSidebarSync(false);
+  }
+
+  // (e) BasedBot basedbot-sidebar.js: factory_registry_delta + /api/registry/factories tap, PUMP_FUN vs plain DEX, DOM corner badge, in-place update
+  {
+    const env = createTestDomEnv({ pathname: '/token/solana/SoFav75', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    env.ctx.window.sessionStorage = env.ctx.sessionStorage;
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    env.ctx.localStorage.setItem('factory_registry_delta', JSON.stringify({
+      patch: { p: { factories: { s: { PUMP_FUN: { logo_cdn: 'logos/dex/pumpfun.png' } } } } }
+    }));
+
+    const topBar = env.makeEl('div', {});
+    const subBar = env.makeEl('div', {},
+      env.makeEl('a', { attrs: { href: '/token/solana/DomBbPump75' } },
+        env.makeEl('span', { text: 'BBDOM ' }),
+        env.makeEl('img', { src: 'https://storage.basedbot.app/tok/bb.png' }),
+        env.makeEl('img', { src: '/dex/pumpfun.png' }),
+        env.makeEl('span', { text: '$0.5436' })
+      )
+    );
+    const innerShell = env.makeEl('div', {}, topBar, subBar);
+    const flexHost = env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }));
+    env.bodyEl.append(env.makeEl('div', { attrs: { id: '__next' } }, innerShell, flexHost));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), env.ctx);
+    const bh = env.ctx.xxBasedbotSidebarHelpers;
+
+    assert.equal(bh.formatCompactPriceUsd(1234), '$1.23K');
+    assert.equal(bh.formatCompactPriceUsd(0.5436), '$0.5436');
+    assert.equal(bh.formatCompactPriceUsd(0.0000114), '$0.0₄114');
+
+    // Tap ingestion for /api/registry/factories
+    const tapOk = bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/registry/factories', search: '',
+      body: { factories: [{ key: 'FOUR_MEME', logo_cdn: 'logos/dex/fourmeme.png' }] }
+    }, env.ctx.window, 'https://basedbot.app');
+    assert.equal(tapOk, true, 'basedbot-sidebar.js ingests /api/registry/factories tap');
+
+    const parsed = bh.parseBasedbotTokensPayload({
+      data: [
+        { chain: 'solana', address: 'BbPump75', symbol: 'BBP75', market_cap_usd: 75000, price_usd: 0.0000114, is_launchpad: true, factory: 'PUMP_FUN' },
+        { chain: 'solana', address: 'BbPlain75', symbol: 'BBR75', market_cap_usd: 500000, price_usd: 1234, dex: 'raydium' }
+      ]
+    }, 'solana', '24h');
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].price, '$0.0₄114');
+    assert.equal(parsed[0].launchpad, 'PUMP_FUN');
+    assert.equal(parsed[0].launchpadIcon, 'https://storage.basedbot.app/logos/dex/pumpfun.png');
+    assert.equal(parsed[1].price, '$1.23K');
+    assert.equal(parsed[1].launchpad || '', '', 'BasedBot plain Raydium token must NOT get fabricated launchpad');
+
+    const domFav = bh.readBasedbotFavDom(env.doc, 'solana');
+    assert.equal(domFav.length, 1);
+    assert.equal(domFav[0].launchpad, 'PUMP_FUN');
+    assert.equal(domFav[0].price, '$0.5436');
+
+    const favCols = [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 200, xSub: 'all', cfg: false, chainFilter: 'solana' }];
+    env.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    bh.saveCache('solana', 'fav', parsed);
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: favCols });
+
+    const cards = env.doc.querySelectorAll('aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"]');
+    assert.equal(cards.length, 2);
+    assert.equal(cards[0].querySelector('.xxbb-sb-tok-price')?.textContent, '$0.0₄114');
+    assert.ok(cards[0].querySelector('.xxbb-sb-tok-av .xxbb-sb-lp-badge'), 'BasedBot launchpad fav card renders .xxbb-sb-lp-badge');
+    assert.equal(cards[1].querySelector('.xxbb-sb-tok-price')?.textContent, '$1.23K');
+    assert.equal(cards[1].querySelector('.xxbb-sb-lp-badge'), null, 'BasedBot plain DEX fav card renders NO .xxbb-sb-lp-badge');
+
+    const updated = [
+      { ...parsed[0], price: '$0.5436', priceNum: 0.5436, launchpad: '', launchpadIcon: '' },
+      parsed[1]
+    ];
+    bh.saveCache('solana', 'fav', updated);
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: favCols });
+    const cardsAfter = env.doc.querySelectorAll('aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"]');
+    assert.equal(cardsAfter[0], cards[0], 'BasedBot fav card reused in place');
+    assert.equal(cardsAfter[0].querySelector('.xxbb-sb-tok-price')?.textContent, '$0.5436');
+    assert.equal(cardsAfter[0].querySelector('.xxbb-sb-lp-badge'), null, 'BasedBot in-place update removes .xxbb-sb-lp-badge cleanly');
+    env.ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (f) Ave.ai ave-sidebar.js: formatCompactPriceUsd, API + DOM corner badge, non-launchpad exclusion, in-place update
+  {
+    const env = createTestDomEnv({ pathname: '/token/SoFav75-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const domRow = env.makeEl(
+      'div',
+      { className: 'el-table-v2__row' },
+      env.makeEl('div', { className: 'token-avatar' },
+        env.makeEl('img', { src: 'https://ave.ai/tok/av.png' }),
+        env.makeEl('span', { className: 'lp-badge' }, env.makeEl('img', { src: 'https://ave.ai/img/pump.svg', attrs: { alt: 'pump' } }))
+      ),
+      env.makeEl('a', { attrs: { href: '/token/DomAvPump75-solana' }, text: 'AVDOM ' }),
+      env.makeEl('span', { text: ' $0.5436 ' }),
+      env.makeEl('span', { text: ' MC $99K ' }),
+      env.makeEl('span', { text: ' +15%' })
+    );
+    const mainEl = env.makeEl('main', { clientWidth: 1400 },
+      env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' })),
+      domRow
+    );
+    env.bodyEl.append(mainEl);
+
+    vm.runInNewContext(readText('ave-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), env.ctx);
+    const ah = env.ctx.xxAveSidebarHelpers;
+
+    assert.equal(ah.formatCompactPriceUsd(1234), '$1.23K');
+    assert.equal(ah.formatCompactPriceUsd(0.5436), '$0.5436');
+    assert.equal(ah.formatCompactPriceUsd(0.0000114), '$0.0₄114');
+
+    const parsed = ah.parseAveTokenPayload({
+      data: [
+        { token: 'AvFour75', chain: 'bsc', symbol: 'AVF75', market_cap: 88000, current_price_usd: 0.0000114, launchpad: 'fourmeme' },
+        { token: 'AvPlain75', chain: 'bsc', symbol: 'AVP75', market_cap: 610000, current_price_usd: 1234, dex: 'pancakeswap' }
+      ]
+    }, 'bsc');
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].price, '$0.0₄114');
+    assert.equal(parsed[0].launchpad, 'fourmeme');
+    assert.equal(parsed[1].price, '$1.23K');
+    assert.equal(parsed[1].launchpad || '', '', 'Ave plain PancakeSwap token must NOT get fabricated launchpad');
+
+    const domFav = ah.readAveFavDom(env.doc, 'solana');
+    assert.equal(domFav.length, 1);
+    assert.equal(domFav[0].launchpad, 'pump');
+    assert.equal(domFav[0].price, '$0.5436');
+
+    const favCols = [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 200, xSub: 'all', cfg: false, chainFilter: 'bsc' }];
+    env.doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    ah.saveCache('bsc', 'fav', parsed);
+    env.ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: favCols });
+
+    const cards = env.doc.querySelectorAll('aside[data-xxav-sb] a[data-xxav-sb-kind="token"]');
+    assert.equal(cards.length, 2);
+    assert.equal(cards[0].querySelector('.xxav-sb-tok-price')?.textContent, '$0.0₄114');
+    assert.ok(cards[0].querySelector('.xxav-sb-tok-av .xxav-sb-lp-badge'), 'Ave launchpad fav card renders .xxav-sb-lp-badge');
+    assert.equal(cards[1].querySelector('.xxav-sb-tok-price')?.textContent, '$1.23K');
+    assert.equal(cards[1].querySelector('.xxav-sb-lp-badge'), null, 'Ave plain DEX fav card renders NO .xxav-sb-lp-badge');
+
+    const updated = [
+      { ...parsed[0], price: '$0.5436', priceNum: 0.5436, launchpad: '', launchpadIcon: '' },
+      parsed[1]
+    ];
+    ah.saveCache('bsc', 'fav', updated);
+    env.ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: favCols });
+    const cardsAfter = env.doc.querySelectorAll('aside[data-xxav-sb] a[data-xxav-sb-kind="token"]');
+    assert.equal(cardsAfter[0], cards[0], 'Ave fav card reused in place');
+    assert.equal(cardsAfter[0].querySelector('.xxav-sb-tok-price')?.textContent, '$0.5436');
+    assert.equal(cardsAfter[0].querySelector('.xxav-sb-lp-badge'), null, 'Ave in-place update removes .xxav-sb-lp-badge cleanly');
+    env.ctx.xxAveSidebarSync(false);
+  }
+});
+
+// 76. 4-DEX per-column custom background color swatch schema, popup/Alt+X panels, sidebar cfg pickers & live CSS vars
+await checkAsync('76. 4-DEX per-column custom background color swatch schema, popup/Alt+X panels, sidebar cfg pickers & live CSS vars', async () => {
+  const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+  const makeChromeStore = (init = {}) => {
+    const store = structuredClone(init);
+    const listeners = [];
+    return {
+      store,
+      storage: {
+        local: {
+          async get(ks) {
+            const out = {};
+            for (const k of ks) if (k in store) out[k] = structuredClone(store[k]);
+            return out;
+          },
+          async set(obj) {
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const fn of listeners) fn(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => listeners.push(fn),
+          removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+        }
+      }
+    };
+  };
+
+  // (a) All 4 *prefs.js stores: DEFAULT_COL_BG, BG_SWATCHES, cleanBg, legacy cleanCols, addCol, setColBg, updateCol & sidebarColsTs sync
+  const prefsSpecs = [
+    { file: 'prefs.js', globalKey: 'xxPrefs', lsColsKey: 'xxyy_gmgn_sidebar_cols_v1', colsKey: 'sidebarCols', tsKey: 'sidebarColsTs', verKey: 'sidebarColsVer' },
+    { file: 'debot-prefs.js', globalKey: 'xxDebotPrefs', lsColsKey: 'xxyy_debot_sidebar_cols_v1', colsKey: 'debot_sidebarCols', tsKey: 'debot_sidebarColsTs', verKey: 'debot_sidebarColsVer' },
+    { file: 'basedbot-prefs.js', globalKey: 'xxBasedbotPrefs', lsColsKey: 'xxyy_basedbot_sidebar_cols_v1', colsKey: 'basedbot_sidebarCols', tsKey: 'basedbot_sidebarColsTs', verKey: 'basedbot_sidebarColsVer' },
+    { file: 'ave-prefs.js', globalKey: 'xxAvePrefs', lsColsKey: 'xxyy_ave_sidebar_cols_v1', colsKey: 'ave_sidebarCols', tsKey: 'ave_sidebarColsTs', verKey: 'ave_sidebarColsVer' }
+  ];
+
+  for (const spec of prefsSpecs) {
+    const lsMap = new Map();
+    const chromeMock = makeChromeStore({
+      [spec.colsKey]: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288 }],
+      [spec.tsKey]: 1000,
+      [spec.verKey]: 3
+    });
+    const ctx = {
+      navigator: { language: 'zh-CN' },
+      location: { protocol: 'https:', hostname: 'example.com' },
+      localStorage: {
+        getItem: k => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: k => { lsMap.delete(String(k)); }
+      },
+      chrome: { storage: chromeMock.storage },
+      globalThis: null
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText(spec.file), ctx);
+    const p = ctx[spec.globalKey];
+
+    assert.equal(p.DEFAULT_COL_BG, '', `${spec.file}: DEFAULT_COL_BG === ''`);
+    assert.equal(Array.isArray(p.BG_SWATCHES) && p.BG_SWATCHES.length, 8, `${spec.file}: BG_SWATCHES has 8 entries`);
+    assert.equal(p.cleanBg('#0D1520'), '#0d1520', `${spec.file}: cleanBg lowercases valid hex`);
+    assert.equal(p.cleanBg('javascript:alert(1)'), '', `${spec.file}: cleanBg rejects javascript:`);
+    assert.equal(p.cleanBg('#fff'), '', `${spec.file}: cleanBg rejects 3-char hex`);
+
+    const legacyCleaned = p.cleanCols([{ id: 'c1', tabs: ['monitor'], active: 'monitor' }]);
+    assert.equal(legacyCleaned[0].bg, '', `${spec.file}: legacy col without bg defaults to ''`);
+
+    let latestOpts = null;
+    await p.watch((_m, _l, _parts, opts) => { latestOpts = opts; });
+    const tsBefore = chromeMock.store[spec.tsKey];
+    await p.setColBg('c1', '#0D1520');
+    assert.equal(latestOpts.sidebarCols[0].bg, '#0d1520', `${spec.file}: setColBg updates bg`);
+    assert.ok(chromeMock.store[spec.tsKey] >= tsBefore, `${spec.file}: setColBg bumps ${spec.tsKey}`);
+    assert.equal(JSON.parse(lsMap.get(spec.lsColsKey) || '{}').cols?.[0]?.bg, '#0d1520', `${spec.file}: setColBg syncs to localStorage`);
+
+    await p.updateCol('c1', { bg: 'not-a-hex' });
+    assert.equal(latestOpts.sidebarCols[0].bg, '', `${spec.file}: updateCol resets invalid bg to ''`);
+
+    await p.addCol();
+    assert.equal(latestOpts.sidebarCols.length, 2);
+    assert.equal(latestOpts.sidebarCols[1].bg, '', `${spec.file}: addCol initializes bg: ''`);
+  }
+
+  // (b) popup.css + popup.js 4-site per-column background swatch controls, focus preservation & disabled state
+  {
+    const popupCss = readText('popup.css');
+    for (const cls of ['.col-bgs', '.col-bg-row', '.col-bg-swatch', '.col-bg-picker', '.col-bg-reset']) {
+      assert.ok(popupCss.includes(cls), `popup.css must define ${cls}`);
+    }
+    const popEnv = createTestDomEnv({ pathname: '/popup.html', origin: 'chrome-extension://ext', hostname: 'ext' });
+    popEnv.ctx.navigator = { language: 'zh-CN', platform: 'MacIntel' };
+    popEnv.ctx.location.protocol = 'chrome-extension:';
+    const popById = new Map();
+    const regTreeId = node => {
+      if (!node || typeof node !== 'object') return;
+      if (node.id) popById.set(node.id, node);
+      for (const ch of node.children || []) regTreeId(ch);
+    };
+    const origPopCreate = popEnv.doc.createElement;
+    popEnv.doc.createElement = tag => {
+      const el = origPopCreate(tag);
+      const origSetAttr = el.setAttribute;
+      el.setAttribute = (k, v) => { origSetAttr(k, v); if (k === 'id') popById.set(String(v), el); };
+      const origAppend = el.append;
+      el.append = (...ns) => { origAppend(...ns); for (const n of ns) regTreeId(n); };
+      return el;
+    };
+    popEnv.doc.getElementById = id => popById.get(id) || null;
+    for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+      const tag = id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div';
+      const el = popEnv.doc.createElement(tag);
+      el.id = id;
+      popById.set(id, el);
+      popEnv.bodyEl.append(el);
+    }
+    const popChrome = makeChromeStore({
+      popup_site: 'gmgn',
+      popup_site_ts: 1000,
+      sidebarCols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, bg: '' }],
+      sidebarColsTs: 1000,
+      debot_sidebarCols: [{ id: 'd1', tabs: ['track'], active: 'track', collapsed: false, width: 288, bg: '' }],
+      debot_sidebarColsTs: 1000,
+      basedbot_sidebarCols: [{ id: 'b1', tabs: ['fav'], active: 'fav', collapsed: false, width: 288, bg: '' }],
+      basedbot_sidebarColsTs: 1000,
+      ave_sidebarCols: [{ id: 'a1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, bg: '' }],
+      ave_sidebarColsTs: 1000
+    });
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.3' }) } };
+    vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+    await tick(25);
+
+    const modulesEl = popById.get('modules');
+    for (const [site, colId] of [['gmgn', 'c1'], ['debot', 'd1'], ['basedbot', 'b1'], ['ave', 'a1']]) {
+      popById.get('site-' + site).onclick();
+      const wrap = modulesEl.querySelector('[data-part="col-bgs"]');
+      assert.ok(wrap, `popup.js (${site}) renders [data-part="col-bgs"]`);
+      const swatches = wrap.querySelectorAll(`[data-col-bg-swatch="${colId}"]`);
+      const pickerEl = wrap.querySelector(`[data-col-bg-picker="${colId}"]`);
+      const hexEl = wrap.querySelector(`[data-col-bg-hex="${colId}"]`);
+      const resetEl = wrap.querySelector(`[data-col-bg-reset="${colId}"]`);
+      assert.equal(swatches.length, 8, `popup.js (${site}) renders 8 swatches`);
+      assert.ok(pickerEl && hexEl && resetEl, `popup.js (${site}) renders picker, hex badge, reset`);
+
+      const navyBtn = swatches.find(b => b.getAttribute('data-bg') === '#0d1520');
+      await navyBtn.onclick();
+      await tick(15);
+      assert.equal(navyBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(pickerEl.value, '#0d1520');
+      assert.equal(hexEl.textContent, '#0d1520');
+
+      // Focused picker input preserves DOM node in place
+      popEnv.doc.activeElement = pickerEl;
+      pickerEl.value = '#161224';
+      await pickerEl.oninput();
+      await tick(15);
+      assert.equal(wrap.querySelector(`[data-col-bg-picker="${colId}"]`), pickerEl, `popup.js (${site}) keeps focused picker DOM node in place`);
+      assert.equal(swatches.find(b => b.getAttribute('data-bg') === '#161224').getAttribute('aria-pressed'), 'true');
+      popEnv.doc.activeElement = null;
+
+      await resetEl.onclick();
+      await tick(15);
+      assert.equal(pickerEl.value, '#111114', `popup.js (${site}) reset restores #111114`);
+      assert.equal(swatches.find(b => b.getAttribute('data-bg') === '').getAttribute('aria-pressed'), 'true');
+    }
+
+    await popEnv.ctx.xxPrefs.part('sidebar', 'gmgn');
+    popById.get('site-gmgn').onclick();
+    await tick(15);
+    assert.equal(modulesEl.querySelector('[data-part="col-bgs"]')?.getAttribute('data-disabled'), 'true');
+    assert.equal(modulesEl.querySelector('[data-col-bg-picker="c1"]')?.disabled, true);
+  }
+
+  // (c) All 4 Alt+X popovers (ui.js, debot.js, basedbot.js, ave.js): 8 swatches + picker + reset + focus preservation + disabled state
+  for (const spec of [
+    { file: 'ui.js', origin: 'https://gmgn.ai', hostname: 'gmgn.ai', pathname: '/sol/token/So76', prefsName: 'xxPrefs', colId: 'c1', partNames: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'] },
+    { file: 'debot.js', origin: 'https://debot.ai', hostname: 'debot.ai', pathname: '/token/solana/So76', prefsName: 'xxDebotPrefs', colId: 'd1', partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'] },
+    { file: 'basedbot.js', origin: 'https://basedbot.app', hostname: 'basedbot.app', pathname: '/token/solana/So76', prefsName: 'xxBasedbotPrefs', colId: 'b1', partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'] },
+    { file: 'ave.js', origin: 'https://ave.ai', hostname: 'ave.ai', pathname: '/token/So76-solana', prefsName: 'xxAvePrefs', colId: 'a1', partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'] }
+  ]) {
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (n && n.tagName === 'SECTION') {
+              let _html = '';
+              let _sets = 0;
+              Object.defineProperty(n, 'innerHTML', {
+                configurable: true,
+                get: () => _html,
+                set: v => { _html = String(v); _sets++; n._innerHtmlSetCount = _sets; }
+              });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    let cols = [{ id: spec.colId, tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, bg: '' }];
+    const bgCalls = [];
+    const watchCbs = [];
+    const modesObj = Object.fromEntries(spec.partNames.map(p => [p, 'xxyy']));
+    const optsObj = { forceDark: true, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false, sidebarCols: cols };
+    env.ctx[spec.prefsName] = {
+      parts: spec.partNames,
+      defaults: { forceDark: true, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false },
+      MIN_COL_WIDTH: 200,
+      MAX_COL_WIDTH: 620,
+      DEFAULT_COL_WIDTH: 288,
+      DEFAULT_COL_BG: '',
+      mode: () => {},
+      part: () => {},
+      opt: () => {},
+      lang: () => {},
+      reset: () => {},
+      addCol: () => {},
+      setColBg: (id, bg) => {
+        bgCalls.push({ id, bg });
+        cols = cols.map(c => (c.id === id ? { ...c, bg } : c));
+        optsObj.sidebarCols = cols;
+        for (const cb of watchCbs) cb('xxyy', 'zh', modesObj, optsObj);
+      },
+      watch: cb => {
+        watchCbs.push(cb);
+        cb('xxyy', 'zh', modesObj, optsObj);
+      }
+    };
+    vm.runInNewContext(readText(spec.file), env.ctx);
+    if (spec.file === 'ui.js') {
+      env.ctx.xxUiSync({ allowed: true, mode: 'xxyy', language: 'zh', parts: modesObj, opts: optsObj });
+    }
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popoverBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popoverBox && popoverBox.innerHTML.includes('data-part="col-bgs"'), `${spec.file} Alt+X popover renders [data-part="col-bgs"]`);
+    assert.equal((popoverBox.innerHTML.match(/data-col-bg-swatch=/g) || []).length, 8, `${spec.file} popover renders 8 swatches`);
+    assert.ok(popoverBox.innerHTML.includes(`data-col-bg-picker="${spec.colId}"`), `${spec.file} popover renders col-bg-picker`);
+    assert.ok(popoverBox.innerHTML.includes(`data-col-bg-reset="${spec.colId}"`), `${spec.file} popover renders col-bg-reset`);
+
+    const fakeSwatch = env.makeEl('button', { dataset: { action: 'colBgSwatch', colBgSwatch: spec.colId, colId: spec.colId, bg: '#0d1520' } });
+    fakeSwatch.closest = sel => (sel === 'button' ? fakeSwatch : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeSwatch, isTrusted: false });
+    assert.equal(bgCalls.length, 0, `${spec.file} popover ignores untrusted swatch click`);
+
+    popoverBox.dispatchEvent({ type: 'click', target: fakeSwatch, isTrusted: true });
+    assert.deepEqual(bgCalls[0], { id: spec.colId, bg: '#0d1520' }, `${spec.file} trusted swatch click calls setColBg`);
+
+    const fakePicker = env.makeEl('input', { value: '#161224', dataset: { action: 'colBgPicker', colBgPicker: spec.colId, colId: spec.colId } });
+    fakePicker.closest = sel => (sel === '[data-col-bg-picker]' ? fakePicker : null);
+    popoverBox.append(fakePicker);
+    shadowRef.activeElement = fakePicker;
+    const setCountBefore = popoverBox._innerHtmlSetCount;
+    popoverBox.dispatchEvent({ type: 'input', target: fakePicker, isTrusted: true });
+    assert.deepEqual(bgCalls[1], { id: spec.colId, bg: '#161224' }, `${spec.file} trusted picker input calls setColBg`);
+    assert.equal(popoverBox._innerHtmlSetCount, setCountBefore, `${spec.file} active picker preserves popoverBox.innerHTML`);
+    shadowRef.activeElement = null;
+
+    const fakeReset = env.makeEl('button', { dataset: { action: 'colBgReset', colBgReset: spec.colId, colId: spec.colId } });
+    fakeReset.closest = sel => (sel === 'button' ? fakeReset : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeReset, isTrusted: true });
+    assert.deepEqual(bgCalls[bgCalls.length - 1], { id: spec.colId, bg: '' }, `${spec.file} reset button calls setColBg('', '')`);
+
+    modesObj.sidebar = 'original';
+    if (spec.file === 'ui.js') {
+      env.ctx.xxUiSync({ allowed: true, mode: 'xxyy', language: 'zh', parts: modesObj, opts: optsObj });
+    } else {
+      for (const cb of watchCbs) cb('xxyy', 'zh', modesObj, optsObj);
+    }
+    assert.ok(popoverBox.innerHTML.includes('data-part="col-bgs" data-disabled="true"'), `${spec.file} disables col-bgs when sidebar !== 'xxyy'`);
+  }
+
+  // (d) All 4 sidebars: --xx*-bg CSS vars, data-custom-bg="true", 8 cfg swatches + focused color picker + reset
+  for (const spec of [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', sbFile: 'sidebar.js', prefsKey: 'xxPrefs', syncKey: 'xxSidebarSync',
+      sbKey: 'sidebar', colsKey: 'sidebarCols', verKey: 'sidebarColsVer',
+      pathname: '/sol/token/SoBg76', origin: 'https://gmgn.ai', hostname: 'gmgn.ai',
+      asideSel: 'aside[data-xxsb]', bgVar: '--xxsb-bg',
+      swatchSel: '.sb-cfg-swatch', pickerSel: '.sb-cfg-color', resetSel: '.sb-cfg-bgreset',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }))
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', sbFile: 'debot-sidebar.js', prefsKey: 'xxDebotPrefs', syncKey: 'xxDebotSidebarSync',
+      sbKey: 'debot_sidebar', colsKey: 'debot_sidebarCols', verKey: 'debot_sidebarColsVer',
+      pathname: '/token/solana/SoBg76', origin: 'https://debot.ai', hostname: 'debot.ai',
+      asideSel: 'aside[data-xxdb-sb]', bgVar: '--xxdb-sb-bg',
+      swatchSel: '.xxdb-sb-cfg-swatch', pickerSel: '.xxdb-sb-cfg-picker', resetSel: '.xxdb-sb-cfg-bg-reset',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))))
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', sbFile: 'basedbot-sidebar.js', prefsKey: 'xxBasedbotPrefs', syncKey: 'xxBasedbotSidebarSync',
+      sbKey: 'basedbot_sidebar', colsKey: 'basedbot_sidebarCols', verKey: 'basedbot_sidebarColsVer',
+      pathname: '/token/solana/SoBg76', origin: 'https://basedbot.app', hostname: 'basedbot.app',
+      asideSel: 'aside[data-xxbb-sb]', bgVar: '--xxbb-sb-bg',
+      swatchSel: '.xxbb-sb-cfg-bg-swatch', pickerSel: '.xxbb-sb-cfg-bg-picker', resetSel: '.xxbb-sb-cfg-bg-reset',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', sbFile: 'ave-sidebar.js', prefsKey: 'xxAvePrefs', syncKey: 'xxAveSidebarSync',
+      sbKey: 'ave_sidebar', colsKey: 'ave_sidebarCols', verKey: 'ave_sidebarColsVer',
+      pathname: '/token/SoBg76-solana', origin: 'https://ave.ai', hostname: 'ave.ai',
+      asideSel: 'aside[data-xxav-sb]', bgVar: '--xxav-sb-bg',
+      swatchSel: '.xxav-sb-cfg-bg-swatch', pickerSel: '.xxav-sb-cfg-bg-picker', resetSel: '.xxav-sb-cfg-bg-reset',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' }))))
+    }
+  ]) {
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const chMock = makeChromeStore({
+      [spec.sbKey]: 'xxyy',
+      [spec.verKey]: 3,
+      [spec.colsKey]: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, bg: '#0d1520', cfg: true }]
+    });
+    env.ctx.chrome = { storage: chMock.storage };
+    spec.mountHost(env);
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(spec.sbFile), env.ctx);
+    await env.ctx[spec.prefsKey].watch((_m, l, p, o) => env.ctx[spec.syncKey](p.sidebar === 'xxyy', l, o));
+
+    const aside = env.doc.querySelector(spec.asideSel);
+    assert.ok(aside, `${spec.name}: aside mounted`);
+    assert.equal(aside.style.getPropertyValue(spec.bgVar), '#0d1520', `${spec.name}: sets ${spec.bgVar} to #0d1520`);
+    assert.equal(aside.dataset.customBg, 'true', `${spec.name}: sets data-custom-bg="true"`);
+
+    const swatches = aside.querySelectorAll(spec.swatchSel);
+    const picker = aside.querySelector(spec.pickerSel);
+    const resetBtn = aside.querySelector(spec.resetSel);
+    assert.equal(swatches.length, 8, `${spec.name}: cfg renders 8 bg swatches`);
+    assert.ok(picker && resetBtn, `${spec.name}: cfg renders color picker and reset button`);
+
+    // Focus color picker -> input #0e1a16 -> var updates & picker DOM node preserved
+    env.doc.activeElement = picker;
+    picker.value = '#0e1a16';
+    picker.dispatchEvent({ type: 'input', target: picker, isTrusted: true, stopPropagation() {} });
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.bgVar), '#0e1a16', `${spec.name}: picker updates ${spec.bgVar} to #0e1a16`);
+    assert.equal(aside.querySelector(spec.pickerSel), picker, `${spec.name}: focused cfg color picker preserved in place`);
+    assert.equal(chMock.store[spec.colsKey]?.[0]?.bg, '#0e1a16', `${spec.name}: prefs persisted #0e1a16`);
+    env.doc.activeElement = null;
+
+    // Reset button -> clears CSS var & data-custom-bg
+    resetBtn.dispatchEvent({ type: 'click', target: resetBtn, isTrusted: true, stopPropagation() {} });
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.bgVar), '', `${spec.name}: reset clears ${spec.bgVar}`);
+    assert.equal(aside.dataset.customBg, undefined, `${spec.name}: reset removes data-custom-bg`);
+    assert.equal(chMock.store[spec.colsKey]?.[0]?.bg, '', `${spec.name}: prefs reset bg to ''`);
+
+    env.ctx[spec.syncKey](false);
+  }
+});
+
+// 77. 4-DEX chain-colored native units, BasedBot native wallet avatars, pct-over-price card relayout & per-column/feed/field font customization
+await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet avatars, pct-over-price card relayout & per-column/feed/field font customization', async () => {
+  const tick = (ms = 12) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+  const makeChromeStore = (init = {}) => {
+    const store = structuredClone(init);
+    const listeners = [];
+    return {
+      store,
+      storage: {
+        local: {
+          async get(ks) {
+            const out = {};
+            for (const k of ks) if (k in store) out[k] = structuredClone(store[k]);
+            return out;
+          },
+          async set(obj) {
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const fn of listeners) fn(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => listeners.push(fn),
+          removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+        }
+      }
+    };
+  };
+  const setupDomEnv = opts => {
+    const env = createTestDomEnv(opts);
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const node = origCreate(tag);
+      node.style.removeProperty = k => { delete node.style[k]; };
+      node.replaceWith = (...replacements) => {
+        const parent = node.parentElement;
+        if (!parent) return;
+        const cIdx = parent.children.indexOf(node);
+        const nIdx = parent.childNodes.indexOf(node);
+        const nodes = replacements.map(r => (typeof r === 'string' ? { nodeType: 3, nodeValue: r } : r));
+        for (const r of nodes) {
+          if (r.nodeType === 1) {
+            if (r.parentElement) r.remove();
+            r.parentElement = parent;
+          }
+        }
+        const elemNodes = nodes.filter(r => r.nodeType === 1);
+        if (cIdx >= 0) parent.children.splice(cIdx, 1, ...elemNodes);
+        if (nIdx >= 0) parent.childNodes.splice(nIdx, 1, ...nodes);
+        node.parentElement = null;
+      };
+      return node;
+    };
+    env.doc.createElementNS = (_ns, tag) => env.doc.createElement(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    env.ctx.window.sessionStorage = env.ctx.sessionStorage;
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    return env;
+  };
+
+  const EXPECTED_FONT_FIELDS = {
+    monitor: ['title', 'mc', 'price', 'pct', 'age', 'value'],
+    fav: ['title', 'mc', 'price', 'pct', 'age'],
+    trending: ['title', 'mc', 'price', 'pct', 'age'],
+    recent: ['title', 'mc', 'price', 'pct', 'age'],
+    track: ['maker', 'side', 'amount', 'symbol', 'mc', 'time'],
+    twitter: ['author', 'body', 'meta']
+  };
+  const EXPECTED_FONT_DEFAULTS = {
+    title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13,
+    maker: 13, side: 12, amount: 13, symbol: 13, time: 11,
+    author: 13, body: 13, meta: 11
+  };
+  const EXPECTED_UNIT_CHAINS = [
+    ['base', '0.42 ETH', 'ETH', '#4C8DFF'],
+    ['eth', '1.80 ETH', 'ETH', '#8EA2F2'],
+    ['bsc', '3.2 BNB', 'BNB', '#F0B90B'],
+    ['robinhood', '2.50 ETH', 'ETH', '#CCFF00'],
+    ['arbitrum', '0.95 ETH', 'ETH', '#28A0F0'],
+    ['solana', '12.5 SOL', 'SOL', '#B07CFF']
+  ];
+  const readUnitColor = el => (el ? (el.style?.color || el.style?.getPropertyValue?.('--xxav-unit-color') || '') : '');
+  const plain = v => JSON.parse(JSON.stringify(v));
+
+  // (1) *prefs.js: FONT_MIN/FONT_MAX/FONT_FIELDS/FONT_DEFAULTS, cleanFonts clamping/migration, setColFont & resetColFonts
+  for (const spec of [
+    { file: 'prefs.js', globalKey: 'xxPrefs', lsColsKey: 'xxyy_gmgn_sidebar_cols_v1', colsKey: 'sidebarCols', tsKey: 'sidebarColsTs', verKey: 'sidebarColsVer' },
+    { file: 'debot-prefs.js', globalKey: 'xxDebotPrefs', lsColsKey: 'xxyy_debot_sidebar_cols_v1', colsKey: 'debot_sidebarCols', tsKey: 'debot_sidebarColsTs', verKey: 'debot_sidebarColsVer' },
+    { file: 'basedbot-prefs.js', globalKey: 'xxBasedbotPrefs', lsColsKey: 'xxyy_basedbot_sidebar_cols_v1', colsKey: 'basedbot_sidebarCols', tsKey: 'basedbot_sidebarColsTs', verKey: 'basedbot_sidebarColsVer' },
+    { file: 'ave-prefs.js', globalKey: 'xxAvePrefs', lsColsKey: 'xxyy_ave_sidebar_cols_v1', colsKey: 'ave_sidebarCols', tsKey: 'ave_sidebarColsTs', verKey: 'ave_sidebarColsVer' }
+  ]) {
+    const lsMap = new Map();
+    const chromeMock = makeChromeStore({
+      [spec.colsKey]: [{ id: 'c1', tabs: ['monitor', 'track'], active: 'monitor', collapsed: false, width: 288 }],
+      [spec.tsKey]: 1000,
+      [spec.verKey]: 3
+    });
+    const ctx = {
+      navigator: { language: 'zh-CN' },
+      location: { protocol: 'https:', hostname: 'example.com' },
+      localStorage: {
+        getItem: k => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: k => { lsMap.delete(String(k)); }
+      },
+      chrome: { storage: chromeMock.storage },
+      globalThis: null
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText(spec.file), ctx);
+    const p = ctx[spec.globalKey];
+
+    assert.equal(p.FONT_MIN, 9, `${spec.file}: FONT_MIN === 9`);
+    assert.equal(p.FONT_MAX, 24, `${spec.file}: FONT_MAX === 24`);
+    assert.equal(Object.isFrozen(p.FONT_FIELDS), true, `${spec.file}: FONT_FIELDS is frozen`);
+    assert.equal(Object.isFrozen(p.FONT_DEFAULTS), true, `${spec.file}: FONT_DEFAULTS is frozen`);
+    for (const fk of Object.keys(EXPECTED_FONT_FIELDS)) {
+      assert.equal(Object.isFrozen(p.FONT_FIELDS[fk]), true, `${spec.file}: FONT_FIELDS.${fk} is frozen`);
+    }
+    assert.deepEqual(plain(p.FONT_FIELDS), EXPECTED_FONT_FIELDS, `${spec.file}: FONT_FIELDS matches contract`);
+    assert.deepEqual(plain(p.FONT_DEFAULTS), EXPECTED_FONT_DEFAULTS, `${spec.file}: FONT_DEFAULTS matches contract`);
+
+    assert.deepEqual(
+      plain(p.cleanFonts({
+        monitor: { title: 4, price: 99, pct: 15.6, bogus: 12 },
+        fav: { value: 18, title: true, mc: false, price: null, pct: '', age: 'abc' },
+        track: { amount: '20' },
+        twitter: { author: NaN, body: Infinity, meta: {} },
+        bogusFeed: { title: 16 }
+      })),
+      { monitor: { title: 9, price: 24, pct: 16 }, track: { amount: 20 } },
+      `${spec.file}: cleanFonts clamps [9,24], drops unknown feeds/fields/non-numbers & empty feed objects`
+    );
+    assert.deepEqual(plain(p.cleanFonts(null)), {}, `${spec.file}: cleanFonts(null) -> {}`);
+    assert.deepEqual(plain(p.cleanFonts(['bad'])), {}, `${spec.file}: cleanFonts(array) -> {}`);
+
+    const legacyCols = p.cleanCols([{ id: 'c1', tabs: ['monitor'], active: 'monitor' }]);
+    assert.deepEqual(plain(legacyCols[0].fonts), {}, `${spec.file}: legacy column without fonts migrates to {}`);
+    assert.deepEqual(plain(p.cleanCols(null)[0].fonts), {}, `${spec.file}: defaultCols initializes fonts: {}`);
+
+    let latestOpts = null;
+    let watchCount = 0;
+    await p.watch((_m, _l, _parts, opts) => {
+      watchCount++;
+      latestOpts = opts;
+    });
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), {}, `${spec.file}: hydrated legacy col has fonts: {}`);
+
+    const countAfterInit = watchCount;
+    let prevTs = chromeMock.store[spec.tsKey];
+    await p.setColFont('c1', 'monitor', 'title', 18);
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), { monitor: { title: 18 } }, `${spec.file}: setColFont persists monitor.title=18`);
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: setColFont bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countAfterInit, `${spec.file}: setColFont emits watch callback`);
+    assert.deepEqual(JSON.parse(lsMap.get(spec.lsColsKey) || '{}').cols?.[0]?.fonts, { monitor: { title: 18 } }, `${spec.file}: setColFont syncs fonts to localStorage`);
+
+    await p.setColFont('c1', 'track', 'amount', 40);
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), { monitor: { title: 18 }, track: { amount: 24 } }, `${spec.file}: setColFont clamps to 24`);
+
+    const countBeforeNoop = watchCount;
+    await p.setColFont('c1', 'bogus', 'title', 16);
+    await p.setColFont('c1', 'fav', 'value', 16);
+    await p.setColFont('c1', 'monitor', 'title', 'not-a-number');
+    assert.equal(watchCount, countBeforeNoop, `${spec.file}: invalid feed/field/px is a no-op`);
+
+    await p.setColFont('c1', 'monitor', 'mc', 15);
+    assert.equal(latestOpts.sidebarCols[0].fonts.monitor.mc, 15);
+    await p.setColFont('c1', 'monitor', 'mc', null);
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), { monitor: { title: 18 }, track: { amount: 24 } }, `${spec.file}: setColFont(..., null) removes single field override`);
+
+    prevTs = chromeMock.store[spec.tsKey] - 1;
+    chromeMock.store[spec.tsKey] = prevTs;
+    const countBeforeFeedReset = watchCount;
+    await p.resetColFonts('c1', 'monitor');
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), { track: { amount: 24 } }, `${spec.file}: resetColFonts(colId, 'monitor') clears only monitor`);
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: single-feed resetColFonts bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBeforeFeedReset, `${spec.file}: single-feed resetColFonts emits watch`);
+
+    prevTs = chromeMock.store[spec.tsKey] - 1;
+    chromeMock.store[spec.tsKey] = prevTs;
+    const countBeforeAllReset = watchCount;
+    await p.resetColFonts('c1');
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), {}, `${spec.file}: resetColFonts(colId) clears all feeds`);
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: full resetColFonts bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBeforeAllReset, `${spec.file}: full resetColFonts emits watch`);
+    assert.deepEqual(JSON.parse(lsMap.get(spec.lsColsKey) || '{}').cols?.[0]?.fonts, {}, `${spec.file}: resetColFonts syncs {} to localStorage`);
+
+    await p.addCol();
+    assert.deepEqual(plain(latestOpts.sidebarCols[1].fonts), {}, `${spec.file}: addCol initializes fonts: {}`);
+  }
+
+  // (2) Chain-colored native unit spans across all 4 sidebars (Track + Monitor + in-place base -> arbitrum -> unknown)
+  for (const spec of [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', sbFile: 'sidebar.js', helpersKey: 'xxSidebarHelpers', syncKey: 'xxSidebarSync',
+      rootAttr: 'data-xxyy-sidebar', pathname: '/base/token/0xTok77', origin: 'https://gmgn.ai', hostname: 'gmgn.ai',
+      asideSel: 'aside[data-xxsb]', trackSel: '[data-xxsb-kind="track"]', amtSel: '.sb-amt', unitSel: '.sb-unit',
+      monValSel: 'a[data-xxsb-kind="token"] .sb-tok-val', monWInflowSel: '.sb-mon-w-inflow',
+      hrefFor: (ch, id) => (ch === 'unknown' ? '' : `/${ch === 'arbitrum' ? 'arb' : (ch === 'solana' ? 'sol' : ch)}/token/0x${id}`),
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 })),
+      saveTrack: (h, items) => h.saveCache('all', 'track', items),
+      saveMon: (h, items) => h.saveCache('base', 'monitor', items),
+      monColChain: 'base'
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', sbFile: 'debot-sidebar.js', helpersKey: 'xxDebotSidebarHelpers', syncKey: 'xxDebotSidebarSync',
+      rootAttr: 'data-xxyy-debot-sidebar', pathname: '/token/base/0xTok77', origin: 'https://debot.ai', hostname: 'debot.ai',
+      asideSel: 'aside[data-xxdb-sb]', trackSel: '[data-xxdb-sb-kind="track"]', amtSel: '.xxdb-sb-amt', unitSel: '.xxdb-sb-unit',
+      monValSel: 'a[data-xxdb-sb-kind="token"] .xxdb-sb-tok-val', monWInflowSel: '.xxdb-sb-mon-inflow',
+      hrefFor: (ch, id) => (ch === 'unknown' ? '' : `/token/${ch}/0x${id}`),
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))),
+      saveTrack: (h, items) => h.saveCache('all', 'track', items),
+      saveMon: (h, items) => h.saveCache('base', 'monitor', items),
+      monColChain: 'base'
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', sbFile: 'basedbot-sidebar.js', helpersKey: 'xxBasedbotSidebarHelpers', syncKey: 'xxBasedbotSidebarSync',
+      rootAttr: 'data-xxyy-basedbot-sidebar', pathname: '/token/base/0xTok77', origin: 'https://basedbot.app', hostname: 'basedbot.app',
+      asideSel: 'aside[data-xxbb-sb]', trackSel: '[data-xxbb-sb-kind="track"]', amtSel: '.xxbb-sb-amt', unitSel: '.xxbb-sb-unit',
+      monValSel: 'a[data-xxbb-sb-kind="token"] .xxbb-sb-tok-val', monWInflowSel: '.xxbb-sb-mon-inflow',
+      hrefFor: (ch, id) => (ch === 'unknown' ? '' : `/token/${ch}/0x${id}`),
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { id: '__next' }, env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))),
+      saveTrack: (h, items) => h.saveCache('all', 'track', items),
+      saveMon: (h, items) => h.saveCache('all', 'monitor', items),
+      monColChain: 'all'
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', sbFile: 'ave-sidebar.js', helpersKey: 'xxAveSidebarHelpers', syncKey: 'xxAveSidebarSync',
+      rootAttr: 'data-xxyy-ave-sidebar', pathname: '/token/0xTok77-base', origin: 'https://ave.ai', hostname: 'ave.ai',
+      asideSel: 'aside[data-xxav-sb]', trackSel: '[data-xxav-sb-kind="track"]', amtSel: '.xxav-sb-amt', unitSel: '.xxav-sb-unit',
+      monValSel: 'a[data-xxav-sb-kind="token"] .xxav-sb-tok-val', monWInflowSel: '.xxav-sb-mon-inflow',
+      hrefFor: (ch, id) => (ch === 'unknown' ? '' : `/token/0x${id}-${ch}`),
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' })))),
+      saveTrack: (h, items) => h.saveCache('all', 'track', items),
+      saveMon: (h, items) => h.saveCache('all', 'monitor', items),
+      monColChain: 'all'
+    }
+  ]) {
+    const env = setupDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    spec.mountHost(env);
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(spec.sbFile), env.ctx);
+    const h = env.ctx[spec.helpersKey];
+
+    assert.equal(Object.isFrozen(h.CHAIN_UNIT_COLORS), true, `${spec.name}: CHAIN_UNIT_COLORS is frozen`);
+    for (const [chainKey, , , hex] of EXPECTED_UNIT_CHAINS) {
+      assert.equal(h.CHAIN_UNIT_COLORS[chainKey], hex, `${spec.name}: CHAIN_UNIT_COLORS.${chainKey} === ${hex}`);
+    }
+
+    const trackItems = [
+      ...EXPECTED_UNIT_CHAINS.map(([chainKey, amount], idx) => ({
+        id: `tr77-${spec.name}-${idx}`,
+        kind: 'track',
+        chain: chainKey,
+        maker: `Whale${idx}`,
+        walletAddress: `0xWal770${idx}`,
+        side: 'buy',
+        dir: 'buy',
+        sideText: '买入',
+        amount,
+        symbol: `TOK${idx}`,
+        mc: '$320K',
+        href: idx === 0 ? '' : spec.hrefFor(chainKey, `Tok77${idx}`)
+      })),
+      {
+        id: `tr77-${spec.name}-unk`,
+        kind: 'track',
+        chain: 'unknown',
+        maker: 'UnkWhale',
+        walletAddress: '0xWalUnk77',
+        side: 'buy',
+        dir: 'buy',
+        sideText: '买入',
+        amount: '1.10 ETH',
+        symbol: 'UNK77',
+        mc: '$100K',
+        href: ''
+      }
+    ];
+
+    const trCols = [{
+      id: 'c1', tabs: ['track', 'monitor'], active: 'track', collapsed: false, width: 288,
+      xSub: 'all', cfg: false, chainFilter: 'all',
+      trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      tokSort: { period: '24h', dir: 'none' }
+    }];
+    env.doc.documentElement.setAttribute(spec.rootAttr, 'xxyy');
+    spec.saveTrack(h, trackItems);
+    env.ctx[spec.syncKey](true, 'zh', { sidebarCols: trCols });
+
+    const trCards = env.doc.querySelectorAll(`${spec.asideSel} ${spec.trackSel}`);
+    assert.equal(trCards.length, 7, `${spec.name}: rendered 7 Track cards`);
+    EXPECTED_UNIT_CHAINS.forEach(([chainKey, amount, unitSym, hex], idx) => {
+      const amtEl = trCards[idx].querySelector(spec.amtSel);
+      const unitEl = amtEl?.querySelector(spec.unitSel);
+      assert.equal(amtEl?.textContent, amount, `${spec.name}: Track[${chainKey}] textContent === ${amount}`);
+      assert.ok(unitEl, `${spec.name}: Track[${chainKey}] renders ${spec.unitSel}`);
+      assert.equal(unitEl.getAttribute('data-chain'), chainKey, `${spec.name}: Track[${chainKey}] sets data-chain="${chainKey}"`);
+      assert.ok(Boolean(unitEl.title || unitEl.getAttribute('title')), `${spec.name}: Track[${chainKey}] sets non-empty title`);
+      assert.equal(unitEl.textContent, unitSym, `${spec.name}: Track[${chainKey}] unit text === ${unitSym}`);
+      assert.equal(readUnitColor(unitEl), hex, `${spec.name}: Track[${chainKey}] unit color === ${hex}`);
+    });
+    const unkAmtEl = trCards[6].querySelector(spec.amtSel);
+    const unkUnitEl = unkAmtEl?.querySelector(spec.unitSel);
+    assert.equal(unkAmtEl?.textContent, '1.10 ETH', `${spec.name}: unknown chain preserves readable textContent`);
+    assert.equal(unkUnitEl?.getAttribute('data-chain') ?? null, null, `${spec.name}: unknown chain has no data-chain`);
+    assert.equal(readUnitColor(unkUnitEl), '', `${spec.name}: unknown chain has no inline unit color`);
+
+    // In-place Track card transition: base -> arbitrum -> unknown (same stream key -> in-place DOM patch)
+    const card0Before = trCards[0];
+    const trArb = [{ ...trackItems[0], chain: 'arbitrum' }, ...trackItems.slice(1)];
+    spec.saveTrack(h, trArb);
+    env.ctx[spec.syncKey](true, 'zh', { sidebarCols: trCols });
+    const card0Arb = env.doc.querySelectorAll(`${spec.asideSel} ${spec.trackSel}`)[0];
+    assert.equal(card0Arb === card0Before, true, `${spec.name}: Track card patched in-place (base -> arbitrum)`);
+    assert.equal(card0Arb.querySelector(spec.amtSel)?.textContent, '0.42 ETH');
+    assert.equal(card0Arb.querySelector(`${spec.amtSel} ${spec.unitSel}`)?.getAttribute('data-chain'), 'arbitrum');
+    assert.equal(readUnitColor(card0Arb.querySelector(`${spec.amtSel} ${spec.unitSel}`)), '#28A0F0');
+
+    const trUnk = [{ ...trackItems[0], chain: 'unknown' }, ...trackItems.slice(1)];
+    spec.saveTrack(h, trUnk);
+    env.ctx[spec.syncKey](true, 'zh', { sidebarCols: trCols });
+    const card0Unk = env.doc.querySelectorAll(`${spec.asideSel} ${spec.trackSel}`)[0];
+    assert.equal(card0Unk === card0Before, true, `${spec.name}: Track card patched in-place (arbitrum -> unknown)`);
+    assert.equal(card0Unk.querySelector(spec.amtSel)?.textContent, '0.42 ETH');
+    assert.equal(card0Unk.querySelector(`${spec.amtSel} ${spec.unitSel}`)?.getAttribute('data-chain') ?? null, null, `${spec.name}: no stale data-chain after transition to unknown`);
+    assert.equal(readUnitColor(card0Unk.querySelector(`${spec.amtSel} ${spec.unitSel}`)), '', `${spec.name}: no stale inline color after transition to unknown`);
+
+    // Monitor native inflow unit coloring + in-place transition (base -> arbitrum -> unknown)
+    const makeMonItem = (chainKey, valText, wInflow) => ({
+      id: `mon77-${spec.name}`,
+      kind: (spec.name === 'basedbot' || spec.name === 'ave') ? 'monitor' : 'token',
+      chain: chainKey,
+      address: spec.name === 'ave' ? '' : '0xMon77',
+      addr: '0xMon77',
+      title: 'MON77',
+      avatar: 'https://example.com/tok.png',
+      mc: '$420K',
+      price: '$0.0₃5297',
+      pct24h: '+78.8%',
+      pct: '+78.8%',
+      value: valText,
+      down: false,
+      href: spec.name === 'ave' ? '' : spec.hrefFor(chainKey, 'Mon77'),
+      wallets: [{ address: '0xMonWal1', remark: 'SmartWhale', side: 'buy', action: '买入', inflow: wInflow, href: '' }]
+    });
+    const monCols = [{
+      id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288,
+      xSub: 'all', cfg: false, chainFilter: spec.monColChain,
+      trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      tokSort: { period: '24h', dir: 'none' }
+    }];
+    spec.saveMon(h, [makeMonItem('base', '+1.25 ETH', '+0.80 ETH')]);
+    env.ctx[spec.syncKey](true, 'zh', { sidebarCols: monCols });
+
+    const monValEl = env.doc.querySelector(`${spec.asideSel} ${spec.monValSel}`);
+    const monWInfEl = env.doc.querySelector(`${spec.asideSel} ${spec.monWInflowSel}`);
+    assert.equal(monValEl?.textContent, '+1.25 ETH', `${spec.name}: Monitor inflow textContent === '+1.25 ETH'`);
+    assert.equal(monValEl?.querySelector(spec.unitSel)?.getAttribute('data-chain'), 'base', `${spec.name}: Monitor token inflow unit data-chain="base"`);
+    assert.equal(readUnitColor(monValEl?.querySelector(spec.unitSel)), '#4C8DFF', `${spec.name}: Monitor token inflow unit #4C8DFF`);
+    assert.equal(Boolean(monWInfEl?.textContent?.includes('+0.80 ETH')), true, `${spec.name}: Monitor wallet inflow textContent includes '+0.80 ETH'`);
+    assert.equal(monWInfEl?.querySelector(spec.unitSel)?.getAttribute('data-chain'), 'base', `${spec.name}: Monitor wallet inflow unit data-chain="base"`);
+    assert.equal(readUnitColor(monWInfEl?.querySelector(spec.unitSel)), '#4C8DFF', `${spec.name}: Monitor wallet inflow unit #4C8DFF`);
+
+    if (spec.name === 'basedbot' || spec.name === 'ave') {
+      const monRowBefore = env.doc.querySelector(`${spec.asideSel} [data-xx${spec.name === 'basedbot' ? 'bb' : 'av'}-sb-kind="monitor"]`);
+      spec.saveMon(h, [makeMonItem('arbitrum', '+2.40 ETH', '+0.80 ETH')]);
+      env.ctx[spec.syncKey](true, 'zh', { sidebarCols: monCols });
+      const monRowArb = env.doc.querySelector(`${spec.asideSel} [data-xx${spec.name === 'basedbot' ? 'bb' : 'av'}-sb-kind="monitor"]`);
+      assert.equal(monRowArb === monRowBefore, true, `${spec.name}: Monitor row patched in-place (base -> arbitrum)`);
+      assert.equal(monValEl.textContent, '+2.40 ETH');
+      assert.equal(monValEl.querySelector(spec.unitSel)?.getAttribute('data-chain'), 'arbitrum');
+      assert.equal(readUnitColor(monValEl.querySelector(spec.unitSel)), '#28A0F0');
+
+      spec.saveMon(h, [makeMonItem('unknown', '+2.40 ETH', '+0.80 ETH')]);
+      env.ctx[spec.syncKey](true, 'zh', { sidebarCols: monCols });
+      const monRowUnk = env.doc.querySelector(`${spec.asideSel} [data-xx${spec.name === 'basedbot' ? 'bb' : 'av'}-sb-kind="monitor"]`);
+      assert.equal(monRowUnk === monRowBefore, true, `${spec.name}: Monitor row patched in-place (arbitrum -> unknown)`);
+      assert.equal(monValEl.textContent, '+2.40 ETH');
+      assert.equal(monValEl.querySelector(spec.unitSel)?.getAttribute('data-chain') ?? null, null);
+      assert.equal(readUnitColor(monValEl.querySelector(spec.unitSel)), '');
+    } else if (spec.name === 'debot') {
+      const monWrap = env.doc.querySelector(`${spec.asideSel} [data-xxdb-sb-kind="monitor"]`);
+      h.updateExistingCard(monWrap, makeMonItem('arbitrum', '+2.40 ETH', '+0.80 ETH'), true, '/token/base/0xtok77', false, '24h');
+      assert.equal(monValEl.textContent, '+2.40 ETH');
+      assert.equal(monValEl.querySelector(spec.unitSel)?.getAttribute('data-chain'), 'arbitrum');
+      assert.equal(readUnitColor(monValEl.querySelector(spec.unitSel)), '#28A0F0');
+
+      h.updateExistingCard(monWrap, makeMonItem('unknown', '+2.40 ETH', '+0.80 ETH'), true, '/token/base/0xtok77', false, '24h');
+      assert.equal(monValEl.textContent, '+2.40 ETH');
+      assert.equal(monValEl.querySelector(spec.unitSel), null);
+    } else {
+      h.syncChainUnitText(monValEl, '+2.40 ETH', 'arbitrum');
+      assert.equal(monValEl.textContent, '+2.40 ETH');
+      assert.equal(monValEl.querySelector(spec.unitSel)?.getAttribute('data-chain'), 'arbitrum');
+      assert.equal(readUnitColor(monValEl.querySelector(spec.unitSel)), '#28A0F0');
+
+      h.syncChainUnitText(monValEl, '+2.40 ETH', 'unknown');
+      assert.equal(monValEl.textContent, '+2.40 ETH');
+      assert.equal(monValEl.querySelector(spec.unitSel), null);
+    }
+
+    env.ctx[spec.syncKey](false);
+  }
+
+  // (3) BasedBot native wallet avatar priority in Track remarks: https image_url -> native emoji (no duplicate prefix) -> default SVG + in-place patch & /wallet/<addr> nav
+  {
+    const env = setupDomEnv({ pathname: '/token/base/0xBbAv77', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    const spaNavCalls = [];
+    env.ctx.window.next = { router: { push: p => spaNavCalls.push(p) } };
+    env.bodyEl.append(env.makeEl('div', { id: '__next' }, env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))));
+
+    env.ctx.localStorage.setItem('trackerBoot:w:u77', JSON.stringify({
+      d: [
+        { address: '0xWalHttps77', label: 'AlphaImg', emoji: '👀', image_url: 'https://cdn.basedbot.app/ava/w77.png' },
+        { address: '0xWalHttp77', label: 'HttpOnly', emoji: '👀', image_url: 'http://cdn.basedbot.app/ava/insecure.png' },
+        { address: '0xWalJs77', label: 'JsOnly', image_url: 'javascript:alert(1)' }
+      ]
+    }));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), env.ctx);
+    const bh = env.ctx.xxBasedbotSidebarHelpers;
+
+    assert.equal(bh.sanitizeWalletImageUrl('https://cdn.basedbot.app/ava/ok.png'), 'https://cdn.basedbot.app/ava/ok.png');
+    assert.equal(bh.sanitizeWalletImageUrl('http://cdn.basedbot.app/ava/insecure.png'), '', 'BasedBot rejects http:// wallet image_url');
+    assert.equal(bh.sanitizeWalletImageUrl('javascript:alert(1)'), '', 'BasedBot rejects javascript: wallet image_url');
+
+    const boot = bh.readBasedbotTrackedWallets();
+    assert.equal(boot.walletMap.get('0xwalhttps77')?.avatar, 'https://cdn.basedbot.app/ava/w77.png');
+    assert.equal(boot.walletMap.get('0xwalhttp77')?.avatar, '');
+    assert.equal(boot.walletMap.get('0xwalhttp77')?.emoji, '👀');
+    assert.equal(boot.walletMap.get('0xwaljs77')?.avatar, '');
+    assert.equal(boot.walletMap.get('0xwaljs77')?.emoji, '');
+
+    const trCols = [{
+      id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 300,
+      xSub: 'all', cfg: false, chainFilter: 'all',
+      trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      tokSort: { period: '24h', dir: 'none' }
+    }];
+    env.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+
+    // Boot-resolved 3 cards + img.onerror fallback to emoji without duplicating leading emoji
+    bh.saveCache('all', 'track', [
+      { id: 'bb-boot-1', kind: 'track', chain: 'base', walletAddress: '0xWalHttps77', maker: '👀 AlphaImg', makerHref: '/wallet/0xWalHttps77', side: 'buy', sideText: '买入', amount: '0.5 ETH', symbol: 'B1', mc: '$100K', href: '/token/base/0xB1' },
+      { id: 'bb-boot-2', kind: 'track', chain: 'base', walletAddress: '0xWalHttp77', maker: '👀 HttpOnly', makerHref: '/wallet/0xWalHttp77', side: 'buy', sideText: '买入', amount: '0.5 ETH', symbol: 'B2', mc: '$100K', href: '/token/base/0xB2' },
+      { id: 'bb-boot-3', kind: 'track', chain: 'base', walletAddress: '0xWalJs77', maker: 'JsOnly', makerHref: '/wallet/0xWalJs77', side: 'buy', sideText: '买入', amount: '0.5 ETH', symbol: 'B3', mc: '$100K', href: '/token/base/0xB3' }
+    ]);
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trCols, sidebarNewTab: false });
+
+    const bootCards = env.doc.querySelectorAll('aside[data-xxbb-sb] [data-xxbb-sb-kind="track"]');
+    assert.equal(bootCards.length, 3);
+    const avHttps = bootCards[0].querySelector('.xxbb-sb-av-wallet');
+    const imgHttps = avHttps?.querySelector('img');
+    assert.equal(imgHttps?.getAttribute('src'), 'https://cdn.basedbot.app/ava/w77.png', 'trackerBoot https:// image_url renders <img>');
+    imgHttps.onerror();
+    assert.equal(avHttps.querySelector('img'), null, 'Broken <img> removed on onerror');
+    assert.equal(avHttps.dataset.emoji, 'true', 'Broken <img> falls back to native emoji');
+    assert.equal(avHttps.querySelector('.xxbb-sb-av-emoji')?.textContent, '👀');
+    assert.equal(bootCards[0].querySelector('.xxbb-sb-wallet-btn b')?.textContent, 'AlphaImg', 'onerror emoji fallback strips duplicate leading emoji from remark');
+
+    const avHttp = bootCards[1].querySelector('.xxbb-sb-av-wallet');
+    assert.equal(avHttp.querySelector('img'), null, 'http:// image_url rejected');
+    assert.equal(avHttp.dataset.emoji, 'true');
+    assert.equal(avHttp.querySelector('.xxbb-sb-av-emoji')?.textContent, '👀');
+    assert.equal(bootCards[1].querySelector('.xxbb-sb-wallet-btn b')?.textContent, 'HttpOnly', 'Emoji avatar strips duplicate leading 👀 from remark');
+
+    const avJs = bootCards[2].querySelector('.xxbb-sb-av-wallet');
+    assert.equal(avJs.querySelector('img'), null, 'javascript: image_url rejected');
+    assert.equal(avJs.querySelector('.xxbb-sb-av-emoji'), null);
+    assert.equal(avJs.dataset.default, 'true', 'Neither image_url nor emoji falls back to default SVG');
+    assert.ok(avJs.querySelector('svg'), 'Default deterministic SVG rendered');
+
+    // In-place patchTrackCardNode transitions across all 3 states while keeping /wallet/<address> navigation intact
+    const baseStateItem = {
+      id: 'bb-trans-77',
+      kind: 'track',
+      chain: 'base',
+      walletAddress: '0xWalTrans77',
+      makerHref: '/wallet/0xWalTrans77',
+      maker: '👀 WhaleTrans',
+      walletAvatar: 'https://cdn.basedbot.app/ava/trans77.png',
+      walletEmoji: '👀',
+      side: 'buy',
+      sideText: '买入',
+      amount: '1.2 ETH',
+      symbol: 'TR77',
+      mc: '$500K',
+      href: '/token/base/0xTokTrans77'
+    };
+    bh.saveCache('all', 'track', [baseStateItem]);
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trCols, sidebarNewTab: false });
+
+    const cardRef = env.doc.querySelector('aside[data-xxbb-sb] [data-xxbb-sb-kind="track"]');
+    const avRef = cardRef.querySelector('.xxbb-sb-av-wallet');
+    const btnRef = cardRef.querySelector('.xxbb-sb-wallet-btn');
+    assert.equal(avRef.querySelector('img')?.getAttribute('src'), 'https://cdn.basedbot.app/ava/trans77.png');
+    spaNavCalls.length = 0;
+    avRef.click();
+    btnRef.click();
+    assert.deepEqual(spaNavCalls, ['/wallet/0xWalTrans77', '/wallet/0xWalTrans77'], 'State 1 (https img) navigates to /wallet/<address>');
+
+    // Transition -> State 2 (emoji)
+    bh.saveCache('all', 'track', [{ ...baseStateItem, walletAvatar: 'http://insecure.example/x.png', walletEmoji: '👀', maker: '👀 WhaleTrans' }]);
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trCols, sidebarNewTab: false });
+    assert.equal(env.doc.querySelector('aside[data-xxbb-sb] [data-xxbb-sb-kind="track"]') === cardRef, true, 'patchTrackCardNode reuses Track card in place (img -> emoji)');
+    assert.equal(cardRef.querySelector('.xxbb-sb-av-wallet') === avRef, true, 'patchTrackCardNode reuses .xxbb-sb-av-wallet in place');
+    assert.equal(avRef.querySelector('img'), null);
+    assert.equal(avRef.dataset.emoji, 'true');
+    assert.equal(avRef.querySelector('.xxbb-sb-av-emoji')?.textContent, '👀');
+    assert.equal(btnRef.querySelector('b')?.textContent, 'WhaleTrans', 'State 2 strips duplicate 👀 from remark label');
+    spaNavCalls.length = 0;
+    avRef.click();
+    btnRef.click();
+    assert.deepEqual(spaNavCalls, ['/wallet/0xWalTrans77', '/wallet/0xWalTrans77'], 'State 2 (emoji) preserves /wallet/<address> navigation');
+
+    // Transition -> State 3 (default SVG)
+    bh.saveCache('all', 'track', [{ ...baseStateItem, walletAvatar: '', walletEmoji: '', maker: 'WhaleTrans' }]);
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: trCols, sidebarNewTab: false });
+    assert.equal(env.doc.querySelector('aside[data-xxbb-sb] [data-xxbb-sb-kind="track"]') === cardRef, true, 'patchTrackCardNode reuses Track card in place (emoji -> default SVG)');
+    assert.equal(avRef.querySelector('img'), null);
+    assert.equal(avRef.querySelector('.xxbb-sb-av-emoji'), null);
+    assert.equal(avRef.dataset.default, 'true');
+    assert.ok(avRef.querySelector('svg'), 'State 3 renders deterministic default SVG');
+    spaNavCalls.length = 0;
+    avRef.click();
+    btnRef.click();
+    assert.deepEqual(spaNavCalls, ['/wallet/0xWalTrans77', '/wallet/0xWalTrans77'], 'State 3 (default SVG) preserves /wallet/<address> navigation');
+
+    env.ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (4) Token card relayout + Flexbox vertical-overflow non-shrink guards (CSS + rendered DOM across all 4 sidebars)
+  for (const cssSpec of [
+    {
+      file: 'sidebar.css', prefix: 'xxsb', av: '.sb-tok-av', sub: '.sb-tok-sub', badge: '.sb-lp-badge', price: '.sb-tok-price',
+      monWallets: '.sb-mon-wallets', monWRow: '.sb-mon-w-row',
+      intrinsicRe: /\[data-xxsb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+64px;[^}]*contain-intrinsic-size:\s*auto\s+max\(64px,\s*calc\(\(var\(--xxsb-fs-title,\s*13px\)\s*\*\s*1\.3\s*\+\s*var\(--xxsb-fs-mc,\s*12px\)\s*\*\s*1\.35\)\s*\*\s*var\(--xxsb-fs-scale,\s*1\)\s*\+\s*22px\)\);/s,
+      gridRe: /a\[data-xxsb-kind="token"\]\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*36px\b[^}]*"av top pct"\s*"av mc price"/s,
+      pctTopRe: /\.sb-tok-pct\s*\{[^}]*grid-area:\s*pct;/s,
+      priceBotRe: /\.sb-tok-price\s*\{[^}]*grid-area:\s*price;/s,
+      flowValRe: /a\[data-xxsb-kind="token"\]\[data-xxsb-flow="true"\]\s*\.sb-tok-val\s*\{[^}]*grid-area:\s*val;/s
+    },
+    {
+      file: 'debot-sidebar.css', prefix: 'xxdb-sb', av: '.xxdb-sb-tok-av', sub: '.xxdb-sb-tok-sub', badge: '.xxdb-sb-lp-badge', price: '.xxdb-sb-tok-price',
+      monWallets: '.xxdb-sb-mon-wallets', monWRow: '.xxdb-sb-mon-wrow',
+      intrinsicRe: /\[data-xxdb-sb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+max\(62px,\s*calc\(\(var\(--xxdb-fs-title,\s*13px\)\s*\*\s*1\.3\s*\+\s*var\(--xxdb-fs-mc,\s*12px\)\s*\*\s*1\.35\)\s*\*\s*var\(--xxdb-fs-scale,\s*1\)\s*\+\s*22px\)\);/s,
+      gridRe: /a\[data-xxdb-sb-kind="token"\]\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*36px\s+minmax\(0,\s*1fr\)\s+auto;[^}]*"av top pct"\s*"av mc price"/s,
+      pctTopRe: /\.xxdb-sb-tok-pct\s*\{[^}]*grid-row:\s*1;[^}]*grid-column:\s*3;/s,
+      priceBotRe: /\.xxdb-sb-tok-price\s*\{[^}]*grid-row:\s*2;[^}]*grid-column:\s*3;/s,
+      flowValRe: /\.xxdb-sb-tok-val\s*\{[^}]*grid-row:\s*3;[^}]*grid-column:\s*2\s*\/\s*-1;[^}]*justify-self:\s*start;/s
+    },
+    {
+      file: 'basedbot-sidebar.css', prefix: 'xxbb-sb', av: '.xxbb-sb-tok-av', sub: '.xxbb-sb-tok-sub', badge: '.xxbb-sb-lp-badge', price: '.xxbb-sb-tok-price',
+      monWallets: '.xxbb-sb-mon-wallets', monWRow: '.xxbb-sb-mon-wrow',
+      intrinsicRe: /\[data-xxbb-sb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+max\(64px,/s,
+      gridRe: /a\[data-xxbb-sb-kind="token"\]\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*36px\b[^}]*"av top pct"\s*"av mc price"/s,
+      pctTopRe: /\.xxbb-sb-tok-pct\s*\{[^}]*grid-area:\s*pct;/s,
+      priceBotRe: /\.xxbb-sb-tok-price\s*\{[^}]*grid-area:\s*price;/s,
+      flowValRe: /a\[data-xxbb-sb-kind="token"\]\[data-has-value="true"\][^{]*\{[^}]*"av val val"/s
+    },
+    {
+      file: 'ave-sidebar.css', prefix: 'xxav-sb', av: '.xxav-sb-tok-av', sub: '.xxav-sb-tok-sub', badge: '.xxav-sb-lp-badge', price: '.xxav-sb-tok-price',
+      monWallets: '.xxav-sb-mon-wallets', monWRow: '.xxav-sb-mon-wrow',
+      intrinsicRe: /\[data-xxav-sb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+max\(64px,/s,
+      gridRe: /a\[data-xxav-sb-kind="token"\]\s*\{[^}]*grid-template-columns:\s*36px\b/s,
+      pctTopRe: /a\[data-xxav-sb-kind="token"\]\s*>\s*\.xxav-sb-tok-pct[^{]*\{[^}]*grid-row:\s*1;[^}]*grid-column:\s*3;/s,
+      priceBotRe: /a\[data-xxav-sb-kind="token"\]\s*\.xxav-sb-tok-price\s*\{[^}]*grid-row:\s*2;[^}]*grid-column:\s*3;/s,
+      flowValRe: /a\[data-xxav-sb-kind="token"\]\s*>\s*\.xxav-sb-tok-val\s*\{[^}]*grid-row:\s*3;[^}]*grid-column:\s*2\s*\/\s*4;/s
+    }
+  ]) {
+    const css = readText(cssSpec.file);
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pfx = cssSpec.prefix;
+    assert.match(css, new RegExp(`${esc(cssSpec.av)}\\s*\\{[^}]*width:\\s*36px;[^}]*height:\\s*36px;`, 's'), `${cssSpec.file}: ${cssSpec.av} is 36x36px`);
+    assert.match(css, new RegExp(`${esc(cssSpec.av)}\\s*\\{[^}]*overflow:\\s*visible`, 's'), `${cssSpec.file}: ${cssSpec.av} keeps overflow: visible`);
+    assert.ok(css.includes(cssSpec.badge), `${cssSpec.file}: preserves ${cssSpec.badge}`);
+    assert.match(css, new RegExp(`${esc(cssSpec.sub)}\\s*\\{[^}]*display:\\s*contents`, 's'), `${cssSpec.file}: ${cssSpec.sub} uses display: contents`);
+    assert.match(css, cssSpec.intrinsicRe, `${cssSpec.file}: [data-${pfx}-part="row"] sets font-scaled contain-intrinsic-size`);
+    const fsPfx = pfx.replace(/-sb$/, '');
+    for (const [fKey, fDef] of Object.entries({ title: '13px', mc: '12px', price: '12px', pct: '12px', age: '11px' })) {
+      const fallbacks = [...css.matchAll(new RegExp(`var\\(--${fsPfx}-fs-${fKey},\\s*([^)]+)\\)`, 'g'))].map(m => m[1].trim());
+      assert.ok(fallbacks.length >= 1, `${cssSpec.file}: defines var(--${fsPfx}-fs-${fKey}, ${fDef}) fallback`);
+      for (const actual of fallbacks) {
+        assert.equal(actual, fDef, `${cssSpec.file}: --${fsPfx}-fs-${fKey} fallback === ${fDef}`);
+      }
+    }
+    assert.match(css, cssSpec.gridRe, `${cssSpec.file}: token card uses 36px avatar CSS Grid`);
+    assert.match(css, cssSpec.pctTopRe, `${cssSpec.file}: places pct on row 1 top-right`);
+    assert.match(css, cssSpec.priceBotRe, `${cssSpec.file}: places price on row 2 bottom-right`);
+    assert.match(css, cssSpec.flowValRe, `${cssSpec.file}: places Monitor inflow value on Row 3`);
+    assert.equal(new RegExp(`${esc(cssSpec.price)}::before`).test(css), false, `${cssSpec.file}: MC·price ::before dot separator removed`);
+    if (cssSpec.file === 'debot-sidebar.css') {
+      assert.equal(/grid-template-columns:\s*36px\s+minmax\(0,\s*1fr\)\s+auto\s+auto/.test(css), false, 'debot-sidebar.css: 4-col token grid removed so symbol/MC never squeeze');
+      assert.match(css, /a\[data-xxdb-sb-kind="token"\]:has\(>\s*\.xxdb-sb-tok-val:not\(:empty\)\)\s*\{[^}]*"av val val"/s, 'debot-sidebar.css: Monitor flow value uses Row 3 area "av val val"');
+    }
+
+    // Flexbox §4.5 regression guards: list children, rows, token/monitor/track/twitter cards & monitor wallet rows must never shrink,
+    // and a[data-*-kind="token"] rule blocks must NEVER set overflow: hidden or overflow-y: hidden (which collapses min-height: auto to 0px).
+    assert.match(css, new RegExp(`aside\\[data-${pfx}\\]\\s*\\[data-${pfx}-part="list"\\]\\s*>\\s*\\*\\s*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: [data-${pfx}-part="list"] > * enforces flex-shrink: 0`);
+    assert.match(css, new RegExp(`aside\\[data-${pfx}\\]\\s*\\[data-${pfx}-part="row"\\]\\s*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: [data-${pfx}-part="row"] enforces flex-shrink: 0`);
+    assert.match(css, new RegExp(`aside\\[data-${pfx}\\]\\s*a\\[data-${pfx}-kind="token"\\]\\s*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: a[data-${pfx}-kind="token"] enforces flex-shrink: 0`);
+    assert.match(css, new RegExp(`aside\\[data-${pfx}\\]\\s*div\\[data-${pfx}-kind="monitor"\\]\\s*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: div[data-${pfx}-kind="monitor"] enforces flex-shrink: 0`);
+    assert.match(css, new RegExp(`aside\\[data-${pfx}\\]\\s*div\\[data-${pfx}-kind="track"\\]\\s*\\{[\\s\\S]*?div\\[data-${pfx}-kind="track"\\]\\s*\\{[^}]*flex-shrink:\\s*0;|aside\\[data-${pfx}\\]\\s*div\\[data-${pfx}-kind="track"\\]\\s*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: div[data-${pfx}-kind="track"] enforces flex-shrink: 0`);
+    assert.match(css, new RegExp(`aside\\[data-${pfx}\\]\\s*div\\[data-${pfx}-kind="twitter"\\]\\s*\\{[\\s\\S]*?div\\[data-${pfx}-kind="twitter"\\]\\s*\\{[^}]*flex-shrink:\\s*0;|aside\\[data-${pfx}\\]\\s*div\\[data-${pfx}-kind="twitter"\\]\\s*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: div[data-${pfx}-kind="twitter"] enforces flex-shrink: 0`);
+    assert.match(css, new RegExp(`${esc(cssSpec.monWallets)}\\s*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: ${cssSpec.monWallets} enforces flex-shrink: 0`);
+    assert.match(css, new RegExp(`${esc(cssSpec.monWRow)}[^{]*\\{[^}]*flex-shrink:\\s*0;`, 's'), `${cssSpec.file}: ${cssSpec.monWRow} enforces flex-shrink: 0`);
+
+    const tokBlocks = [...css.matchAll(new RegExp(`([^{}\\n]*a\\[data-${pfx}-kind="token"\\][^{}]*)\\{([^}]*)\\}`, 'g'))];
+    assert.ok(tokBlocks.length >= 1, `${cssSpec.file}: matched a[data-${pfx}-kind="token"] rule blocks`);
+    let checkedTokSelfBlocks = 0;
+    for (const [, selHdr, body] of tokBlocks) {
+      const stripped = selHdr
+        .replace(/:(has|not|is)\([^()]*(\([^()]*\)[^()]*)*\)/g, '')
+        .replace(new RegExp(`aside\\[data-${pfx}\\]\\s*(?:div\\[data-${pfx}-kind="monitor"\\]\\s*>\\s*)?`, 'g'), '');
+      if (/>|\s\.[a-zA-Z]|\s\[data-[^\]]*part=/.test(stripped)) continue;
+      checkedTokSelfBlocks++;
+      assert.equal(/overflow(?:-y)?\s*:\s*hidden/i.test(body), false, `${cssSpec.file}: ${selHdr.trim()} must NOT set overflow: hidden or overflow-y: hidden`);
+    }
+    assert.ok(checkedTokSelfBlocks >= 2, `${cssSpec.file}: verified >=2 a[data-${pfx}-kind="token"] self rule blocks have no overflow: hidden`);
+  }
+
+  for (const domSpec of [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', sbFile: 'sidebar.js', helpersKey: 'xxSidebarHelpers', syncKey: 'xxSidebarSync',
+      rootAttr: 'data-xxyy-sidebar', pathname: '/sol/token/SoLayout77', origin: 'https://gmgn.ai', hostname: 'gmgn.ai',
+      chain: 'sol', asideSel: 'aside[data-xxsb]', tokSel: 'a[data-xxsb-kind="token"]',
+      avSel: '.sb-tok-av', badgeSel: '.sb-lp-badge', topSel: '.sb-tok-top', subSel: '.sb-tok-sub',
+      mcSel: '.sb-tok-mc', priceSel: '.sb-tok-price', pctSel: '[data-xxsb-pct="true"]', valSel: '.sb-tok-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 })),
+      seedRecent: (env, item) => env.ctx.localStorage.setItem('KEY_RECENT_VIEW_TOKENS', JSON.stringify([{
+        address: 'SoLayout77', chain: 'sol', symbol: item.title, logo: item.avatar, launchpad: 'pump',
+        mcp: 420000, price_usd: 0.0000114, price_change_percent24h: 78.8
+      }]))
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', sbFile: 'debot-sidebar.js', helpersKey: 'xxDebotSidebarHelpers', syncKey: 'xxDebotSidebarSync',
+      rootAttr: 'data-xxyy-debot-sidebar', pathname: '/token/solana/SoLayout77', origin: 'https://debot.ai', hostname: 'debot.ai',
+      chain: 'solana', asideSel: 'aside[data-xxdb-sb]', tokSel: 'a[data-xxdb-sb-kind="token"]',
+      avSel: '.xxdb-sb-tok-av', badgeSel: '.xxdb-sb-lp-badge', topSel: '.xxdb-sb-tok-top', subSel: '.xxdb-sb-tok-sub',
+      mcSel: '.xxdb-sb-tok-mc', priceSel: '.xxdb-sb-tok-price', pctSel: '.xxdb-sb-tok-pct', valSel: '.xxdb-sb-tok-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))),
+      seedRecent: (env, item) => env.ctx.localStorage.setItem('history_bar', JSON.stringify([{
+        chain: 'solana', address: 'SoLayout77', symbol: item.title, logo: item.avatar, launchpad: 'pump',
+        mc: 420000, price: 0.0000114, price_change_24h: 78.8
+      }]))
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', sbFile: 'basedbot-sidebar.js', helpersKey: 'xxBasedbotSidebarHelpers', syncKey: 'xxBasedbotSidebarSync',
+      rootAttr: 'data-xxyy-basedbot-sidebar', pathname: '/token/solana/SoLayout77', origin: 'https://basedbot.app', hostname: 'basedbot.app',
+      chain: 'solana', asideSel: 'aside[data-xxbb-sb]', tokSel: 'a[data-xxbb-sb-kind="token"]',
+      avSel: '.xxbb-sb-tok-av', badgeSel: '.xxbb-sb-lp-badge', topSel: '.xxbb-sb-tok-top', subSel: '.xxbb-sb-tok-sub',
+      mcSel: '.xxbb-sb-tok-mc', priceSel: '.xxbb-sb-tok-price', pctSel: '.xxbb-sb-tok-pct', valSel: '.xxbb-sb-tok-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { id: '__next' }, env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))),
+      seedRecent: (env, item) => env.ctx.localStorage.setItem('xxyy_basedbot_recent_v1', JSON.stringify([{ ...item, tsMs: Date.now() }]))
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', sbFile: 'ave-sidebar.js', helpersKey: 'xxAveSidebarHelpers', syncKey: 'xxAveSidebarSync',
+      rootAttr: 'data-xxyy-ave-sidebar', pathname: '/token/SoLayout77-solana', origin: 'https://ave.ai', hostname: 'ave.ai',
+      chain: 'solana', asideSel: 'aside[data-xxav-sb]', tokSel: 'a[data-xxav-sb-kind="token"]',
+      avSel: '.xxav-sb-tok-av', badgeSel: '.xxav-sb-lp-badge', topSel: '.xxav-sb-tok-top', subSel: '.xxav-sb-tok-sub',
+      mcSel: '.xxav-sb-tok-mc', priceSel: '.xxav-sb-tok-price', pctSel: '.xxav-sb-tok-pct', valSel: '.xxav-sb-tok-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' })))),
+      seedRecent: (env, item) => env.ctx.localStorage.setItem('xxyy_ave_recent_v1', JSON.stringify([item]))
+    }
+  ]) {
+    const env = setupDomEnv({ pathname: domSpec.pathname, origin: domSpec.origin, hostname: domSpec.hostname });
+    domSpec.mountHost(env);
+
+    const baseTok = {
+      id: `${domSpec.chain}:SoLayout77`,
+      kind: 'token',
+      chain: domSpec.chain,
+      address: 'SoLayout77',
+      addr: 'SoLayout77',
+      title: 'LAY77',
+      avatar: 'https://example.com/lay77.png',
+      launchpad: 'pump',
+      launchpadIcon: 'https://example.com/pump.svg',
+      age: '3m',
+      mc: '$420K',
+      price: '$0.0₄114',
+      priceNum: 0.0000114,
+      pct24h: '+78.8%',
+      pct: '+78.8%',
+      pcts: { '24h': '+78.8%' },
+      pctNums: { '24h': 78.8 },
+      value: '',
+      down: false,
+      href: domSpec.pathname
+    };
+    domSpec.seedRecent(env, baseTok);
+
+    vm.runInNewContext(readText(domSpec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(domSpec.sbFile), env.ctx);
+    const h = env.ctx[domSpec.helpersKey];
+    h.rememberTokenMeta?.(baseTok);
+    env.doc.documentElement.setAttribute(domSpec.rootAttr, 'xxyy');
+
+    for (const feed of ['fav', 'trending', 'monitor', 'recent']) {
+      const feedItem = feed === 'monitor'
+        ? {
+          ...baseTok,
+          kind: (domSpec.name === 'basedbot' || domSpec.name === 'ave') ? 'monitor' : 'token',
+          value: '+12.5 SOL',
+          wallets: [{ address: 'SoMonW77', remark: 'SolWhale', side: 'buy', action: '买入', inflow: '+4.0 SOL', href: '' }]
+        }
+        : baseTok;
+      const cacheChain = (feed === 'monitor' && (domSpec.name === 'basedbot' || domSpec.name === 'ave')) ? 'all' : domSpec.chain;
+      h.saveCache(cacheChain, feed, [feedItem]);
+      const cols = [{
+        id: 'c1', tabs: ['fav', 'trending', 'monitor', 'recent'], active: feed, collapsed: false, width: 288,
+        xSub: 'all', cfg: false, chainFilter: cacheChain,
+        trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+        tokSort: { period: '24h', dir: 'none' }
+      }];
+      env.ctx[domSpec.syncKey](true, 'zh', { sidebarCols: cols });
+
+      const card = env.doc.querySelector(`${domSpec.asideSel} ${domSpec.tokSel}`);
+      assert.ok(card, `${domSpec.name} (${feed}): renders token card`);
+      assert.ok(card.querySelector(`${domSpec.avSel} ${domSpec.badgeSel}`), `${domSpec.name} (${feed}): preserves corner launchpad badge inside 36px avatar`);
+      assert.ok(card.querySelector(domSpec.topSel), `${domSpec.name} (${feed}): renders top symbol+age container`);
+      const subEl = card.querySelector(domSpec.subSel);
+      const mcEl = subEl?.querySelector(domSpec.mcSel);
+      const priceEl = subEl?.querySelector(domSpec.priceSel);
+      const pctEl = card.querySelector(domSpec.pctSel);
+      assert.ok(subEl && mcEl && priceEl && pctEl, `${domSpec.name} (${feed}): renders sub(mc+price) and pct elements`);
+      assert.ok(mcEl.textContent.includes('$420K'), `${domSpec.name} (${feed}): renders MC`);
+      assert.equal(priceEl.textContent, '$0.0₄114', `${domSpec.name} (${feed}): renders clean price without dot separator`);
+      assert.equal(pctEl.textContent, '+78.8%', `${domSpec.name} (${feed}): renders pct`);
+      if (feed === 'monitor') {
+        const valEl = card.querySelector(domSpec.valSel);
+        assert.equal(valEl?.textContent, '+12.5 SOL', `${domSpec.name} (monitor): preserves inflow value`);
+      }
+    }
+    env.ctx[domSpec.syncKey](false);
+  }
+
+  // (5) Per-column font CSS variables, width-adaptive --xx*-fs-scale (200/288/420px) & in-place cfg drawer controls across all 4 sidebars
+  for (const spec of [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', sbFile: 'sidebar.js', prefsKey: 'xxPrefs', syncKey: 'xxSidebarSync',
+      sbKey: 'sidebar', colsKey: 'sidebarCols', verKey: 'sidebarColsVer',
+      pathname: '/sol/token/SoFont77', origin: 'https://gmgn.ai', hostname: 'gmgn.ai',
+      asideSel: 'aside[data-xxsb]', fsPrefix: '--xxsb-fs-', scaleVar: '--xxsb-fs-scale',
+      fontBoxSel: '.sb-cfg-fonts', resetSel: '.sb-cfg-fontreset',
+      fieldRowSel: f => `.sb-cfg-fontrow[data-xxsb-font-field="${f}"]`,
+      minusSel: '.sb-cfg-fontbtn[data-xxsb-font-step="-1"]',
+      plusSel: '.sb-cfg-fontbtn[data-xxsb-font-step="1"]',
+      valSel: '.sb-cfg-fontval',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }))
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', sbFile: 'debot-sidebar.js', prefsKey: 'xxDebotPrefs', syncKey: 'xxDebotSidebarSync',
+      sbKey: 'debot_sidebar', colsKey: 'debot_sidebarCols', verKey: 'debot_sidebarColsVer',
+      pathname: '/token/solana/SoFont77', origin: 'https://debot.ai', hostname: 'debot.ai',
+      asideSel: 'aside[data-xxdb-sb]', fsPrefix: '--xxdb-fs-', scaleVar: '--xxdb-fs-scale',
+      fontBoxSel: '.xxdb-sb-cfg-fonts', resetSel: '.xxdb-sb-cfg-fonts-reset',
+      fieldRowSel: f => `.xxdb-sb-cfg-font[data-field="${f}"]`,
+      minusSel: '.xxdb-sb-cfg-font-step[data-step="-1"]',
+      plusSel: '.xxdb-sb-cfg-font-step[data-step="1"]',
+      valSel: '.xxdb-sb-cfg-font-px',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))))
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', sbFile: 'basedbot-sidebar.js', prefsKey: 'xxBasedbotPrefs', syncKey: 'xxBasedbotSidebarSync',
+      sbKey: 'basedbot_sidebar', colsKey: 'basedbot_sidebarCols', verKey: 'basedbot_sidebarColsVer',
+      pathname: '/token/solana/SoFont77', origin: 'https://basedbot.app', hostname: 'basedbot.app',
+      asideSel: 'aside[data-xxbb-sb]', fsPrefix: '--xxbb-fs-', scaleVar: '--xxbb-fs-scale',
+      fontBoxSel: '.xxbb-sb-cfg-font', resetSel: '.xxbb-sb-cfg-font-reset',
+      fieldRowSel: f => `.xxbb-sb-cfg-font-row[data-xxbb-font-field="${f}"]`,
+      minusSel: '.xxbb-sb-cfg-font-btn[data-xxbb-font-step="-1"]',
+      plusSel: '.xxbb-sb-cfg-font-btn[data-xxbb-font-step="1"]',
+      valSel: '.xxbb-sb-cfg-font-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { id: '__next' }, env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))))
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', sbFile: 'ave-sidebar.js', prefsKey: 'xxAvePrefs', syncKey: 'xxAveSidebarSync',
+      sbKey: 'ave_sidebar', colsKey: 'ave_sidebarCols', verKey: 'ave_sidebarColsVer',
+      pathname: '/token/SoFont77-solana', origin: 'https://ave.ai', hostname: 'ave.ai',
+      asideSel: 'aside[data-xxav-sb]', fsPrefix: '--xxav-fs-', scaleVar: '--xxav-fs-scale',
+      fontBoxSel: '.xxav-sb-cfg-font', resetSel: '.xxav-sb-cfg-font-reset',
+      fieldRowSel: f => `.xxav-sb-cfg-font-row[data-xxav-font-field="${f}"]`,
+      minusSel: '.xxav-sb-cfg-font-step:nth-child(2)',
+      plusSel: '.xxav-sb-cfg-font-step:nth-child(4)',
+      valSel: '.xxav-sb-cfg-font-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' }))))
+    }
+  ]) {
+    const env = setupDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const chMock = makeChromeStore({
+      [spec.sbKey]: 'xxyy',
+      [spec.verKey]: 3,
+      [spec.colsKey]: [{
+        id: 'c1',
+        tabs: ['monitor', 'track'],
+        active: 'monitor',
+        collapsed: false,
+        width: 200,
+        fonts: { monitor: { title: 18, pct: 16 }, track: { amount: 20 } },
+        cfg: true
+      }]
+    });
+    env.ctx.chrome = { storage: chMock.storage };
+    spec.mountHost(env);
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(spec.sbFile), env.ctx);
+    const prefs = env.ctx[spec.prefsKey];
+    await prefs.watch((_m, l, p, o) => env.ctx[spec.syncKey](p.sidebar === 'xxyy', l, o));
+
+    const aside = env.doc.querySelector(spec.asideSel);
+    assert.ok(aside, `${spec.name}: aside mounted`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '18px', `${spec.name}: merges monitor.title override (18px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'pct'), '16px', `${spec.name}: merges monitor.pct override (16px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'mc'), '12px', `${spec.name}: merges FONT_DEFAULTS.mc (12px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'price'), '12px', `${spec.name}: merges FONT_DEFAULTS.price (12px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'age'), '11px', `${spec.name}: merges FONT_DEFAULTS.age (11px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'value'), '13px', `${spec.name}: merges FONT_DEFAULTS.value (13px)`);
+    assert.notEqual(aside.style.getPropertyValue(spec.fsPrefix + 'amount'), '20px', `${spec.name}: inactive track.amount override does not leak onto monitor`);
+
+    // Width-adaptive font scale: 0.88 at 200px, 1 at 288px, 1.2 at 420px
+    assert.equal(aside.style.getPropertyValue(spec.scaleVar), '0.88', `${spec.name}: ${spec.scaleVar} === 0.88 at 200px`);
+    await prefs.setColWidth('c1', 288);
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.scaleVar), '1', `${spec.name}: ${spec.scaleVar} === 1 at 288px`);
+    await prefs.setColWidth('c1', 420);
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.scaleVar), '1.2', `${spec.name}: ${spec.scaleVar} === 1.2 at 420px`);
+
+    // Open cfg drawer font controls: per-field − / px / + and per-feed reset update in-place without tearing down drawer
+    const fontBoxBefore = aside.querySelector(spec.fontBoxSel);
+    const resetBtn = aside.querySelector(spec.resetSel);
+    assert.ok(fontBoxBefore && resetBtn, `${spec.name}: cfg renders font box & reset button`);
+    for (const f of EXPECTED_FONT_FIELDS.monitor) {
+      assert.ok(aside.querySelector(spec.fieldRowSel(f)), `${spec.name}: cfg renders row for monitor.${f}`);
+    }
+
+    const titleRowBefore = aside.querySelector(spec.fieldRowSel('title'));
+    const minusBtn = titleRowBefore.querySelector(spec.minusSel);
+    const plusBtn = titleRowBefore.querySelector(spec.plusSel);
+    const valSpan = titleRowBefore.querySelector(spec.valSel);
+    assert.equal(minusBtn?.textContent, '−', `${spec.name}: minus button displays '−'`);
+    assert.equal(plusBtn?.textContent, '+', `${spec.name}: plus button displays '+'`);
+    assert.equal(valSpan?.textContent, '18px', `${spec.name}: initial title px label === 18px`);
+    assert.equal(resetBtn.disabled, false, `${spec.name}: reset button enabled when overrides exist`);
+
+    plusBtn.click();
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '19px', `${spec.name}: '+' increments ${spec.fsPrefix}title to 19px`);
+    assert.equal(valSpan.textContent, '19px', `${spec.name}: '+' updates px readout to 19px`);
+    assert.equal(chMock.store[spec.colsKey]?.[0]?.fonts?.monitor?.title, 19, `${spec.name}: '+' persists 19 via setColFont`);
+    assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: '+' keeps cfg font drawer in place`);
+    assert.equal(aside.querySelector(spec.fieldRowSel('title')) === titleRowBefore, true, `${spec.name}: '+' keeps field row DOM node in place`);
+
+    minusBtn.click();
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '18px', `${spec.name}: '−' decrements ${spec.fsPrefix}title to 18px`);
+    assert.equal(valSpan.textContent, '18px', `${spec.name}: '−' updates px readout to 18px`);
+    assert.equal(chMock.store[spec.colsKey]?.[0]?.fonts?.monitor?.title, 18, `${spec.name}: '−' persists 18 via setColFont`);
+    assert.equal(aside.querySelector(spec.fieldRowSel('title')) === titleRowBefore, true, `${spec.name}: '−' keeps field row DOM node in place`);
+
+    resetBtn.click();
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name}: reset restores default 13px`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'pct'), '12px', `${spec.name}: reset restores default pct 12px`);
+    assert.equal(valSpan.textContent, '13px', `${spec.name}: reset updates px readout to 13px`);
+    assert.equal(resetBtn.disabled, true, `${spec.name}: reset disables button when feed overrides cleared`);
+    assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), { track: { amount: 20 } }, `${spec.name}: per-feed reset clears monitor while preserving track override`);
+    assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: reset keeps cfg font drawer open in place`);
+
+    // Switching active tab to 'track' applies track.amount=20px and updates cfg font rows to track fields
+    await prefs.updateCol('c1', { active: 'track' });
+    await tick(15);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'amount'), '20px', `${spec.name}: switching to track sets ${spec.fsPrefix}amount=20px`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'maker'), '13px', `${spec.name}: switching to track sets default maker=13px`);
+    assert.ok(aside.querySelector(spec.fieldRowSel('amount')), `${spec.name}: cfg drawer switches rows to track fields`);
+
+    env.ctx[spec.syncKey](false);
+  }
+});
+
+// 78. BasedBot Robinhood Live Trades bridging (DOM/API/Cache/Filter) + X Followed stability across refresh & tap replay
+await checkAsync('78. BasedBot Robinhood Live Trades bridging & twitter_mine refresh stability + early tap replay', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+
+  // (a) Live Trades DOM row without /wallet/ link + BUY0.0₇174 subscript + Robinhood cache/sync + filter empty state
+  {
+    const rbAddr = '0xf9d30a05a63d795e3ef37b34143f33b2cbef0f14';
+    const rbWallet = '0xFeferWallet00000000000000000000000000001';
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: `/token/robinhood/${rbAddr}`,
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{
+      address: rbWallet,
+      label: 'fefer 40w1%准新｜004低频XXYY重点',
+      image_url: 'https://cdn.basedbot.app/ava/fefer.png'
+    }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1440 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    const liveTradesPanel = makeEl('div', {},
+      makeEl('div', {}, makeEl('span', { text: '实时交易' })),
+      makeEl('div', {},
+        makeEl('span', { text: '钱包' }),
+        makeEl('span', { text: '市值' }),
+        makeEl('span', { text: '交易' })
+      ),
+      makeEl('div', {},
+        makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: 'FUN加仓89d' }),
+        makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: 'fefer 40w1%准新｜004低频XXYY重点' }),
+        makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: '$18.3K' }),
+        makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: 'BUY0.0₇174' }),
+        makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: '18m' })
+      )
+    );
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost, liveTradesPanel));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    const domItems = bh.FEEDS.track.read(doc, 'robinhood');
+    assert.equal(domItems.length, 1, 'readBasedbotTrackDom extracts Robinhood Live Trades row without /wallet/ link');
+    assert.equal(domItems[0].chain, 'robinhood');
+    assert.equal(domItems[0].symbol, 'FUN');
+    assert.equal(domItems[0].maker, 'fefer 40w1%准新｜004低频XXYY重点');
+    assert.equal(domItems[0].walletAddress, rbWallet);
+    assert.equal(domItems[0].makerHref, `/wallet/${rbWallet}`);
+    assert.equal(domItems[0].side, 'buy');
+    assert.equal(domItems[0].sideText, '加仓');
+    assert.equal(domItems[0].amount, '0.0₇174 ETH');
+    assert.equal(domItems[0].mc, '$18.3K');
+    assert.equal(domItems[0].age, '18m');
+    assert.ok(domItems[0].tsMs > 0);
+
+    // parseBasedbotTrackPayload preserves tiny Robinhood nativeAmount & parseTrackNativeAmount handles subscript
+    const apiParsed = bh.parseBasedbotTrackPayload({
+      trades: [{
+        txHash: '0xRbApi78',
+        chain: 4663,
+        tokenAddress: rbAddr,
+        tokenSymbol: 'FUN',
+        walletAddress: rbWallet,
+        type: 'buy',
+        actionLabel: 'buy_more',
+        volumeNative: 0.0000000174,
+        marketCap: 18300,
+        timestamp: Math.floor(Date.now() / 1000) - 60
+      }]
+    });
+    assert.equal(apiParsed.length, 1);
+    assert.equal(apiParsed[0].amount, '0.0₇174 ETH', 'parseBasedbotTrackPayload formats sub-0.0001 native amounts with subscript instead of dropping digits');
+    const parsedSubNum = bh.parseTrackNativeAmount('0.0₇174 ETH', 'robinhood');
+    assert.ok(parsedSubNum > 1.7e-8 && parsedSubNum < 1.8e-8, 'parseTrackNativeAmount parses subscript native amounts');
+
+    // mergeStreamItems deduplicates domtr: against API row with identical semantic fields
+    const deduped = bh.mergeStreamItems(apiParsed, domItems, 300, { chain: 'robinhood' }).items;
+    assert.equal(deduped.length, 1, 'mergeStreamItems deduplicates matching domtr: against API row');
+    assert.equal(deduped[0].txHash, '0xRbApi78', 'mergeStreamItems keeps richer API row over domtr:');
+
+    // all:track with only Solana trades must NOT shadow robinhood:track cache
+    bh.saveCache('all', 'track', [{ kind: 'track', id: 'sol-78', chain: 'solana', addr: 'So78', symbol: 'SOL78', maker: 'S', side: 'buy', sideText: '买入', amount: '1 SOL', mc: '$50K', tsMs: Date.now() }]);
+    bh.saveCache('robinhood', 'track', apiParsed);
+    const rbCached = bh.getCache('robinhood', 'track') || [];
+    assert.equal(rbCached.length, 1, 'getCache("robinhood", "track") must NOT be shadowed by Solana-only all:track');
+    assert.equal(rbCached[0].symbol, 'FUN');
+
+    // Pinned chainFilter:'robinhood' column mounts and updates when all:track receives a Robinhood trade tap
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    const pinnedCols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'robinhood', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: pinnedCols });
+    await tick(20);
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/tracker/trades', search: '',
+      body: {
+        trades: [{
+          txHash: '0xRbTap78',
+          chain: 4663,
+          tokenAddress: rbAddr,
+          tokenSymbol: 'FUNTAP',
+          walletAddress: rbWallet,
+          type: 'buy',
+          volumeNative: 0.25,
+          marketCap: 22000,
+          timestamp: Math.floor(Date.now() / 1000)
+        }]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    assert.ok(doc.body.textContent.includes('FUNTAP'), 'Pinned robinhood column renders Robinhood trade received on /api/tracker/trades');
+
+    // Filtering out Robinhood trades via trFilter shows filter-empty message (not chain-empty message)
+    const filteredCols = [{ ...pinnedCols[0], trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: true, minAmt: '50' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: filteredCols });
+    await tick(10);
+    assert.ok(/当前过滤无匹配交易/.test(doc.querySelector('.xxbb-sb-empty-text')?.textContent || ''), 'Track filter empty message is not overwritten by allCount chain-empty message');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (b) twitter_mine refresh stability + early tap replay + transient 500 retry + empty sc:xtracker:data preservation
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/So78Tw',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    const docListeners = {};
+    const origDocAdd = doc.addEventListener.bind(doc);
+    doc.addEventListener = (ev, fn, opts) => {
+      (docListeners[ev] ||= []).push({ fn, opts });
+      origDocAdd(ev, fn, opts);
+    };
+    doc.dispatchEvent = ev => {
+      const t = ev?.type || '';
+      for (const rec of [...(docListeners[t] || [])]) rec.fn(ev);
+      return true;
+    };
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+
+    // Seed persisted followed handle + simulate BasedBot booting sc:xtracker:data with temporary empty handles:[]
+    ctx.localStorage.setItem('xxyy_basedbot_x_handles_v1', JSON.stringify({ ts: Date.now(), handles: ['alpha_x'] }));
+    ctx.sessionStorage.setItem('sc:xtracker:data', JSON.stringify({ d: { handles: [], followedTweets: [] } }));
+
+    let meMode = 'wrapped'; // 'wrapped'
+    let tweetsCalls = 0;
+    let tweetsFailFirst = true;
+    ctx.fetch = async (url, init) => {
+      const u = String(url || '');
+      if (u.includes('/api/v1/social-copytrading/me')) {
+        if (meMode === 'wrapped') {
+          return { ok: true, status: 200, json: async () => ({ data: [{ arobase: 'alpha_x', type: 'X' }, { arobase: 'beta_x', type: 'X' }] }) };
+        }
+        return { ok: true, status: 200, json: async () => ([]) };
+      }
+      if (u.includes('/api/x-tracker/tweets')) {
+        tweetsCalls++;
+        if (tweetsFailFirst && tweetsCalls === 1) {
+          return { ok: false, status: 500, json: async () => ({ error: 'transient' }) };
+        }
+        const parsedBody = JSON.parse(String(init?.body || '{}'));
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            data: parsedBody.usernames.map((uName, idx) => ({
+              id: `xt-78-${tweetsCalls}-${idx}`,
+              text: `Tweet from ${uName}`,
+              createdAt: '2026-12-05 10:00:00+00',
+              author: { username: uName, displayName: uName }
+            }))
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const host = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, host));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    // Empty sc:xtracker:data.d.handles:[] MUST NOT wipe persisted xxyy_basedbot_x_handles_v1
+    const readHandles = bh.readBasedbotFollowedXHandles();
+    assert.deepEqual(Array.from(readHandles.handles), ['alpha_x'], 'Temporary empty sc:xtracker:data handles:[] must not wipe cached followed X handles');
+
+    // Empty authoritative cache + wrapped { data: [...] } /api/v1/social-copytrading/me + transient 500 retry
+    ctx.localStorage.removeItem('xxyy_basedbot_x_handles_v1');
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    const twCols = [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'mine', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: twCols });
+    await tick(30);
+    // After first 500 failure, must NOT show '暂无已关注的推特动态' while retrying
+    assert.equal(/暂无已关注的推特动态/.test(doc.querySelector('.xxbb-sb-empty-text')?.textContent || ''), false, 'Transient /api/x-tracker/tweets 500 must not falsely show empty state');
+    await tick(1300);
+    const recoveredMine = bh.getCache('all', 'twitter_mine') || [];
+    assert.equal(recoveredMine.length, 2, 'twitter_mine recovers after transient 500 retry and fetches both @alpha_x and @beta_x from wrapped /social-copytrading/me');
+
+    // Empty /verified-handles tap and single-handle /tweets tap must NOT wipe authoritative [@alpha_x, @beta_x]
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/x-tracker/verified-handles', search: '',
+      body: { data: { verified: [], unseen: [] } }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(bh.readBasedbotFollowedXHandles().handles.length, 2, 'Empty /verified-handles must not wipe authoritative followed X handles');
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/x-tracker/tweets', search: '', reqUsernames: ['alpha_x'],
+      body: { data: [] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal((bh.getCache('all', 'twitter_mine') || []).length, 2, 'Single-handle empty /tweets tap must not wipe other followed accounts');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (c) basedbot-tap.js early-boot queue replays via xxbb:tap-ready without losing pre-document_end fetches
+  {
+    const posted = [];
+    const loc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/token/solana/So78' };
+    const docEvs = {};
+    const fakeDoc = {
+      addEventListener(ev, fn) { (docEvs[ev] ||= []).push(fn); },
+      dispatchEvent(ev) { for (const fn of (docEvs[ev.type] || [])) fn(ev); return true; }
+    };
+    const fakeFetch = async () => ({
+      ok: true, status: 200,
+      clone() { return { text: async () => JSON.stringify({ data: [{ arobase: 'early_x', type: 'X' }] }) }; }
+    });
+    const win = { location: loc, frameElement: null, fetch: fakeFetch };
+    win.top = win;
+    win.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const tapCtx = { window: win, document: fakeDoc, location: loc, fetch: fakeFetch, URL, URLSearchParams, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(readText('basedbot-tap.js'), tapCtx);
+
+    await tapCtx.fetch('https://api.basedbot.app/api/v1/social-copytrading/me', { method: 'GET' });
+    await tick(10);
+    const beforeReadyCount = posted.length;
+    assert.equal(beforeReadyCount, 1);
+    fakeDoc.dispatchEvent({ type: 'xxbb:tap-ready' });
+    assert.equal(posted.length, 2, 'xxbb:tap-ready replays early-boot tapped message');
+    assert.equal(posted[1].msg.path, '/api/v1/social-copytrading/me');
+    assert.equal(posted[1].msg._tapSeq, posted[0].msg._tapSeq);
+  }
+});
+
+// 79. BasedBot Live Trades table-fixed/multi-link TD/WS/auto-clobber fixes & twitter_mine sticky tap / sync-fail / empty-recovery regressions
+await checkAsync('BasedBot Live Trades table-fixed & auto-clobber + WS push, sticky early tap queue & twitter_mine sync-fail/recovery', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+  // (a) table.w-full.table-fixed with 钱包/市值/交易 headers, TD with multiple <a> children, BUY1.5ETH, BUYER symbol, auto-chain non-clobber & WS eip155:4663
+  {
+    const rbAddr = '0xf9d30a05a63d795e3ef37b34143f33b2cbef0f14';
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: `/token/robinhood/${rbAddr}`,
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+
+    const solWallet = 'SoTracked790000000000000000000000000000001';
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify({ d: { wallets: [{ address: solWallet, label: 'SolWhale79' }] } }));
+
+    let returnRbOnTrades = false;
+    ctx.fetch = async url => {
+      if (String(url).includes('/api/tracker/trades')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            trades: returnRbOnTrades
+              ? [{
+                  txHash: '0xWsRb79',
+                  chainId: 'eip155:4663',
+                  tokenAddress: rbAddr,
+                  tokenSymbol: 'WSRB79',
+                  walletAddress: solWallet,
+                  type: 'buy',
+                  volumeNative: 0.0000000174,
+                  marketCap: 25000,
+                  timestamp: Math.floor(Date.now() / 1000)
+                }]
+              : [{
+                  txHash: 'SoOnly79',
+                  chain: 'solana',
+                  tokenAddress: 'SoTok79',
+                  tokenSymbol: 'SOL79',
+                  walletAddress: solWallet,
+                  type: 'buy',
+                  volumeNative: 1.5,
+                  marketCap: 90000,
+                  timestamp: Math.floor(Date.now() / 1000)
+                }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1440 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    const liveTradesTable = makeEl('div', {},
+      makeEl('div', {}, makeEl('span', { text: '实时交易 (2)' })),
+      makeEl('table', { className: 'w-full table-fixed' },
+        makeEl('thead', {},
+          makeEl('tr', {},
+            makeEl('th', { text: '钱包' }),
+            makeEl('th', { text: '市值' }),
+            makeEl('th', { text: '交易' })
+          )
+        ),
+        makeEl('tbody', {},
+          makeEl('tr', {},
+            makeEl('td', {},
+              makeEl('a', { attrs: { href: `/token/robinhood/${rbAddr}` }, text: 'BUYER加仓12d' }),
+              makeEl('a', { attrs: { href: `/token/robinhood/${rbAddr}` }, text: 'fefer_remark_79' })
+            ),
+            makeEl('td', {}, makeEl('a', { attrs: { href: `/token/robinhood/${rbAddr}` }, text: '$18.3K' })),
+            makeEl('td', {},
+              makeEl('a', { attrs: { href: `/token/robinhood/${rbAddr}` }, text: 'BUY1.5ETH' }),
+              makeEl('a', { attrs: { href: `/token/robinhood/${rbAddr}` }, text: '5m' })
+            )
+          )
+        )
+      )
+    );
+    // Dashboard activity table must still be excluded
+    const dashTbl = makeEl('div', { attrs: { 'data-xxbb-dashboard': 'true' } },
+      makeEl('table', { className: 'w-full table-fixed' },
+        makeEl('thead', {}, makeEl('tr', {}, makeEl('th', { text: '时间' }), makeEl('th', { text: '价格' }))),
+        makeEl('tbody', {}, makeEl('tr', {}, makeEl('td', {}, makeEl('a', { attrs: { href: `/token/robinhood/${rbAddr}` }, text: 'DASH_NOISE' }), makeEl('span', { text: 'BUY 2 ETH' }))))
+      )
+    );
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost, liveTradesTable, dashTbl));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    const domItems = bh.FEEDS.track.read(doc, 'robinhood');
+    assert.equal(domItems.length, 1, 'Reads Live Trades inside table.w-full.table-fixed while ignoring [data-xxbb-dashboard] table');
+    assert.equal(domItems[0].symbol, 'BUYER', 'Token starting with BUY is not skipped as action');
+    assert.equal(domItems[0].maker, 'fefer_remark_79', 'Multi-link TD does not concatenate token+remark into maker');
+    assert.equal(domItems[0].amount, '1.5 ETH', 'Attached non-subscript BUY1.5ETH parses cleanly');
+
+    // Auto chainFilter on /token/robinhood/ keeps Robinhood trade even when /api/tracker/trades falls back to Solana-only all:track
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    const autoCols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: autoCols });
+    await tick(35);
+    assert.ok(doc.body.textContent.includes('BUYER'), 'Auto robinhood track column preserves Robinhood trade instead of being clobbered by Solana-only fallback');
+    assert.equal(doc.body.textContent.includes('SOL79'), false, 'Solana fallback does not replace populated Robinhood track column');
+
+    // WS SWAP_INSERT with eip155:4663 triggers native poll (without synthesizing rows) and resolves Robinhood chainId cleanly
+    assert.equal(bh.normalizeBasedbotChainKey('eip155:4663'), 'robinhood', 'Normalizes eip155:4663 to robinhood');
+    returnRbOnTrades = true;
+    const handledWs = bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: {
+        type: 'SWAP_INSERT',
+        data: {
+          txHash: '0xWsRb79',
+          chainId: 'eip155:4663',
+          tokenAddress: rbAddr,
+          walletAddress: solWallet,
+          type: 'buy'
+        }
+      }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(handledWs, true, 'WS SWAP_INSERT for tracked wallet triggers native track poll');
+    await tick(35);
+    assert.ok((bh.getCache('all', 'track') || []).some(it => it.symbol === 'WSRB79' && it.chain === 'robinhood'), 'Native poll triggered by WS SWAP_INSERT ingests eip155:4663 Robinhood trade into all:track');
+    assert.ok(doc.body.textContent.includes('WSRB79'), 'Auto robinhood column renders Robinhood trade polled from WS SWAP_INSERT');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (b) basedbot-tap.js sticky early-boot queue survives 50 noisy WS ticks before xxbb:tap-ready
+  {
+    const posted = [];
+    const loc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/base' };
+    const docEvs = {};
+    const fakeDoc = {
+      addEventListener(ev, fn) { (docEvs[ev] ||= []).push(fn); },
+      dispatchEvent(ev) { for (const fn of (docEvs[ev.type] || [])) fn(ev); return true; }
+    };
+    class FakeWs {
+      constructor(url) { this.url = url; this._ls = {}; }
+      addEventListener(t, fn) { (this._ls[t] ||= []).push(fn); }
+      _emit(data) { for (const fn of (this._ls.message || [])) fn({ data: JSON.stringify(data) }); }
+    }
+    const fakeFetch = async url => ({
+      ok: true, status: 200,
+      clone() {
+        return {
+          text: async () => String(url).includes('social-copytrading/me')
+            ? JSON.stringify({ data: [{ x_username: 'sticky_x79' }] })
+            : JSON.stringify({ data: [{ id: 'tw79', author: { username: 'sticky_x79' }, text: 'Sticky early tweet' }] })
+        };
+      }
+    });
+    const win = { location: loc, frameElement: null, fetch: fakeFetch, WebSocket: FakeWs };
+    win.top = win;
+    win.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const tapCtx = { window: win, document: fakeDoc, location: loc, fetch: fakeFetch, WebSocket: FakeWs, URL, URLSearchParams, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(readText('basedbot-tap.js'), tapCtx);
+
+    await tapCtx.fetch('https://api.basedbot.app/api/v1/social-copytrading/me', { method: 'GET' });
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/tweets', { method: 'POST', body: JSON.stringify({ usernames: ['sticky_x79'] }) });
+    const ws = new tapCtx.WebSocket('wss://api.basedbot.app/ws');
+    for (let i = 0; i < 50; i++) {
+      ws._emit({ type: 'POOL_UPDATE', data: { address: '0xpool' + i, marketCap: 1000 + i } });
+    }
+    await tick(10);
+    posted.length = 0;
+    fakeDoc.dispatchEvent({ type: 'xxbb:tap-ready' });
+    const replayedPaths = posted.map(p => p.msg.path);
+    assert.ok(replayedPaths.includes('/api/v1/social-copytrading/me'), 'Sticky early-boot queue preserves /social-copytrading/me past 50 WS ticks');
+    assert.ok(replayedPaths.includes('/api/x-tracker/tweets'), 'Sticky early-boot queue preserves /api/x-tracker/tweets past 50 WS ticks');
+  }
+
+  // (c) twitter_mine: empty sc:xtracker:data hasKnown=false, 401/500 /me sync failure does not confirmedEmpty, and reqUsernames tap recovers after empty /me
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/base',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+    ctx.sessionStorage.setItem('sc:xtracker:data', JSON.stringify({ d: { handles: [], followedTweets: [] } }));
+
+    let meStatus = 401;
+    let meBody = {};
+    ctx.fetch = async url => {
+      if (String(url).includes('/api/v1/social-copytrading/me')) {
+        return { ok: meStatus === 200, status: meStatus, json: async () => meBody };
+      }
+      if (String(url).includes('/api/x-tracker/tweets')) {
+        return { ok: true, status: 200, json: async () => ({ data: [{ id: 'tw79_ok', text: 'Recovered tweet 79', createdAt: '2026-12-05 11:00:00+00', author: { username: 'xuser79', displayName: 'XUser79' } }] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const gridHost = makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, gridHost));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    assert.equal(bh.readBasedbotFollowedXHandles().hasKnown, false, 'Empty sc:xtracker:data.d.handles:[] alone must not set hasKnown=true');
+    const mineRes401 = await bh.fetchBasedbotTwitterApi('mine');
+    assert.equal(mineRes401.ok, false, '401 /social-copytrading/me must return ok:false');
+    assert.equal(mineRes401.confirmedEmpty, false, '401 /social-copytrading/me must NEVER return confirmedEmpty:true');
+
+    // Simulate /me returning temporary [] while auth hydrates, followed by /api/x-tracker/tweets tap with reqUsernames + tweets
+    meStatus = 200;
+    meBody = [];
+    await bh.fetchBasedbotTwitterApi('mine', '', { force: true });
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    const twCols = [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'mine', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: twCols });
+    await tick(15);
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/x-tracker/tweets', search: '', reqUsernames: ['xuser79'],
+      body: { data: [{ id: 'tw79_rec', text: 'Recovered via tap', createdAt: '2026-12-05 11:05:00+00', author: { username: 'xuser79', displayName: 'XUser79' } }] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal((bh.getCache('all', 'twitter_mine') || []).length, 1, 'reqUsernames tap recovers twitter_mine even after temporary empty /me');
+    assert.ok(doc.body.textContent.includes('Recovered via tap'), 'View displays recovered tweet instead of wiping it');
+
+    // Wrapped { data: [{ x_username }] } also extracts cleanly
+    meBody = { data: [{ x_username: 'xuser79_new' }] };
+    await bh.fetchBasedbotTwitterApi('mine', '', { force: true });
+    assert.deepEqual(Array.from(bh.readBasedbotFollowedXHandles().handles), ['xuser79_new'], 'extractFollowedXHandlesFromBody recognizes x_username objects');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+});
+
+// 80. BasedBot sc:tracker_history:* + .footer-bar Live Trades + inline group badge dedupe + twitter_mine retry-exhaustion & sc:xtracker:data recovery
+await checkAsync('BasedBot sc:tracker_history:*, .footer-bar Live Trades, inline group badge fuzzy dedupe & twitter_mine retry-exhaustion/recovery', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+
+  // (a) sc:tracker_history:* boot & poll + .footer-bar Live Trades + inline group badge + non-early-return + fuzzy amount dedupe & distinct txHash preservation
+  {
+    const rbAddr = '0xf9d30a05a63d795e3ef37b34143f33b2cbef0f14';
+    const rbAddr2 = '0x8888888888888888888888888888888888888888';
+    const rbWallet = '0xf86a000000000000000000000000000000000001';
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: `/token/robinhood/${rbAddr}`,
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+
+    // Wallet remark WITHOUT group badge in trackerBoot:w:*, group name in trackerBoot:g:*, token symbol in tsnap
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify({
+      d: { wallets: [{ address: rbWallet, label: 'fefer 40w1%准新｜004低频', group_id: 6988 }] }
+    }));
+    ctx.localStorage.setItem('trackerBoot:g:1', JSON.stringify({
+      d: [{ id: 6988, name: 'XXYY重点' }]
+    }));
+    ctx.localStorage.setItem(`tsnap:v1:4663:${rbAddr}`, JSON.stringify({
+      d: { symbol: 'FUN', market_cap_usd: 18299.18 }
+    }));
+
+    // Seed sc:tracker_history:* with exact live FUN entry (and __idx which must be ignored)
+    ctx.sessionStorage.setItem('sc:tracker_history:__idx', JSON.stringify(['all:4663']));
+    ctx.sessionStorage.setItem('sc:tracker_history:all:4663', JSON.stringify({
+      d: {
+        items: [{
+          chainId: 4663,
+          tokenAddress: rbAddr,
+          walletAddress: rbWallet,
+          walletLabel: 'fefer 40w1%准新｜004低频',
+          group_id: 6988,
+          volumeNative: 1.7478461014161025e-8,
+          marketCap: 18299.18,
+          actionLabel: 'buy_more',
+          timestamp: '2026-12-05T14:51:16Z'
+        }],
+        hasMore: false,
+        degraded: false
+      },
+      ts: Date.now()
+    }));
+
+    // /api/tracker/trades returns a NEWER Robinhood trade (RB_NEW), which used to cause early return before reading DOM or sc:tracker_history
+    ctx.fetch = async url => {
+      if (String(url).includes('/api/tracker/trades')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            trades: [{
+              txHash: '0xRbNewer80',
+              chainId: 4663,
+              tokenAddress: '0x9999999999999999999999999999999999999999',
+              tokenSymbol: 'RBNEW',
+              walletAddress: rbWallet,
+              type: 'buy',
+              volumeNative: 0.5,
+              marketCap: 42000,
+              timestamp: '2026-12-05T15:00:00Z'
+            }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1440 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    // Live Trades panel mounted inside .footer-bar drawer, containing BOTH matching FUN (0.0₇174 vs 0.0₇175) and an extra DOM-only FUN2 row
+    const footerBar = makeEl('div', { className: 'footer-bar' },
+      makeEl('div', {},
+        makeEl('div', {}, makeEl('span', { text: '实时交易' })),
+        makeEl('div', {}, makeEl('span', { text: '钱包' }), makeEl('span', { text: '市值' }), makeEl('span', { text: '交易' })),
+        makeEl('div', {},
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: 'FUN加仓89d' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: 'fefer 40w1%准新｜004低频XXYY重点' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: '$18.3K' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: 'BUY0.0₇174' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` }, text: '18m' })
+        ),
+        makeEl('div', {},
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr2}` }, text: 'FUNDOM2加仓1d' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr2}` }, text: 'fefer 40w1%准新｜004低频XXYY重点' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr2}` }, text: '$9.1K' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr2}` }, text: 'BUY0.02ETH' }),
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr2}` }, text: '1m' })
+        )
+      )
+    );
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost, footerBar));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    // 1) Boot hydration reads sc:tracker_history:* cleanly
+    const bootTrack = bh.getCache('all', 'track') || [];
+    assert.equal(bootTrack.length, 1, 'Boot seeds all:track from sessionStorage sc:tracker_history:*');
+    assert.equal(bootTrack[0].symbol, 'FUN');
+    assert.equal(bootTrack[0].chain, 'robinhood');
+    assert.equal(bootTrack[0].maker, 'fefer 40w1%准新｜004低频');
+    assert.equal(bootTrack[0].sideText, '加仓');
+    assert.equal(bootTrack[0].amount, '0.0₇175 ETH');
+    assert.equal(bootTrack[0].mc, '$18.3K');
+
+    // 2) actionLabel-only sell_all / sell_partial resolve side='sell'
+    const sellParsed = bh.parseBasedbotTrackPayload({
+      items: [
+        { chainId: 4663, tokenAddress: rbAddr, tokenSymbol: 'FUN', walletAddress: rbWallet, actionLabel: 'sell_all', volumeNative: 0.1, timestamp: '2026-12-05T14:52:00Z' },
+        { chainId: 4663, tokenAddress: rbAddr, tokenSymbol: 'FUN', walletAddress: rbWallet, actionLabel: 'sell_partial', volumeNative: 0.05, timestamp: '2026-12-05T14:53:00Z' }
+      ]
+    });
+    assert.equal(sellParsed[0].side, 'sell');
+    assert.equal(sellParsed[0].sideText, '清仓');
+    assert.equal(sellParsed[1].side, 'sell');
+    assert.equal(sellParsed[1].sideText, '减仓');
+
+    // 3) readBasedbotTrackDom reads .footer-bar Live Trades & resolves inline group badge suffix 'fefer 40w1%准新｜004低频XXYY重点'
+    const domFooter = bh.FEEDS.track.read(doc, 'robinhood');
+    assert.equal(domFooter.length, 2, 'readBasedbotTrackDom reads Live Trades inside .footer-bar');
+    assert.equal(domFooter[0].symbol, 'FUN');
+    assert.equal(domFooter[0].walletAddress, rbWallet);
+    assert.equal(domFooter[0].maker, 'fefer 40w1%准新｜004低频');
+    assert.equal(domFooter[0].amount, '0.0₇174 ETH');
+
+    // 4) Fuzzy dedupe between 0.0₇175 ETH (sc:tracker_history) and 0.0₇174 ETH (DOM) in BOTH directions
+    assert.equal(bh.mergeStreamItems(bootTrack, [domFooter[0]], 300, { chain: 'robinhood' }).items.length, 1, 'Fuzzy dedupe drops DOM 0.0₇174 when sc:tracker_history 0.0₇175 exists');
+    assert.equal(bh.mergeStreamItems([domFooter[0]], bootTrack, 300, { chain: 'robinhood' }).items.length, 1, 'Fuzzy dedupe replaces DOM 0.0₇174 when sc:tracker_history 0.0₇175 arrives');
+
+    // 5) Distinct txHashes with identical (token, wallet, side, amount) are NOT collapsed
+    const sameAmtA = { kind: 'track', id: 'txa', txHash: '0xTxA', chain: 'robinhood', addr: rbAddr, symbol: 'FUN', walletAddress: rbWallet, maker: 'fefer', side: 'buy', sideText: '买入', amount: '0.1 ETH', nativeAmount: 0.1, nativeUnit: 'ETH', tsMs: 1700000001000 };
+    const sameAmtB = { kind: 'track', id: 'txb', txHash: '0xTxB', chain: 'robinhood', addr: rbAddr, symbol: 'FUN', walletAddress: rbWallet, maker: 'fefer', side: 'buy', sideText: '买入', amount: '0.1 ETH', nativeAmount: 0.1, nativeUnit: 'ETH', tsMs: 1700000002000 };
+    assert.equal(bh.mergeStreamItems([sameAmtA], [sameAmtB], 300, { chain: 'robinhood' }).items.length, 2, 'Two distinct txHashes with identical amount are preserved');
+
+    // 6) triggerColFeedLoad does NOT return early on RBNEW; merges RBNEW (/api/tracker/trades) + FUN (sc:tracker_history) + FUNDOM2 (.footer-bar DOM) without duplicate FUN
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    const rbCols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'robinhood', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: rbCols });
+    await tick(35);
+    const rbCached = bh.getCache('robinhood', 'track') || [];
+    assert.equal(rbCached.length, 3, 'Robinhood track merges RBNEW + sc:tracker_history FUN + footer-bar FUNDOM2 without duplicating FUN');
+    assert.ok(rbCached.some(x => x.symbol === 'RBNEW') && rbCached.some(x => x.symbol === 'FUN') && rbCached.some(x => x.symbol === 'FUNDOM2'));
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (b) twitter_mine: retry exhaustion does NOT show '暂无已关注的推特动态', empty /api/x-tracker/* never wipes handles, and sc:xtracker:data recovers after early empty /me
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/base',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    // Speed up retry delays (600..3000ms -> 8ms) in this isolated VM context
+    const origSetTimeout = setTimeout;
+    ctx.setTimeout = (fn, ms) => origSetTimeout(fn, Math.min(Number(ms) || 0, 8));
+    ctx.clearTimeout = id => clearTimeout(id);
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+
+    let meStatus = 500;
+    let meBody = {};
+    let tweetsFail = true;
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/api/v1/social-copytrading/me')) {
+        return { ok: meStatus === 200, status: meStatus, json: async () => meBody };
+      }
+      if (u.includes('/api/x-tracker/tweets')) {
+        if (tweetsFail) return { ok: false, status: 500, json: async () => ({ error: 'transient' }) };
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            data: [{ id: 'tw80_ok', text: 'Recovered 80', createdAt: '2026-12-05 15:10:00+00', author: { username: 'rec_x80', displayName: 'Rec80' } }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const gridHost = makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, gridHost));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    const twCols = [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'mine', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: twCols });
+    // Let all 4 retry timers exhaust (~5 * 8ms + async ticks)
+    await tick(120);
+    const emptyAfterExhaust = doc.querySelector('.xxbb-sb-empty-text')?.textContent || '';
+    assert.equal(/暂无已关注的推特动态/.test(emptyAfterExhaust), false, 'Exhausting 4 retries on 500 sync failure must NOT falsely display 暂无已关注的推特动态');
+    assert.ok(/同步失败/.test(emptyAfterExhaust), 'Exhausting 4 retries on 500 sync failure shows sync-failed retry message');
+
+    // Early /me returns [] (session not hydrated yet), then /api/x-tracker/accounts returns { accounts: [] } -> then native sc:xtracker:data populates
+    meStatus = 200;
+    meBody = [];
+    await bh.fetchBasedbotTwitterApi('mine', '', { force: true });
+    assert.equal(bh.readBasedbotFollowedXHandles().handles.length, 0);
+
+    // Populating sc:xtracker:data AFTER early empty /me immediately recovers handles & followedTweets!
+    ctx.sessionStorage.setItem('sc:xtracker:data', JSON.stringify({
+      d: {
+        handles: [{ username: 'rec_x80', type: 'X' }],
+        followedTweets: [{ id: 'tw80_sc', author: { username: 'rec_x80', displayName: 'Rec80' }, text: 'Sc tweet 80', createdAt: '2026-12-05 15:05:00+00' }]
+      },
+      ts: Date.now()
+    }));
+    assert.deepEqual(Array.from(bh.readBasedbotFollowedXHandles().handles), ['rec_x80'], 'readBasedbotFollowedXHandles recovers from updated sc:xtracker:data after early empty /me');
+
+    // Empty array on /api/x-tracker/accounts must NOT wipe recovered handles or twitter_mine cache
+    tweetsFail = false;
+    await bh.fetchBasedbotTwitterApi('mine');
+    bh.saveCache('all', 'twitter_mine', [{ kind: 'twitter', id: 'tw80_keep', handle: '@rec_x80', author: 'Rec80', body: 'Keep me', mineVerified: true, followedSource: 'x_tracker', tsMs: Date.now() }]);
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/x-tracker/accounts', search: '',
+      body: { accounts: [] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.deepEqual(Array.from(bh.readBasedbotFollowedXHandles().handles), ['rec_x80'], 'Empty /api/x-tracker/accounts response must NOT wipe followed handles');
+    assert.equal((bh.getCache('all', 'twitter_mine') || []).length, 1, 'Empty /api/x-tracker/accounts response must NOT purge twitter_mine cache');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (c) basedbot-tap.js preserves two early-boot /api/x-tracker/tweets calls with distinct reqUsernames
+  {
+    const posted = [];
+    const loc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/base' };
+    const docEvs = {};
+    const fakeDoc = {
+      addEventListener(ev, fn) { (docEvs[ev] ||= []).push(fn); },
+      dispatchEvent(ev) { for (const fn of (docEvs[ev.type] || [])) fn(ev); return true; }
+    };
+    const fakeFetch = async () => ({
+      ok: true, status: 200,
+      clone() { return { text: async () => JSON.stringify({ data: [] }) }; }
+    });
+    const win = { location: loc, frameElement: null, fetch: fakeFetch };
+    win.top = win;
+    win.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const tapCtx = { window: win, document: fakeDoc, location: loc, fetch: fakeFetch, URL, URLSearchParams, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(readText('basedbot-tap.js'), tapCtx);
+
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/tweets', { method: 'POST', body: JSON.stringify({ usernames: ['user_a'] }) });
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/tweets', { method: 'POST', body: JSON.stringify({ usernames: ['user_b'] }) });
+    await tick(10);
+    posted.length = 0;
+    fakeDoc.dispatchEvent({ type: 'xxbb:tap-ready' });
+    const replayedUsers = posted.map(p => (p.msg.reqUsernames || [])[0]);
+    assert.deepEqual(replayedUsers, ['user_a', 'user_b'], 'Sticky early-boot queue preserves distinct /api/x-tracker/tweets requests');
+  }
+});
+
+// 81. Independent audit fixes: single-<a> wrapper rows, >300 cap-before-sort, reverse DOM enrichment, empty tweets reqUsernames WS recovery & stickyTapKey >6 handles
+await checkAsync('BasedBot audit fixes: single-<a> Live Trades row, >300 cap-after-sort, reverse DOM enrichment & reqUsernames/stickyTapKey edge cases', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+
+  // (a) Single-<a> row wrapper + <svg> child + shortAddr sc:tracker_history enriched by DOM + >300 cap-after-sort + multi-chunk readNativeTrackerHistory
+  {
+    const rbAddr = '0xf9d30a05a63d795e3ef37b34143f33b2cbef0f14';
+    const rbWallet = '0xf86a000000000000000000000000000000000001';
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: `/token/robinhood/${rbAddr}`,
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify({
+      d: { wallets: [{ address: rbWallet, label: 'fefer 40w1%准新｜004低频', group_id: 6988 }] }
+    }));
+    ctx.localStorage.setItem('trackerBoot:g:1', JSON.stringify({
+      d: [{ id: 6988, name: 'XXYY重点' }]
+    }));
+    // Notice NO tsnap entry and NO tokenSymbol in sc:tracker_history, plus 2 chunks totaling 320 items where newest item is in chunk 1!
+    const baseNow = Date.now();
+    const chunk1Items = [{
+      chainId: 4663,
+      tokenAddress: rbAddr,
+      walletAddress: rbWallet,
+      walletLabel: 'fefer 40w1%准新｜004低频',
+      volumeNative: 1.7478461014161025e-8,
+      marketCap: 18299.18,
+      actionLabel: 'buy_more',
+      timestamp: new Date(baseNow - 60000).toISOString()
+    }];
+    for (let i = 0; i < 199; i++) {
+      chunk1Items.push({
+        txHash: `0xC1_${i}`,
+        chainId: 501,
+        tokenAddress: `SoC1_${i}`,
+        tokenSymbol: `C1_${i}`,
+        walletAddress: rbWallet,
+        type: 'sell',
+        volumeNative: 1,
+        timestamp: new Date(baseNow - 120000 - i * 1000).toISOString()
+      });
+    }
+    const chunk2Items = [];
+    for (let i = 0; i < 150; i++) {
+      chunk2Items.push({
+        txHash: `0xC2_${i}`,
+        chainId: 501,
+        tokenAddress: `SoC2_${i}`,
+        tokenSymbol: `C2_${i}`,
+        walletAddress: rbWallet,
+        type: 'sell',
+        volumeNative: 1,
+        timestamp: new Date(baseNow - 500000 - i * 1000).toISOString()
+      });
+    }
+    ctx.sessionStorage.setItem('sc:tracker_history:all:1', JSON.stringify({ d: { items: chunk1Items }, ts: baseNow }));
+    ctx.sessionStorage.setItem('sc:tracker_history:all:2', JSON.stringify({ d: { items: chunk2Items }, ts: baseNow - 100000 }));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1440 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    // Single-<a> wrapper row with child <div>s and <svg> inside cells
+    const footerBar = makeEl('div', { className: 'footer-bar' },
+      makeEl('div', {},
+        makeEl('div', {}, makeEl('span', { text: '实时交易' })),
+        makeEl('div', {}, makeEl('span', { text: '钱包' }), makeEl('span', { text: '市值' }), makeEl('span', { text: '交易' })),
+        makeEl('div', {},
+          makeEl('a', { attrs: { href: `https://basedbot.app/token/robinhood/${rbAddr}` } },
+            makeEl('div', { text: 'FUN加仓89d' }),
+            makeEl('div', {}, makeEl('span', {}, makeEl('svg', {}), 'fefer 40w1%准新｜004低频XXYY重点')),
+            makeEl('div', {}, makeEl('span', {}, makeEl('svg', {}), '$18.3K')),
+            makeEl('div', { text: 'BUY0.0₇174' }),
+            makeEl('div', { text: '18m' })
+          )
+        )
+      )
+    );
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost, footerBar));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    // 1) Multi-chunk readNativeTrackerHistory preserves newest FUN trade from chunk1 even when chunk1+chunk2 > 300
+    const bootTrack = bh.getCache('all', 'track') || [];
+    assert.equal(bootTrack.length, 300);
+    assert.ok(bootTrack.some(x => x.chain === 'robinhood' && x.addr === rbAddr), 'Multi-chunk readNativeTrackerHistory preserves newest Robinhood trade across >300 items');
+
+    // 2) Single-<a> wrapper row + <svg> inside cell parses cleanly
+    const domRows = bh.FEEDS.track.read(doc, 'robinhood');
+    assert.equal(domRows.length, 1, 'readBasedbotTrackDom parses single-<a> wrapper row with child <div> cells and <svg> icons');
+    assert.equal(domRows[0].symbol, 'FUN');
+    assert.equal(domRows[0].maker, 'fefer 40w1%准新｜004低频');
+    assert.equal(domRows[0].mc, '$18.3K');
+    assert.equal(domRows[0].amount, '0.0₇174 ETH');
+    assert.equal(domRows[0].age, '18m');
+
+    // 3) Reverse DOM enrichment: sc:tracker_history item lacking tokenSymbol (shortAddr) gets enriched to 'FUN' when domtr: is in incoming OR prev
+    const histFun = bootTrack.find(x => x.chain === 'robinhood' && x.addr === rbAddr);
+    assert.ok(histFun && histFun.symbol !== 'FUN', 'Confirm sc:tracker_history FUN initially fell back to shortAddr');
+    const enrichedFromPrev = bh.mergeStreamItems([histFun], domRows, 300, { chain: 'robinhood' }).items;
+    assert.equal(enrichedFromPrev.length, 1);
+    assert.equal(enrichedFromPrev[0].symbol, 'FUN', 'mergeStreamItems enriches prev non-DOM shortAddr item from incoming domtr:');
+    const enrichedInIncoming = bh.mergeStreamItems([], [histFun, ...domRows], 300, { chain: 'robinhood' }).items;
+    assert.equal(enrichedInIncoming.length, 1);
+    assert.equal(enrichedInIncoming[0].symbol, 'FUN', 'mergeStreamItems enriches earlier incoming non-DOM shortAddr item from later domtr:');
+
+    // 4) Newer domtr: at index 300 (after 300 older items) is NOT dropped before tsMs sort
+    const freshDom = {
+      kind: 'track',
+      id: 'domtr:fresh81',
+      chain: 'robinhood',
+      addr: '0x7777777777777777777777777777777777777777',
+      symbol: 'FRESH81',
+      href: '/token/robinhood/0x7777777777777777777777777777777777777777',
+      walletAddress: rbWallet,
+      maker: 'fefer 40w1%准新｜004低频',
+      side: 'buy',
+      sideText: '买入',
+      amount: '0.5 ETH',
+      nativeAmount: 0.5,
+      nativeUnit: 'ETH',
+      mc: '$10K',
+      tsMs: baseNow - 2000,
+      age: '2s'
+    };
+    const withFreshAfter300 = bh.mergeStreamItems([], [...bootTrack, freshDom], 300, {}).items;
+    assert.equal(withFreshAfter300.length, 300);
+    assert.equal(withFreshAfter300[0].symbol, 'FRESH81', 'Newer domtr: past index 300 survives mergeStreamItems cap-after-sort');
+  }
+
+  // (b) Empty /api/x-tracker/tweets with reqUsernames recovers followed handles after early [] /me for live WS SOCIAL_POST, plus author.screen_name
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/base',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+    ctx.fetch = async url => {
+      if (String(url).includes('/api/v1/social-copytrading/me')) {
+        return { ok: true, status: 200, json: async () => ([]) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const gridHost = makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, gridHost));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    await bh.fetchBasedbotTwitterApi('mine', '', { force: true });
+    assert.equal(bh.readBasedbotFollowedXHandles().handles.length, 0);
+
+    // Native app requests tweets for @ws_only_81 and receives [] (no recent tweets yet)
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/x-tracker/tweets', search: '',
+      reqUsernames: ['ws_only_81'],
+      body: { data: [] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.deepEqual(Array.from(bh.readBasedbotFollowedXHandles().handles), ['ws_only_81'], 'Empty /api/x-tracker/tweets with reqUsernames recovers followed handle after early empty /me');
+
+    // Subsequent WS SOCIAL_POST using author.screen_name lands in twitter_mine
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { type: 'SOCIAL_POST', data: [{ id: 'tw81_ws', author: { screen_name: 'ws_only_81', name: 'WS81' }, text: 'Live WS tweet 81', postedAt: '2026-12-05T16:00:00Z' }] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal((bh.getCache('all', 'twitter_mine') || []).length, 1, 'WS tweet with author.screen_name populates twitter_mine after reqUsernames recovery');
+  }
+
+  // (c) basedbot-tap.js stickyTapKey distinguishes /api/x-tracker/tweets batches sharing first 6 usernames
+  {
+    const posted = [];
+    const loc = { origin: 'https://basedbot.app', href: 'https://basedbot.app/base' };
+    const docEvs = {};
+    const fakeDoc = {
+      addEventListener(ev, fn) { (docEvs[ev] ||= []).push(fn); },
+      dispatchEvent(ev) { for (const fn of (docEvs[ev.type] || [])) fn(ev); return true; }
+    };
+    const fakeFetch = async () => ({
+      ok: true, status: 200,
+      clone() { return { text: async () => JSON.stringify({ data: [] }) }; }
+    });
+    const win = { location: loc, frameElement: null, fetch: fakeFetch };
+    win.top = win;
+    win.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const tapCtx = { window: win, document: fakeDoc, location: loc, fetch: fakeFetch, URL, URLSearchParams, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(readText('basedbot-tap.js'), tapCtx);
+
+    const shared6 = ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'];
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/tweets', { method: 'POST', body: JSON.stringify({ usernames: [...shared6, 'u7_a'] }) });
+    await tapCtx.fetch('https://basedbot.app/api/x-tracker/tweets', { method: 'POST', body: JSON.stringify({ usernames: [...shared6, 'u7_b'] }) });
+    await tick(10);
+    posted.length = 0;
+    fakeDoc.dispatchEvent({ type: 'xxbb:tap-ready' });
+    assert.equal(posted.length, 2, 'stickyTapKey preserves both /api/x-tracker/tweets batches even when first 6 usernames match');
+    assert.equal(posted[0].msg.reqUsernames[6], 'u7_a');
+    assert.equal(posted[1].msg.reqUsernames[6], 'u7_b');
+  }
+});
+
+// 82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 13/12/11) across *prefs.js, sidebars, popup & Alt+X panels
+await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 13/12/11) across *prefs.js, sidebars, popup & Alt+X panels', async () => {
+  const tick = (ms = 12) => new Promise(r => setTimeout(r, ms));
+  const plain = v => JSON.parse(JSON.stringify(v));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+  const makeChromeStore = (init = {}) => {
+    const store = structuredClone(init);
+    const listeners = [];
+    return {
+      store,
+      storage: {
+        local: {
+          async get(ks) {
+            const out = {};
+            for (const k of ks) if (k in store) out[k] = structuredClone(store[k]);
+            return out;
+          },
+          async set(obj) {
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const fn of listeners) fn(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => listeners.push(fn),
+          removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+        }
+      }
+    };
+  };
+
+  const EXPECTED_PRESET_A = {
+    title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12,
+    maker: 12, side: 11, amount: 12, symbol: 12, time: 10,
+    author: 12, body: 12, meta: 10
+  };
+  const EXPECTED_PRESET_B = {
+    title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13,
+    maker: 13, side: 12, amount: 13, symbol: 13, time: 11,
+    author: 13, body: 13, meta: 11
+  };
+  const TOKEN_FIELDS = ['title', 'mc', 'price', 'pct', 'age'];
+
+  // (1) All 4 *prefs.js: FONT_PRESET_A, FONT_PRESET_B === FONT_DEFAULTS, frozen FONT_PRESETS, getColFontPreset & applyColFontPreset
+  for (const spec of [
+    { file: 'prefs.js', globalKey: 'xxPrefs', lsColsKey: 'xxyy_gmgn_sidebar_cols_v1', colsKey: 'sidebarCols', tsKey: 'sidebarColsTs', verKey: 'sidebarColsVer' },
+    { file: 'debot-prefs.js', globalKey: 'xxDebotPrefs', lsColsKey: 'xxyy_debot_sidebar_cols_v1', colsKey: 'debot_sidebarCols', tsKey: 'debot_sidebarColsTs', verKey: 'debot_sidebarColsVer' },
+    { file: 'basedbot-prefs.js', globalKey: 'xxBasedbotPrefs', lsColsKey: 'xxyy_basedbot_sidebar_cols_v1', colsKey: 'basedbot_sidebarCols', tsKey: 'basedbot_sidebarColsTs', verKey: 'basedbot_sidebarColsVer' },
+    { file: 'ave-prefs.js', globalKey: 'xxAvePrefs', lsColsKey: 'xxyy_ave_sidebar_cols_v1', colsKey: 'ave_sidebarCols', tsKey: 'ave_sidebarColsTs', verKey: 'ave_sidebarColsVer' }
+  ]) {
+    const lsMap = new Map();
+    const chromeMock = makeChromeStore({
+      [spec.colsKey]: [{ id: 'c1', tabs: ['fav', 'monitor', 'track'], active: 'fav', collapsed: false, width: 288 }],
+      [spec.tsKey]: 1000,
+      [spec.verKey]: 3
+    });
+    const ctx = {
+      navigator: { language: 'zh-CN' },
+      location: { protocol: 'https:', hostname: 'example.com' },
+      localStorage: {
+        getItem: k => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: k => { lsMap.delete(String(k)); }
+      },
+      chrome: { storage: chromeMock.storage },
+      globalThis: null
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText(spec.file), ctx);
+    const p = ctx[spec.globalKey];
+
+    assert.equal(Object.isFrozen(p.FONT_PRESET_A), true, `${spec.file}: FONT_PRESET_A is frozen`);
+    assert.equal(Object.isFrozen(p.FONT_PRESET_B), true, `${spec.file}: FONT_PRESET_B is frozen`);
+    assert.equal(p.FONT_PRESET_B, p.FONT_DEFAULTS, `${spec.file}: FONT_PRESET_B === FONT_DEFAULTS`);
+    assert.equal(Object.isFrozen(p.FONT_PRESETS), true, `${spec.file}: FONT_PRESETS is frozen`);
+    assert.equal(p.FONT_PRESETS.a, p.FONT_PRESET_A, `${spec.file}: FONT_PRESETS.a === FONT_PRESET_A`);
+    assert.equal(p.FONT_PRESETS.b, p.FONT_PRESET_B, `${spec.file}: FONT_PRESETS.b === FONT_PRESET_B`);
+    assert.deepEqual(plain(p.FONT_PRESET_A), EXPECTED_PRESET_A, `${spec.file}: FONT_PRESET_A matches native 12/11/10 contract`);
+    assert.deepEqual(plain(p.FONT_PRESET_B), EXPECTED_PRESET_B, `${spec.file}: FONT_PRESET_B matches default 13/12/11 contract`);
+
+    assert.equal(p.getColFontPreset(null), 'b', `${spec.file}: getColFontPreset(null) -> 'b'`);
+    assert.equal(p.getColFontPreset(undefined), 'b', `${spec.file}: getColFontPreset(undefined) -> 'b'`);
+    assert.equal(p.getColFontPreset({}), 'b', `${spec.file}: getColFontPreset({}) -> 'b'`);
+    assert.equal(p.getColFontPreset({ fonts: {} }, 'all'), 'b', `${spec.file}: getColFontPreset({ fonts: {} }, 'all') -> 'b'`);
+    assert.equal(p.getColFontPreset({ fonts: {} }, 'bogus'), '', `${spec.file}: invalid feed -> ''`);
+
+    let latestOpts = null;
+    let watchCount = 0;
+    await p.watch((_m, _l, _parts, opts) => {
+      watchCount++;
+      latestOpts = opts;
+    });
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'b', `${spec.file}: default column resolves preset 'b'`);
+
+    // Whole-column Preset A ('a')
+    let prevTs = chromeMock.store[spec.tsKey];
+    let countBefore = watchCount;
+    await p.applyColFontPreset('c1', 'a');
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: applyColFontPreset('c1','a') bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBefore, `${spec.file}: applyColFontPreset('c1','a') emits watch`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'a', `${spec.file}: whole-col Preset A resolves 'a'`);
+    for (const feed of Object.keys(p.FONT_FIELDS)) {
+      assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], feed), 'a', `${spec.file}: feed ${feed} resolves 'a'`);
+      for (const f of p.FONT_FIELDS[feed]) {
+        assert.equal(latestOpts.sidebarCols[0].fonts[feed][f], EXPECTED_PRESET_A[f], `${spec.file}: ${feed}.${f} === ${EXPECTED_PRESET_A[f]}`);
+      }
+    }
+    assert.equal(p.getColFontPreset(JSON.parse(lsMap.get(spec.lsColsKey) || '{}').cols?.[0]), 'a', `${spec.file}: localStorage synced Preset A`);
+
+    // Single-feed Preset B ('fav' -> 'b') while other feeds remain 'a'
+    prevTs = chromeMock.store[spec.tsKey] - 1;
+    chromeMock.store[spec.tsKey] = prevTs;
+    countBefore = watchCount;
+    await p.applyColFontPreset('c1', 'b', 'fav');
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: single-feed applyColFontPreset('b','fav') bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBefore, `${spec.file}: single-feed applyColFontPreset('b','fav') emits watch`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'fav'), 'b', `${spec.file}: fav feed restored to 'b'`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'monitor'), 'a', `${spec.file}: monitor feed remains 'a'`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), '', `${spec.file}: mixed feeds resolve whole-col ''`);
+
+    // Single-feed Preset A ('fav' -> 'a') restores whole-col 'a'
+    await p.applyColFontPreset('c1', 'a', 'fav');
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'a', `${spec.file}: single-feed 'a' on fav restores whole-col 'a'`);
+
+    // Custom single-field override -> ''
+    await p.setColFont('c1', 'fav', 'title', 16);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'fav'), '', `${spec.file}: custom field override -> ''`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), '', `${spec.file}: custom field override -> whole-col ''`);
+
+    // Whole-column Preset B ('b') clears fonts to {}
+    prevTs = chromeMock.store[spec.tsKey] - 1;
+    chromeMock.store[spec.tsKey] = prevTs;
+    countBefore = watchCount;
+    await p.applyColFontPreset('c1', 'b');
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: applyColFontPreset('c1','b') bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBefore, `${spec.file}: applyColFontPreset('c1','b') emits watch`);
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), {}, `${spec.file}: applyColFontPreset('c1','b') clears fonts to {}`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'b', `${spec.file}: whole-col Preset B resolves 'b'`);
+
+    // Invalid key or invalid feed -> strict no-op
+    prevTs = chromeMock.store[spec.tsKey];
+    countBefore = watchCount;
+    await p.applyColFontPreset('c1', 'c');
+    await p.applyColFontPreset('c1', '');
+    await p.applyColFontPreset('c1', null);
+    await p.applyColFontPreset('c1', 'a', 'bogus');
+    assert.equal(chromeMock.store[spec.tsKey], prevTs, `${spec.file}: invalid preset key/feed does not bump ${spec.tsKey}`);
+    assert.equal(watchCount, countBefore, `${spec.file}: invalid preset key/feed does not emit watch`);
+  }
+
+  // (2) All 4 sidebars: CSS rules + cfg drawer [data-*-part="cfg-font-presets"] B (13/12/12/12/11) -> A (12/11/11/11/10) -> '+' custom -> B in-place
+  for (const spec of [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', sbFile: 'sidebar.js', cssFile: 'sidebar.css',
+      prefsKey: 'xxPrefs', helpersKey: 'xxSidebarHelpers', syncKey: 'xxSidebarSync',
+      sbKey: 'sidebar', colsKey: 'sidebarCols', verKey: 'sidebarColsVer',
+      pathname: '/sol/token/SoPreset82', origin: 'https://gmgn.ai', hostname: 'gmgn.ai',
+      asideSel: 'aside[data-xxsb]', configSel: '[data-xxsb-part="config"]', fontBoxSel: '.sb-cfg-fonts',
+      presetsSel: '[data-xxsb-part="cfg-font-presets"]', resetSel: '.sb-cfg-fontreset',
+      fsPrefix: '--xxsb-fs-',
+      fieldRowSel: f => `.sb-cfg-fontrow[data-xxsb-font-field="${f}"]`,
+      plusSel: '.sb-cfg-fontbtn[data-xxsb-font-step="1"]',
+      valSel: '.sb-cfg-fontval',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }))
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', sbFile: 'debot-sidebar.js', cssFile: 'debot-sidebar.css',
+      prefsKey: 'xxDebotPrefs', helpersKey: 'xxDebotSidebarHelpers', syncKey: 'xxDebotSidebarSync',
+      sbKey: 'debot_sidebar', colsKey: 'debot_sidebarCols', verKey: 'debot_sidebarColsVer',
+      pathname: '/token/solana/SoPreset82', origin: 'https://debot.ai', hostname: 'debot.ai',
+      asideSel: 'aside[data-xxdb-sb]', configSel: '[data-xxdb-sb-part="config"]', fontBoxSel: '.xxdb-sb-cfg-fonts',
+      presetsSel: '[data-xxdb-sb-part="cfg-font-presets"]', resetSel: '.xxdb-sb-cfg-fonts-reset',
+      fsPrefix: '--xxdb-fs-',
+      fieldRowSel: f => `.xxdb-sb-cfg-font[data-field="${f}"]`,
+      plusSel: '.xxdb-sb-cfg-font-step[data-step="1"]',
+      valSel: '.xxdb-sb-cfg-font-px',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))))
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', sbFile: 'basedbot-sidebar.js', cssFile: 'basedbot-sidebar.css',
+      prefsKey: 'xxBasedbotPrefs', helpersKey: 'xxBasedbotSidebarHelpers', syncKey: 'xxBasedbotSidebarSync',
+      sbKey: 'basedbot_sidebar', colsKey: 'basedbot_sidebarCols', verKey: 'basedbot_sidebarColsVer',
+      pathname: '/token/solana/SoPreset82', origin: 'https://basedbot.app', hostname: 'basedbot.app',
+      asideSel: 'aside[data-xxbb-sb]', configSel: '[data-xxbb-sb-part="config"]', fontBoxSel: '.xxbb-sb-cfg-font',
+      presetsSel: '[data-xxbb-sb-part="cfg-font-presets"]', resetSel: '.xxbb-sb-cfg-font-reset',
+      fsPrefix: '--xxbb-fs-',
+      fieldRowSel: f => `.xxbb-sb-cfg-font-row[data-xxbb-font-field="${f}"]`,
+      plusSel: '.xxbb-sb-cfg-font-btn[data-xxbb-font-step="1"]',
+      valSel: '.xxbb-sb-cfg-font-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { id: '__next' }, env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))))
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', sbFile: 'ave-sidebar.js', cssFile: 'ave-sidebar.css',
+      prefsKey: 'xxAvePrefs', helpersKey: 'xxAveSidebarHelpers', syncKey: 'xxAveSidebarSync',
+      sbKey: 'ave_sidebar', colsKey: 'ave_sidebarCols', verKey: 'ave_sidebarColsVer',
+      pathname: '/token/SoPreset82-solana', origin: 'https://ave.ai', hostname: 'ave.ai',
+      asideSel: 'aside[data-xxav-sb]', configSel: '[data-xxav-sb-part="config"]', fontBoxSel: '.xxav-sb-cfg-font',
+      presetsSel: '[data-xxav-sb-part="cfg-font-presets"]', resetSel: '.xxav-sb-cfg-font-reset',
+      fsPrefix: '--xxav-fs-',
+      fieldRowSel: f => `.xxav-sb-cfg-font-row[data-xxav-font-field="${f}"]`,
+      plusSel: '.xxav-sb-cfg-font-step:nth-child(4)',
+      valSel: '.xxav-sb-cfg-font-val',
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' }))))
+    }
+  ]) {
+    const cssSrc = readText(spec.cssFile);
+    assert.ok(cssSrc.includes(spec.presetsSel), `${spec.cssFile}: defines ${spec.presetsSel}`);
+    assert.ok(/\[data-font-preset\]\[aria-pressed="true"\]/.test(cssSrc), `${spec.cssFile}: styles [data-font-preset][aria-pressed="true"]`);
+
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const node = origCreate(tag);
+      node.style.removeProperty = k => { delete node.style[k]; };
+      return node;
+    };
+    env.doc.createElementNS = (_ns, tag) => env.doc.createElement(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    env.ctx.window.sessionStorage = env.ctx.sessionStorage;
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const chMock = makeChromeStore({
+      [spec.sbKey]: 'xxyy',
+      [spec.verKey]: 3,
+      [spec.colsKey]: [{ id: 'c1', tabs: ['trending', 'monitor'], active: 'trending', collapsed: false, width: 288, fonts: {}, cfg: true }]
+    });
+    env.ctx.chrome = { storage: chMock.storage };
+    spec.mountHost(env);
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(spec.sbFile), env.ctx);
+    const prefs = env.ctx[spec.prefsKey];
+    const h = env.ctx[spec.helpersKey];
+    assert.deepEqual(plain(h.FONT_PRESET_A), EXPECTED_PRESET_A, `${spec.sbFile}: exports frozen FONT_PRESET_A`);
+    assert.deepEqual(plain(h.FONT_PRESET_B), EXPECTED_PRESET_B, `${spec.sbFile}: exports frozen FONT_PRESET_B`);
+    assert.equal(typeof h.detectColFontPreset, 'function', `${spec.sbFile}: exports detectColFontPreset`);
+    assert.equal(typeof h.applyColFontPresetLocal, 'function', `${spec.sbFile}: exports applyColFontPresetLocal`);
+
+    await prefs.watch((_m, l, p, o) => env.ctx[spec.syncKey](p.sidebar === 'xxyy', l, o));
+
+    const aside = env.doc.querySelector(spec.asideSel);
+    const configDrawer = aside?.querySelector(spec.configSel);
+    const fontBoxBefore = aside?.querySelector(spec.fontBoxSel);
+    const presetsWrap = aside?.querySelector(spec.presetsSel);
+    const btnA = presetsWrap?.querySelector('[data-font-preset="a"]');
+    const btnB = presetsWrap?.querySelector('[data-font-preset="b"]');
+    const resetBtn = aside?.querySelector(spec.resetSel);
+
+    assert.ok(aside && configDrawer && !configDrawer.hidden, `${spec.name}: open cfg drawer mounted`);
+    assert.ok(presetsWrap && btnA && btnB, `${spec.name}: cfg renders ${spec.presetsSel} with Preset A & B buttons`);
+
+    const readFieldSizes = () => TOKEN_FIELDS.map(f => ({
+      css: aside.style.getPropertyValue(spec.fsPrefix + f),
+      label: aside.querySelector(`${spec.fieldRowSel(f)} ${spec.valSel}`)?.textContent
+    }));
+
+    // Initial state: Preset B highlighted (13/12/12/12/11)
+    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: default col Preset A unpressed`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'true', `${spec.name}: default col Preset B pressed`);
+    assert.equal(resetBtn.disabled, true, `${spec.name}: default col reset disabled`);
+    assert.deepEqual(
+      readFieldSizes(),
+      [
+        { css: '13px', label: '13px' },
+        { css: '12px', label: '12px' },
+        { css: '12px', label: '12px' },
+        { css: '12px', label: '12px' },
+        { css: '11px', label: '11px' }
+      ],
+      `${spec.name}: default col renders 13/12/12/12/11`
+    );
+
+    // Click Preset A -> updates in-place to 12/11/11/11/10, A pressed, B unpressed
+    btnA.click();
+    await tick(20);
+    assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: clicking Preset A updates font box in place`);
+    assert.equal(aside.querySelector('[data-font-preset="a"]') === btnA, true, `${spec.name}: Preset A button preserved in place`);
+    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer remains open after clicking Preset A`);
+    assert.equal(btnA.getAttribute('aria-pressed'), 'true', `${spec.name}: Preset A pressed after click`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'false', `${spec.name}: Preset B unpressed after click`);
+    assert.equal(resetBtn.disabled, false, `${spec.name}: reset enabled on Preset A`);
+    assert.deepEqual(
+      readFieldSizes(),
+      [
+        { css: '12px', label: '12px' },
+        { css: '11px', label: '11px' },
+        { css: '11px', label: '11px' },
+        { css: '11px', label: '11px' },
+        { css: '10px', label: '10px' }
+      ],
+      `${spec.name}: Preset A updates CSS vars & labels to 12/11/11/11/10`
+    );
+    assert.equal(prefs.getColFontPreset(chMock.store[spec.colsKey]?.[0]), 'a', `${spec.name}: Preset A persisted across column`);
+
+    // Click '+' on title (12 -> 13 while mc/price/pct/age stay 11/11/11/10) -> custom state, both A & B unpressed
+    const titlePlus = aside.querySelector(`${spec.fieldRowSel('title')} ${spec.plusSel}`);
+    assert.ok(titlePlus, `${spec.name}: title '+' button exists`);
+    titlePlus.click();
+    await tick(20);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name}: '+' steps title to 13px`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'mc'), '11px', `${spec.name}: mc remains 11px`);
+    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: custom font unpresses Preset A`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'false', `${spec.name}: custom font keeps Preset B unpressed`);
+    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer remains open on '+'`);
+
+    // Click Preset B -> restores 13/12/12/12/11 in-place without closing drawer
+    btnB.click();
+    await tick(20);
+    assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: clicking Preset B updates font box in place`);
+    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer stays open after clicking Preset B`);
+    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: Preset A unpressed after restoring B`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'true', `${spec.name}: Preset B pressed after restoring B`);
+    assert.equal(resetBtn.disabled, true, `${spec.name}: reset disabled when Preset B restored`);
+    assert.deepEqual(
+      readFieldSizes(),
+      [
+        { css: '13px', label: '13px' },
+        { css: '12px', label: '12px' },
+        { css: '12px', label: '12px' },
+        { css: '12px', label: '12px' },
+        { css: '11px', label: '11px' }
+      ],
+      `${spec.name}: Preset B restores 13/12/12/12/11`
+    );
+    assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), {}, `${spec.name}: Preset B clears persisted fonts to {}`);
+
+    env.ctx[spec.syncKey](false);
+  }
+
+  // (3) Popup (popup.css + popup.js) across all 4 sites: [data-part="col-font-presets"], aria-pressed sync & applyColFontPreset persistence
+  {
+    const popupCss = readText('popup.css');
+    assert.ok(popupCss.includes('.col-font-presets') && popupCss.includes('.col-font-preset-btn'), 'popup.css defines .col-font-presets & .col-font-preset-btn');
+
+    const popEnv = createTestDomEnv({ pathname: '/popup.html', origin: 'chrome-extension://test', hostname: 'test' });
+    const popById = new Map();
+    const regTreeId = n => {
+      if (!n || typeof n !== 'object') return;
+      if (n.id) popById.set(n.id, n);
+      for (const ch of n.children || []) regTreeId(ch);
+    };
+    const origPopCreate = popEnv.doc.createElement;
+    popEnv.doc.createElement = tag => {
+      const el = origPopCreate(tag);
+      const origSetAttr = el.setAttribute;
+      el.setAttribute = (k, v) => { origSetAttr(k, v); if (k === 'id') popById.set(String(v), el); };
+      const origAppend = el.append;
+      el.append = (...ns) => { origAppend(...ns); for (const n of ns) regTreeId(n); };
+      return el;
+    };
+    popEnv.doc.getElementById = id => popById.get(id) || null;
+    for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+      const tag = id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div';
+      const el = popEnv.doc.createElement(tag);
+      el.id = id;
+      popById.set(id, el);
+      popEnv.bodyEl.append(el);
+    }
+    const popChrome = makeChromeStore({
+      popup_site: 'gmgn',
+      popup_site_ts: 1000,
+      sidebarCols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, fonts: {} }],
+      sidebarColsTs: 1000,
+      debot_sidebarCols: [{ id: 'd1', tabs: ['track'], active: 'track', collapsed: false, width: 288, fonts: {} }],
+      debot_sidebarColsTs: 1000,
+      basedbot_sidebarCols: [{ id: 'b1', tabs: ['fav'], active: 'fav', collapsed: false, width: 288, fonts: {} }],
+      basedbot_sidebarColsTs: 1000,
+      ave_sidebarCols: [{ id: 'a1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, fonts: {} }],
+      ave_sidebarColsTs: 1000
+    });
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.3' }) } };
+    vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+    await tick(25);
+
+    const modulesEl = popById.get('modules');
+    for (const [site, colId, prefsGlobal, colsStoreKey] of [
+      ['gmgn', 'c1', 'xxPrefs', 'sidebarCols'],
+      ['debot', 'd1', 'xxDebotPrefs', 'debot_sidebarCols'],
+      ['basedbot', 'b1', 'xxBasedbotPrefs', 'basedbot_sidebarCols'],
+      ['ave', 'a1', 'xxAvePrefs', 'ave_sidebarCols']
+    ]) {
+      popById.get('site-' + site).onclick();
+      const wrap = modulesEl.querySelector('[data-part="col-font-presets"]');
+      assert.ok(wrap, `popup.js (${site}) renders [data-part="col-font-presets"]`);
+      const btnA = wrap.querySelector(`[data-col-font-preset="${colId}"][data-font-preset="a"]`);
+      const btnB = wrap.querySelector(`[data-col-font-preset="${colId}"][data-font-preset="b"]`);
+      assert.ok(btnA && btnB, `popup.js (${site}) renders Preset A & Preset B buttons`);
+      assert.equal(btnA.getAttribute('aria-pressed'), 'false', `popup.js (${site}) default Preset A unpressed`);
+      assert.equal(btnB.getAttribute('aria-pressed'), 'true', `popup.js (${site}) default Preset B pressed`);
+
+      btnA.click();
+      await tick(20);
+      assert.equal(wrap.querySelector(`[data-col-font-preset="${colId}"][data-font-preset="a"]`), btnA, `popup.js (${site}) preserves pill DOM node in place`);
+      assert.equal(btnA.getAttribute('aria-pressed'), 'true', `popup.js (${site}) Preset A pressed after click`);
+      assert.equal(btnB.getAttribute('aria-pressed'), 'false', `popup.js (${site}) Preset B unpressed after click`);
+      assert.equal(popEnv.ctx[prefsGlobal].getColFontPreset(popChrome.store[colsStoreKey]?.[0]), 'a', `popup.js (${site}) persists Preset A via applyColFontPreset`);
+
+      await popEnv.ctx[prefsGlobal].setColFont(colId, 'monitor', 'title', 18);
+      await tick(20);
+      assert.equal(btnA.getAttribute('aria-pressed'), 'false', `popup.js (${site}) custom font unpresses Preset A`);
+      assert.equal(btnB.getAttribute('aria-pressed'), 'false', `popup.js (${site}) custom font unpresses Preset B`);
+
+      btnB.click();
+      await tick(20);
+      assert.equal(btnA.getAttribute('aria-pressed'), 'false', `popup.js (${site}) Preset A unpressed after clicking B`);
+      assert.equal(btnB.getAttribute('aria-pressed'), 'true', `popup.js (${site}) Preset B pressed after clicking B`);
+      assert.deepEqual(plain(popChrome.store[colsStoreKey]?.[0]?.fonts), {}, `popup.js (${site}) Preset B restores {}`);
+    }
+
+    await popEnv.ctx.xxPrefs.part('sidebar', 'gmgn');
+    popById.get('site-gmgn').onclick();
+    await tick(15);
+    assert.equal(modulesEl.querySelector('[data-part="col-font-presets"]')?.getAttribute('data-disabled'), 'true', 'popup.js disables col-font-presets when sidebar !== xxyy');
+    assert.equal(modulesEl.querySelector('[data-col-font-preset="c1"][data-font-preset="a"]')?.disabled, true);
+  }
+
+  // (4) All 4 Alt+X panels (ui.js, debot.js, basedbot.js, ave.js): [data-part="col-font-presets"], aria-pressed & applyColFontPreset
+  for (const spec of [
+    { file: 'ui.js', prefsFile: 'prefs.js', prefsName: 'xxPrefs', colsKey: 'sidebarCols', origin: 'https://gmgn.ai', hostname: 'gmgn.ai', pathname: '/sol/token/So82' },
+    { file: 'debot.js', prefsFile: 'debot-prefs.js', prefsName: 'xxDebotPrefs', colsKey: 'debot_sidebarCols', origin: 'https://debot.ai', hostname: 'debot.ai', pathname: '/token/solana/So82' },
+    { file: 'basedbot.js', prefsFile: 'basedbot-prefs.js', prefsName: 'xxBasedbotPrefs', colsKey: 'basedbot_sidebarCols', origin: 'https://basedbot.app', hostname: 'basedbot.app', pathname: '/token/solana/So82' },
+    { file: 'ave.js', prefsFile: 'ave-prefs.js', prefsName: 'xxAvePrefs', colsKey: 'ave_sidebarCols', origin: 'https://ave.ai', hostname: 'ave.ai', pathname: '/token/So82-solana' }
+  ]) {
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    const chMock = makeChromeStore({
+      [spec.colsKey]: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, fonts: {} }]
+    });
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: chMock.storage };
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (n && n.tagName === 'SECTION') {
+              let _html = '';
+              Object.defineProperty(n, 'innerHTML', {
+                configurable: true,
+                get: () => _html,
+                set: v => { _html = String(v); }
+              });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    const prefs = env.ctx[spec.prefsName];
+    const presetCalls = [];
+    const origApply = prefs.applyColFontPreset.bind(prefs);
+    prefs.applyColFontPreset = (id, key, feed) => {
+      presetCalls.push({ id, key });
+      return origApply(id, key, feed);
+    };
+
+    vm.runInNewContext(readText(spec.file), env.ctx);
+    if (spec.file === 'ui.js') {
+      await prefs.watch((m, l, p, o) => {
+        env.ctx.xxUiSync({ allowed: true, mode: m, language: l, parts: p, opts: o });
+      });
+    } else {
+      await tick(20);
+    }
+
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popoverBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popoverBox && popoverBox.innerHTML.includes('data-part="col-font-presets"'), `${spec.file}: Alt+X renders [data-part="col-font-presets"]`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="a" aria-pressed="false"'), `${spec.file}: default Preset A aria-pressed="false"`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="b" aria-pressed="true"'), `${spec.file}: default Preset B aria-pressed="true"`);
+
+    const fakeBtnA = env.makeEl('button', { dataset: { action: 'colFontPreset', colFontPreset: 'c1', colId: 'c1', fontPreset: 'a' } });
+    fakeBtnA.closest = sel => (sel === 'button' ? fakeBtnA : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnA, isTrusted: false });
+    assert.equal(presetCalls.length, 0, `${spec.file}: ignores untrusted colFontPreset click`);
+
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnA, isTrusted: true });
+    await tick(20);
+    assert.deepEqual(presetCalls[0], { id: 'c1', key: 'a' }, `${spec.file}: trusted click calls applyColFontPreset('c1', 'a')`);
+    assert.equal(prefs.getColFontPreset(chMock.store[spec.colsKey]?.[0]), 'a', `${spec.file}: persists Preset A in chrome.storage`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="a" aria-pressed="true"'), `${spec.file}: Preset A aria-pressed="true" after click`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="b" aria-pressed="false"'), `${spec.file}: Preset B aria-pressed="false" after click`);
+
+    await prefs.setColFont('c1', 'monitor', 'title', 19);
+    await tick(20);
+    assert.ok(popoverBox.innerHTML.includes('data-font-preset="a" aria-pressed="false"'), `${spec.file}: custom font unpresses Preset A`);
+    assert.ok(popoverBox.innerHTML.includes('data-font-preset="b" aria-pressed="false"'), `${spec.file}: custom font unpresses Preset B`);
+
+    const fakeBtnB = env.makeEl('button', { dataset: { action: 'colFontPreset', colFontPreset: 'c1', colId: 'c1', fontPreset: 'b' } });
+    fakeBtnB.closest = sel => (sel === 'button' ? fakeBtnB : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnB, isTrusted: true });
+    await tick(20);
+    assert.deepEqual(presetCalls[presetCalls.length - 1], { id: 'c1', key: 'b' }, `${spec.file}: trusted click calls applyColFontPreset('c1', 'b')`);
+    assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), {}, `${spec.file}: Preset B clears persisted fonts to {}`);
+    assert.ok(popoverBox.innerHTML.includes('data-font-preset="b" aria-pressed="true"'), `${spec.file}: Preset B aria-pressed="true" after click`);
+
+    await prefs.part('sidebar', spec.file === 'ui.js' ? 'gmgn' : 'native');
+    await tick(20);
+    assert.ok(popoverBox.innerHTML.includes('data-part="col-font-presets" data-disabled="true"'), `${spec.file}: disables col-font-presets when sidebar !== 'xxyy'`);
   }
 });
 
