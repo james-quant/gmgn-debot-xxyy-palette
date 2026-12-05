@@ -5,11 +5,16 @@ aside[data-xxsb] {
 }
 
 html[data-xxyy-sidebar="xxyy"] [data-xxsb-dock] {
+  --xxsb-font: "XXYY Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --xx-font: var(--xxsb-font);
+  --xx-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
   display: flex;
   flex-direction: row;
   flex: none;
   height: 100%;
   overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
 html[data-xxyy-sidebar="xxyy"] aside[data-xxsb] {
@@ -408,6 +413,8 @@ aside[data-xxsb] [data-xxsb-part="chain-menu"] {
   -webkit-backdrop-filter: blur(16px) saturate(150%);
   border: 1px solid rgba(255, 255, 255, .10);
   box-shadow: 0 12px 28px rgba(0, 0, 0, .62);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
 aside[data-xxsb] [data-xxsb-part="chain-menu"] button {
@@ -482,6 +489,8 @@ aside[data-xxsb] [data-xxsb-part="config"] {
   border: 1px solid rgba(255, 255, 255, .1);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 12px 30px rgba(0, 0, 0, .48);
   font-size: 11px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
 aside[data-xxsb] .sb-cfg-title {
@@ -718,6 +727,8 @@ aside[data-xxsb] [data-xxsb-part="trbar"] {
   background: var(--xx-surface, #111114);
   border: 1px solid rgba(255, 255, 255, .14);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 14px 32px rgba(0, 0, 0, .65);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
 aside[data-xxsb] .sb-trbar-checks {
@@ -1044,7 +1055,30 @@ aside[data-xxsb] [data-xxsb-part="list"] {
   flex-direction: column;
   overflow: auto;
   scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   background: var(--xx-surface, #111114);
+}
+
+html[data-xxyy-sidebar="xxyy"] [data-xxsb-dock]::-webkit-scrollbar,
+aside[data-xxsb] :is([data-xxsb-part="list"], [data-xxsb-part="chain-menu"], [data-xxsb-part="config"], [data-xxsb-part="trbar"])::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+html[data-xxyy-sidebar="xxyy"] [data-xxsb-dock]::-webkit-scrollbar-track,
+aside[data-xxsb] :is([data-xxsb-part="list"], [data-xxsb-part="chain-menu"], [data-xxsb-part="config"], [data-xxsb-part="trbar"])::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html[data-xxyy-sidebar="xxyy"] [data-xxsb-dock]::-webkit-scrollbar-thumb,
+aside[data-xxsb] :is([data-xxsb-part="list"], [data-xxsb-part="chain-menu"], [data-xxsb-part="config"], [data-xxsb-part="trbar"])::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+html[data-xxyy-sidebar="xxyy"] [data-xxsb-dock]::-webkit-scrollbar-thumb:hover,
+aside[data-xxsb] :is([data-xxsb-part="list"], [data-xxsb-part="chain-menu"], [data-xxsb-part="config"], [data-xxsb-part="trbar"])::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
 }
 
 aside[data-xxsb] [data-xxsb-part="newpill"] {
@@ -1439,6 +1473,10 @@ aside[data-xxsb] .sb-av-wallet {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
+}
+
+aside[data-xxsb] .sb-av-wallet[data-empty="true"] {
+  display: none;
 }
 
 aside[data-xxsb] .sb-wallet-btn {

@@ -247,6 +247,29 @@
     }
   }
 
+  function applyChartOverrides(api, series) {
+    const cp = 'mainSeriesProperties.candleStyle.';
+    const overrides = {
+      ...base,
+      [cp + 'upColor']: UP_COLOR,
+      [cp + 'downColor']: DOWN_COLOR,
+      [cp + 'borderUpColor']: UP_COLOR,
+      [cp + 'borderDownColor']: DOWN_COLOR,
+      [cp + 'wickUpColor']: UP_COLOR,
+      [cp + 'wickDownColor']: DOWN_COLOR
+    };
+    const read = k => {
+      if (k.startsWith(cp) && typeof series?.chartStyleProperties === 'function') {
+        try {
+          const val = series.chartStyleProperties(1)?.[k.slice(cp.length)];
+          if (val !== undefined) return val;
+        } catch {}
+      }
+      return k.split('.').reduce((o, n) => o?.[n], api.properties())?.value?.();
+    };
+    return roundTrip(api, read, overrides);
+  }
+
   function sync() {
     if (!isEnabled()) {
       for (const f of [...sessions.keys()]) drop(f);
@@ -283,33 +306,32 @@
         if (!doc?.head || !api?.applyOverrides || !api?.properties) continue;
 
         const prev = sessions.get(f);
-        if (prev?.doc === doc && prev.api === api) {
+        if (prev?.doc === doc) {
+          if (prev.api !== api) {
+            prev.api = api;
+            prev.undo = applyChartOverrides(api, series);
+            prev.volumeId = undefined;
+            prev.volumeUndo = null;
+            prev.densityChecked = false;
+            prev.densityReady = false;
+            prev.densityUndo = null;
+          }
+          if (!prev.style?.isConnected) {
+            const style = doc.createElement('style');
+            style.dataset.xxdbChartChrome = '';
+            style.textContent = frameCSS;
+            doc.head.append(style);
+            prev.style = style;
+          }
+          if (f.getAttribute('data-xxdb-chart') !== 'xxyy') {
+            f.setAttribute('data-xxdb-chart', 'xxyy');
+          }
           applyFeatures(prev);
           continue;
         }
         drop(f);
 
-        const cp = 'mainSeriesProperties.candleStyle.';
-        const overrides = {
-          ...base,
-          [cp + 'upColor']: UP_COLOR,
-          [cp + 'downColor']: DOWN_COLOR,
-          [cp + 'borderUpColor']: UP_COLOR,
-          [cp + 'borderDownColor']: DOWN_COLOR,
-          [cp + 'wickUpColor']: UP_COLOR,
-          [cp + 'wickDownColor']: DOWN_COLOR
-        };
-        const read = k => {
-          if (k.startsWith(cp) && typeof series?.chartStyleProperties === 'function') {
-            try {
-              const val = series.chartStyleProperties(1)?.[k.slice(cp.length)];
-              if (val !== undefined) return val;
-            } catch {}
-          }
-          return k.split('.').reduce((o, n) => o?.[n], api.properties())?.value?.();
-        };
-
-        const undo = roundTrip(api, read, overrides);
+        const undo = applyChartOverrides(api, series);
         const style = doc.createElement('style');
         style.dataset.xxdbChartChrome = '';
         style.textContent = frameCSS;
@@ -560,4 +582,149 @@
   });
   window.addEventListener('pageshow', sync);
   sync();
+
+  const MAX_DB_TAP_BYTES = 3000000;
+  const SKIP_DB_TAP_EVENTS = new Set(['ping', 'pong', 'heartbeat', 'hb', 'ack', 'connect', 'disconnect', 'auth', 'login', 'logout', 'session', 'subscribe', 'unsubscribe', 'ready']);
+  function parseDebotStreamText(rawText) {
+    if (typeof rawText === 'string') {
+      const s = rawText.trim();
+      if (!s || s.length > MAX_DB_TAP_BYTES) return null;
+      let jsonStr = '';
+      let isSocketIo = false;
+      if (s[0] === '{' || s[0] === '[') jsonStr = s;
+      else {
+        const m = s.match(/^\d+(?:\/[^,]*,)?(\[[\s\S]*\]|\{[\s\S]*\})$/);
+        if (!m) return null;
+        jsonStr = m[1];
+        isSocketIo = true;
+      }
+      let parsed;
+      try { parsed = JSON.parse(jsonStr); } catch { return null; }
+      if (!parsed || typeof parsed !== 'object') return null;
+      let event = '';
+      let body = parsed;
+      if (isSocketIo && Array.isArray(parsed) && typeof parsed[0] === 'string' && parsed[1] && typeof parsed[1] === 'object') {
+        event = parsed[0];
+        body = parsed[1];
+      } else if (!Array.isArray(parsed)) {
+        event = String(parsed.event || parsed.type || parsed.channel || parsed.topic || '');
+      }
+      if (SKIP_DB_TAP_EVENTS.has(event.toLowerCase())) return null;
+      if (Array.isArray(body) ? body.length === 0 : Object.keys(body).length === 0) return null;
+      return { event, body };
+    }
+    if (!rawText || typeof rawText !== 'object') return null;
+    if (typeof ArrayBuffer !== 'undefined' && (rawText instanceof ArrayBuffer || ArrayBuffer.isView(rawText))) return null;
+    if (typeof Blob !== 'undefined' && rawText instanceof Blob) return null;
+    if (rawText.type === 'socket-event') {
+      const event = String(rawText.event || '');
+      if (SKIP_DB_TAP_EVENTS.has(event.toLowerCase())) return null;
+      if (Array.isArray(rawText.args) && rawText.args.length === 0) return null;
+      try {
+        const serialized = JSON.stringify(rawText);
+        if (!serialized || serialized.length > MAX_DB_TAP_BYTES) return null;
+      } catch { return null; }
+      return { event, body: rawText };
+    }
+    const event = String(rawText.event || rawText.type || rawText.channel || rawText.topic || '');
+    if (SKIP_DB_TAP_EVENTS.has(event.toLowerCase())) return null;
+    if (Array.isArray(rawText) ? rawText.length === 0 : Object.keys(rawText).length === 0) return null;
+    try {
+      const serialized = JSON.stringify(rawText);
+      if (!serialized || serialized.length > MAX_DB_TAP_BYTES) return null;
+    } catch { return null; }
+    return { event, body: rawText };
+  }
+
+  function emitDebotTap(u, body, transport, eventName) {
+    try {
+      const targetOrigin = location && typeof location.origin === 'string' ? location.origin : '';
+      if (!targetOrigin || targetOrigin === 'null') return;
+      window.postMessage({
+        __xxdbTap: 1,
+        v: 1,
+        transport,
+        path: u.pathname || '/ws',
+        event: eventName || '',
+        ts: Date.now(),
+        status: 200,
+        body
+      }, targetOrigin);
+    } catch {}
+  }
+
+  function attachDebotStreamTap(target, u, transport) {
+    try {
+      if (!target || typeof target.addEventListener !== 'function') return;
+      target.addEventListener('message', ev => {
+        try {
+          const parsed = parseDebotStreamText(ev?.data);
+          if (!parsed) return;
+          emitDebotTap(u, parsed.body, transport, parsed.event);
+        } catch {}
+      });
+    } catch {}
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(window, '__xxdbTapInstalled')) {
+    try {
+      Object.defineProperty(window, '__xxdbTapInstalled', { value: true, configurable: true });
+    } catch {}
+
+    const OrigDbWS = typeof window.WebSocket === 'function' ? window.WebSocket : null;
+    if (OrigDbWS && typeof Proxy === 'function') {
+      try {
+        window.WebSocket = new Proxy(OrigDbWS, {
+          construct(target, args, newTarget) {
+            const ws = Reflect.construct(target, args, newTarget);
+            try {
+              const u = new URL(String(args?.[0] || ''), location.href);
+              const h = String(u.hostname || '').toLowerCase();
+              if ((u.protocol === 'wss:' || u.protocol === 'ws:') && (h === 'debot.ai' || h.endsWith('.debot.ai'))) {
+                attachDebotStreamTap(ws, u, 'ws');
+              }
+            } catch {}
+            return ws;
+          }
+        });
+      } catch {}
+    }
+
+    const OrigDbSW = typeof window.SharedWorker === 'function' ? window.SharedWorker : null;
+    if (OrigDbSW && typeof Proxy === 'function') {
+      try {
+        window.SharedWorker = new Proxy(OrigDbSW, {
+          construct(target, args, newTarget) {
+            const worker = Reflect.construct(target, args, newTarget);
+            try {
+              const u = new URL(String(args?.[0] || ''), location.href);
+              if (u.origin === location.origin && worker?.port) {
+                attachDebotStreamTap(worker.port, u, 'ws');
+              }
+            } catch {}
+            return worker;
+          }
+        });
+      } catch {}
+    }
+
+    const OrigDbES = typeof window.EventSource === 'function' ? window.EventSource : null;
+    if (OrigDbES && typeof Proxy === 'function') {
+      try {
+        window.EventSource = new Proxy(OrigDbES, {
+          construct(target, args, newTarget) {
+            const es = Reflect.construct(target, args, newTarget);
+            try {
+              const u = new URL(String(args?.[0] || ''), location.href);
+              const h = String(u.hostname || '').toLowerCase();
+              if (u.origin === location.origin || h === 'debot.ai' || h.endsWith('.debot.ai')) {
+                attachDebotStreamTap(es, u, 'sse');
+              }
+            } catch {}
+            return es;
+          }
+        });
+      } catch {}
+    }
+  }
 })();

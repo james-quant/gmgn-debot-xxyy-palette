@@ -113,6 +113,7 @@ globalThis.xxPrefs = (() => {
 
   function getLs() {
     try {
+      if (typeof location !== 'undefined' && location?.protocol === 'chrome-extension:') return null;
       const ls = globalThis.localStorage;
       if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function') return ls;
     } catch {}
@@ -157,6 +158,8 @@ globalThis.xxPrefs = (() => {
     }
   }
 
+  const watchers = new Set();
+
   function writeLsPrefsPatch(patch) {
     const ls = getLs();
     if (!ls || !patch || typeof patch !== 'object') return;
@@ -164,7 +167,57 @@ globalThis.xxPrefs = (() => {
       const cur = readLsPrefs() || {};
       const next = { ...cur, ...patch };
       ls.setItem(LS_PREFS_KEY, JSON.stringify(next));
+      if (Object.hasOwn(patch, 'sidebarCols') && Array.isArray(patch.sidebarCols)) {
+        writeLsCols(cleanCols(patch.sidebarCols), Number(patch.sidebarColsTs) || Date.now());
+      }
     } catch {}
+  }
+
+  function hasChromeStorage() {
+    return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
+  }
+
+  async function storageGet(reqKeys) {
+    const lsPrefs = readLsPrefs();
+    const base = {};
+    if (lsPrefs && typeof lsPrefs === 'object') {
+      for (const k of reqKeys) {
+        if (k in lsPrefs) base[k] = lsPrefs[k];
+      }
+    }
+    let loaded = {};
+    let hadChrome = false;
+    if (hasChromeStorage()) {
+      hadChrome = true;
+      try {
+        loaded = (await chrome.storage.local.get(reqKeys)) || {};
+      } catch {
+        loaded = {};
+        hadChrome = false;
+      }
+    }
+    const merged = { ...base, ...loaded };
+    const lsCols = readLsColsMeta();
+    if (lsCols) {
+      const storeHasCols = Array.isArray(loaded.sidebarCols) && loaded.sidebarCols.length > 0;
+      const storeTs = Number(loaded.sidebarColsTs) || 0;
+      if ((!hadChrome || !storeHasCols) || (lsCols.t > storeTs && lsCols.t > 0)) {
+        merged.sidebarCols = lsCols.cols;
+        merged.sidebarColsTs = lsCols.t;
+      }
+    }
+    return merged;
+  }
+
+  async function storageSet(patch) {
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      try {
+        await chrome.storage.local.set(patch);
+        if (chrome.storage.onChanged?.addListener) return;
+      } catch {}
+    }
+    for (const w of watchers) w(patch);
   }
 
   function buildEmitPayload(srcState) {
@@ -190,21 +243,26 @@ globalThis.xxPrefs = (() => {
       lastEmitSig = sig;
       fn(payload.overall, payload.lang, payload.modes, payload.opts);
     }
-    function changed(ch, area) {
-      if (area !== 'local') return;
+    function applyChanges(ch) {
       let hit = false;
       const patchForLs = {};
       if ('sidebarColsVer' in ch) {
-        state.sidebarColsVer = ch.sidebarColsVer.newValue;
-        patchForLs.sidebarColsVer = state.sidebarColsVer;
+        const verVal = ch.sidebarColsVer && typeof ch.sidebarColsVer === 'object' && 'newValue' in ch.sidebarColsVer
+          ? ch.sidebarColsVer.newValue
+          : ch.sidebarColsVer;
+        state.sidebarColsVer = verVal;
+        patchForLs.sidebarColsVer = verVal;
       }
       if ('sidebarColsTs' in ch) {
-        state.sidebarColsTs = ch.sidebarColsTs.newValue;
-        patchForLs.sidebarColsTs = state.sidebarColsTs;
+        const tsVal = ch.sidebarColsTs && typeof ch.sidebarColsTs === 'object' && 'newValue' in ch.sidebarColsTs
+          ? ch.sidebarColsTs.newValue
+          : ch.sidebarColsTs;
+        state.sidebarColsTs = tsVal;
+        patchForLs.sidebarColsTs = tsVal;
       }
       for (const key of keys) {
         if (key in ch) {
-          const nextVal = ch[key].newValue;
+          const nextVal = ch[key] && typeof ch[key] === 'object' && 'newValue' in ch[key] ? ch[key].newValue : ch[key];
           if (key === 'sidebarColsVer' || key === 'sidebarColsTs') continue;
           if (key === 'sidebarCols' && migrationEcho && JSON.stringify(nextVal) === migrationEcho) {
             migrationEcho = '';
@@ -223,7 +281,15 @@ globalThis.xxPrefs = (() => {
       if (Object.keys(patchForLs).length) writeLsPrefsPatch(patchForLs);
       if (ready && hit) emit(true);
     }
-    chrome.storage.onChanged.addListener(changed);
+    function changed(ch, area) {
+      if (area !== 'local') return;
+      applyChanges(ch);
+    }
+    const fallbackListener = patch => applyChanges(patch);
+    watchers.add(fallbackListener);
+    if (hasChromeStorage() && chrome.storage.onChanged?.addListener) {
+      chrome.storage.onChanged.addListener(changed);
+    }
 
     const lsPrefs = readLsPrefs();
     const lsCols = readLsColsMeta();
@@ -244,7 +310,7 @@ globalThis.xxPrefs = (() => {
       emit(true);
     }
 
-    const loaded = (await chrome.storage.local.get(keys)) || {};
+    const loaded = hasChromeStorage() ? ((await chrome.storage.local.get(keys)) || {}) : {};
     const lsColsAfter = readLsColsMeta();
     const baseLoaded = { ...(lsPrefs || {}), ...loaded };
     if (lsColsAfter) {
@@ -284,23 +350,31 @@ globalThis.xxPrefs = (() => {
     writeLsPrefsPatch(state);
     ready = true;
     emit(!hadSyncEmit);
-    return () => chrome.storage.onChanged.removeListener(changed);
+    return () => {
+      watchers.delete(fallbackListener);
+      if (hasChromeStorage() && chrome.storage.onChanged?.removeListener) {
+        chrome.storage.onChanged.removeListener(changed);
+      }
+    };
+  }
+
+  async function getCols() {
+    const s = await storageGet(['sidebarCols', 'sidebarCollapsed', 'sidebarColsTs']);
+    return cleanCols(s.sidebarCols, s.sidebarCollapsed);
   }
 
   async function setOpt(k, v) {
     if (!Object.hasOwn(defaults, k)) return;
     const val = Boolean(v);
     if (k === 'sidebarCollapsed') {
-      const s = await chrome.storage.local.get(['sidebarCols', 'sidebarCollapsed']);
+      const s = await storageGet(['sidebarCols', 'sidebarCollapsed', 'sidebarColsTs']);
       const cols = cleanCols(s.sidebarCols, s.sidebarCollapsed).map(c => ({ ...c, collapsed: val }));
       const ts = Date.now();
       const patch = { sidebarCollapsed: val, sidebarCols: cols, sidebarColsTs: ts };
       writeLsCols(cols, ts);
-      writeLsPrefsPatch(patch);
-      return chrome.storage.local.set(patch);
+      return storageSet(patch);
     }
-    writeLsPrefsPatch({ [k]: val });
-    return chrome.storage.local.set({ [k]: val });
+    return storageSet({ [k]: val });
   }
 
   async function setCols(cols) {
@@ -314,13 +388,11 @@ globalThis.xxPrefs = (() => {
       sidebarColsTs: ts
     };
     writeLsCols(cleaned, ts);
-    writeLsPrefsPatch(patch);
-    return chrome.storage.local.set(patch);
+    return storageSet(patch);
   }
 
   async function addCol(preferredFeed) {
-    const s = await chrome.storage.local.get(['sidebarCols', 'sidebarCollapsed']);
-    const cols = cleanCols(s.sidebarCols, s.sidebarCollapsed);
+    const cols = await getCols();
     if (cols.length >= 3) return;
     const used = new Set(cols.map(c => c.active));
     const feed = (preferredFeed && feeds.includes(preferredFeed))
@@ -338,17 +410,37 @@ globalThis.xxPrefs = (() => {
       trFilter: cleanTrFilter(null),
       tokSort: { period: '24h', dir: 'none' }
     });
-    const ts = Date.now();
-    const patch = {
-      sidebar: 'xxyy',
-      sidebarCollapsed: false,
-      sidebarCols: cols,
-      sidebarColsVer: 3,
-      sidebarColsTs: ts
-    };
-    writeLsCols(cols, ts);
-    writeLsPrefsPatch(patch);
-    return chrome.storage.local.set(patch);
+    return setCols(cols);
+  }
+
+  async function removeCol(colIdOrIndex) {
+    const cols = await getCols();
+    if (cols.length <= 1) return;
+    const next = typeof colIdOrIndex === 'number'
+      ? cols.filter((_, idx) => idx !== colIdOrIndex)
+      : cols.filter(c => c.id !== colIdOrIndex);
+    if (next.length === cols.length || !next.length) return;
+    return setCols(next);
+  }
+
+  async function updateCol(colIdOrIndex, patch) {
+    if (!patch || (typeof patch !== 'object' && typeof patch !== 'function')) return;
+    const cols = await getCols();
+    let changed = false;
+    const next = cols.map((c, idx) => {
+      const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
+      if (!hit) return c;
+      const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
+      if (!upd || typeof upd !== 'object') return c;
+      changed = true;
+      return { ...c, ...upd, id: c.id };
+    });
+    if (!changed) return;
+    return setCols(next);
+  }
+
+  function setColWidth(colIdOrIndex, width) {
+    return updateCol(colIdOrIndex, { width: cleanWidth(width) });
   }
 
   return {
@@ -356,8 +448,12 @@ globalThis.xxPrefs = (() => {
     parts,
     feeds,
     defaults,
+    MIN_COL_WIDTH,
+    MAX_COL_WIDTH,
+    DEFAULT_COL_WIDTH,
     cleanCols,
     cleanWidth,
+    clampWidth: cleanWidth,
     TR_SIDES,
     CHAIN_FILTERS,
     cleanChainFilter,
@@ -365,23 +461,20 @@ globalThis.xxPrefs = (() => {
     cleanTokSort,
     part: (k, v) => {
       if (!parts.includes(k)) return false;
-      const patch = { [k]: cleanMode(v) };
-      writeLsPrefsPatch(patch);
-      return chrome.storage.local.set(patch);
+      return storageSet({ [k]: cleanMode(v) });
     },
     mode: v => {
       const patch = Object.fromEntries(['mode', ...parts].map(k => [k, cleanMode(v)]));
-      writeLsPrefsPatch(patch);
-      return chrome.storage.local.set(patch);
+      return storageSet(patch);
     },
     opt: setOpt,
+    getCols,
     setCols,
     addCol,
-    lang: v => {
-      const patch = { language: v === 'zh' ? 'zh' : 'en' };
-      writeLsPrefsPatch(patch);
-      return chrome.storage.local.set(patch);
-    },
+    removeCol,
+    updateCol,
+    setColWidth,
+    lang: v => storageSet({ language: v === 'zh' ? 'zh' : 'en' }),
     reset: () => {
       const cols = defaultCols();
       const ts = Date.now();
@@ -395,8 +488,7 @@ globalThis.xxPrefs = (() => {
         sidebarColsTs: ts
       };
       writeLsCols(cols, ts);
-      writeLsPrefsPatch(patch);
-      return chrome.storage.local.set(patch);
+      return storageSet(patch);
     }
   };
 })();

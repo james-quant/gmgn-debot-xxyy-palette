@@ -1,7 +1,15 @@
 @scope (html[data-xxyy-wallet="xxyy"] :is([data-sentry-component="WalletTrack"], [data-xxw-track-root])) {
+  :scope {
+    --xx-font: "XXYY Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    --xx-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
   :scope, [data-sentry-component="TrackingHeader"], [data-sentry-component="TrackingBody"],
   [data-sentry-component="FloatWindowHeader"], [data-sentry-component="FloatWindowHeaderToolbar"] {background:var(--xx-surface)!important;}
-  [data-xxw-port]{zoom:var(--xxw-zoom, calc(102 / 64.5));background:var(--xx-surface)!important;}
+  [data-xxw-port]{zoom:var(--xxw-zoom, calc(102 / 64.5));background:var(--xx-surface)!important;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,0.16) transparent;}
+  [data-xxw-port]::-webkit-scrollbar{width:5px;height:5px;}
+  [data-xxw-port]::-webkit-scrollbar-track{background:transparent;}
+  [data-xxw-port]::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.16);border-radius:999px;}
+  [data-xxw-port]::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,0.28);}
   [data-xxw-slot] {overflow:hidden;border:0;box-shadow:none;background:var(--xx-surface)!important;}
   [data-xxw-slot] > :is(a,[data-gdh-native-feed-key]){zoom:var(--xxw-inv-zoom, calc(64.5 / 102));box-sizing:border-box;height:102px!important;width:100%!important;background:var(--xx-surface)!important;}
   [data-xxw-slot] [data-xxw-source]{box-sizing:border-box;height:102px!important;background:var(--xx-surface)!important;}

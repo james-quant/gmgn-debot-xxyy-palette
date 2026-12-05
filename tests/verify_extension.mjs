@@ -3,11 +3,12 @@ import path from 'node:path';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const results = [];
+const readText = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
 function check(name, fn) {
   try {
@@ -31,13 +32,17 @@ async function checkAsync(name, fn) {
   }
 }
 
-// 0. Syntax check across all 17 JS files
-check('node --check passes on all 17 JS files', () => {
+// 0. Syntax check across all 28 JS files
+check('node --check passes on all 28 JS files', () => {
   const jsFiles = [
-    'prefs.js', 'debot-prefs.js', 'contract.js', 'subview-contract.js',
+    'prefs.js', 'debot-prefs.js', 'basedbot-prefs.js', 'ave-prefs.js',
+    'contract.js', 'subview-contract.js',
     'subviews.js', 'monitor-list.js', 'dashboard.js', 'wallet.js',
     'sidebar.js', 'gmgn-tap.js', 'ui.js', 'labels.js', 'chart.js',
-    'debot.js', 'debot-sidebar.js', 'debot-chart.js', 'popup.js'
+    'debot.js', 'debot-sidebar.js', 'debot-chart.js', 'debot-tap.js',
+    'basedbot.js', 'basedbot-sidebar.js', 'basedbot-chart.js', 'basedbot-tap.js',
+    'ave.js', 'ave-sidebar.js', 'ave-chart.js', 'ave-tap.js',
+    'popup.js'
   ];
   for (const rel of jsFiles) {
     const full = path.join(ROOT, rel);
@@ -46,33 +51,48 @@ check('node --check passes on all 17 JS files', () => {
   }
 });
 
-// 1. Manifest v1.3.0, strict content_scripts separation & referenced file completeness
-check('manifest.json v1.3.0, strict gmgn.ai vs debot.ai separation, debot-sidebar registration, and all referenced files exist', () => {
+// 1. Manifest v1.4.1, strict 4-site content_scripts separation & referenced file completeness
+check('manifest.json v1.4.1, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
   const m = JSON.parse(raw);
-  assert.equal(m.version, '1.3.0');
-  assert.ok(String(m.action?.default_title || '').includes('1.3.0'), 'default_title should include 1.3.0');
+  assert.equal(m.version, '1.4.1');
+  assert.ok(String(m.action?.default_title || '').includes('1.4.1'), 'default_title should include 1.4.1');
   assert.ok(m.action?.default_popup);
+  assert.deepEqual(m.permissions, ['storage'], 'permissions must strictly be ["storage"]');
+  assert.equal(m.host_permissions, undefined, 'manifest must not declare host_permissions');
 
   const csList = m.content_scripts || [];
-  assert.ok(csList.length >= 6, `Expected at least 6 content_scripts entries, got ${csList.length}`);
+  assert.equal(csList.length, 16, `Expected 16 content_scripts entries, got ${csList.length}`);
   const gmgnEntries = [];
   const debotEntries = [];
+  const basedbotEntries = [];
+  const aveEntries = [];
   for (const cs of csList) {
     const matches = cs.matches || [];
     const hasGmgn = matches.some(p => p.includes('gmgn.ai'));
     const hasDebot = matches.some(p => p.includes('debot.ai'));
-    assert.ok(hasGmgn !== hasDebot, `content_scripts entry must strictly isolate gmgn.ai and debot.ai: ${JSON.stringify(matches)}`);
+    const hasBasedbot = matches.some(p => p.includes('basedbot.app'));
+    const hasAve = matches.some(p => p.includes('ave.ai'));
+    const domainCount = [hasGmgn, hasDebot, hasBasedbot, hasAve].filter(Boolean).length;
+    assert.equal(domainCount, 1, `content_scripts entry must match exactly one supported domain: ${JSON.stringify(matches)}`);
     if (hasGmgn) {
       assert.deepEqual(matches, ['https://gmgn.ai/*']);
       gmgnEntries.push(cs);
-    } else {
-      assert.ok(matches.includes('https://debot.ai/*'), 'debot entry must match https://debot.ai/*');
+    } else if (hasDebot) {
+      assert.deepEqual(matches, ['https://debot.ai/*', 'https://*.debot.ai/*']);
       debotEntries.push(cs);
+    } else if (hasBasedbot) {
+      assert.deepEqual(matches, ['https://basedbot.app/*', 'https://*.basedbot.app/*']);
+      basedbotEntries.push(cs);
+    } else {
+      assert.deepEqual(matches, ['https://ave.ai/*', 'https://*.ave.ai/*']);
+      aveEntries.push(cs);
     }
   }
   assert.equal(gmgnEntries.length, 4, 'Expected 4 gmgn.ai content_scripts entries');
-  assert.equal(debotEntries.length, 3, 'Expected 3 debot.ai content_scripts entries');
+  assert.equal(debotEntries.length, 4, 'Expected 4 debot.ai content_scripts entries');
+  assert.equal(basedbotEntries.length, 4, 'Expected 4 basedbot.app content_scripts entries');
+  assert.equal(aveEntries.length, 4, 'Expected 4 ave.ai content_scripts entries');
 
   const tapEntry = gmgnEntries.find(e => e.world === 'MAIN' && e.run_at === 'document_start');
   assert.ok(tapEntry, 'Expected gmgn-tap.js MAIN/document_start entry');
@@ -88,25 +108,59 @@ check('manifest.json v1.3.0, strict gmgn.ai vs debot.ai separation, debot-sideba
       assert.equal(e.all_frames, false, `Non-tap gmgn.ai entry must keep all_frames: false: ${JSON.stringify(e)}`);
     }
     for (const f of [...(e.css || []), ...(e.js || [])]) {
-      assert.equal(f.startsWith('debot'), false, `gmgn.ai entry must not load DeBot file: ${f}`);
+      assert.equal(/^(debot|basedbot|ave)/.test(f), false, `gmgn.ai entry must not load other-site file: ${f}`);
     }
   }
 
+  const dbTapEntry = debotEntries.find(e => e.world === 'MAIN' && e.run_at === 'document_start');
+  assert.ok(dbTapEntry && dbTapEntry.all_frames === true, 'debot-tap.js must be MAIN/document_start with all_frames: true');
+  assert.deepEqual(dbTapEntry.js, ['debot-tap.js']);
   assert.ok(debotEntries.some(e => e.run_at === 'document_start' && e.all_frames === false && (e.css || []).includes('font-faces.css') && (e.css || []).includes('debot.css') && (e.css || []).includes('debot-sidebar.css')));
   assert.ok(debotEntries.some(e => e.run_at === 'document_end' && e.all_frames === false && (e.js || []).includes('debot-prefs.js') && (e.js || []).includes('debot-sidebar.js') && (e.js || []).includes('debot.js')));
   assert.ok(debotEntries.some(e => e.world === 'MAIN' && e.run_at === 'document_idle' && (e.js || []).includes('debot-chart.js')));
   for (const e of debotEntries) {
-    assert.equal(e.all_frames, false, `debot.ai entry must keep all_frames: false: ${JSON.stringify(e)}`);
+    if (e !== dbTapEntry) assert.equal(e.all_frames, false, `Non-tap debot.ai entry must keep all_frames: false: ${JSON.stringify(e)}`);
     for (const f of [...(e.css || []), ...(e.js || [])]) {
-      assert.ok(['font-faces.css', 'debot.css', 'debot-sidebar.css', 'debot-prefs.js', 'debot-sidebar.js', 'debot.js', 'debot-chart.js'].includes(f), `debot.ai entry must not load GMGN file: ${f}`);
+      assert.ok(['font-faces.css', 'debot.css', 'debot-sidebar.css', 'debot-tap.js', 'debot-prefs.js', 'debot-sidebar.js', 'debot.js', 'debot-chart.js'].includes(f), `debot.ai entry must not load non-DeBot file: ${f}`);
+    }
+  }
+
+  const bbTapEntry = basedbotEntries.find(e => e.world === 'MAIN' && e.run_at === 'document_start');
+  assert.ok(bbTapEntry && bbTapEntry.all_frames === true, 'basedbot-tap.js must be MAIN/document_start with all_frames: true');
+  assert.deepEqual(bbTapEntry.js, ['basedbot-tap.js']);
+  assert.ok(basedbotEntries.some(e => e.run_at === 'document_start' && e.all_frames === false && (e.css || []).includes('font-faces.css') && (e.css || []).includes('basedbot.css') && (e.css || []).includes('basedbot-sidebar.css')));
+  assert.ok(basedbotEntries.some(e => e.run_at === 'document_end' && e.all_frames === false && (e.js || []).includes('basedbot-prefs.js') && (e.js || []).includes('basedbot-sidebar.js') && (e.js || []).includes('basedbot.js')));
+  assert.ok(basedbotEntries.some(e => e.world === 'MAIN' && e.run_at === 'document_idle' && e.all_frames === false && (e.js || []).includes('basedbot-chart.js')));
+  for (const e of basedbotEntries) {
+    if (e !== bbTapEntry) assert.equal(e.all_frames, false, `Non-tap basedbot.app entry must keep all_frames: false: ${JSON.stringify(e)}`);
+    for (const f of [...(e.css || []), ...(e.js || [])]) {
+      assert.ok(['font-faces.css', 'basedbot.css', 'basedbot-sidebar.css', 'basedbot-tap.js', 'basedbot-prefs.js', 'basedbot-sidebar.js', 'basedbot.js', 'basedbot-chart.js'].includes(f), `basedbot.app entry must not load non-BasedBot file: ${f}`);
+    }
+  }
+
+  const avTapEntry = aveEntries.find(e => e.world === 'MAIN' && e.run_at === 'document_start');
+  assert.ok(avTapEntry && avTapEntry.all_frames === true, 'ave-tap.js must be MAIN/document_start with all_frames: true');
+  assert.deepEqual(avTapEntry.js, ['ave-tap.js']);
+  assert.ok(aveEntries.some(e => e.run_at === 'document_start' && e.all_frames === false && (e.css || []).includes('font-faces.css') && (e.css || []).includes('ave.css') && (e.css || []).includes('ave-sidebar.css')));
+  assert.ok(aveEntries.some(e => e.run_at === 'document_end' && e.all_frames === false && (e.js || []).includes('ave-prefs.js') && (e.js || []).includes('ave-sidebar.js') && (e.js || []).includes('ave.js')));
+  assert.ok(aveEntries.some(e => e.world === 'MAIN' && e.run_at === 'document_idle' && e.all_frames === false && (e.js || []).includes('ave-chart.js')));
+  for (const e of aveEntries) {
+    if (e !== avTapEntry) assert.equal(e.all_frames, false, `Non-tap ave.ai entry must keep all_frames: false: ${JSON.stringify(e)}`);
+    for (const f of [...(e.css || []), ...(e.js || [])]) {
+      assert.ok(['font-faces.css', 'ave.css', 'ave-sidebar.css', 'ave-tap.js', 'ave-prefs.js', 'ave-sidebar.js', 'ave.js', 'ave-chart.js'].includes(f), `ave.ai entry must not load non-Ave file: ${f}`);
     }
   }
 
   const popupHtml = fs.readFileSync(path.join(ROOT, m.action.default_popup), 'utf8');
   const idxPrefs = popupHtml.indexOf('prefs.js');
   const idxDebotPrefs = popupHtml.indexOf('debot-prefs.js');
+  const idxBasedbotPrefs = popupHtml.indexOf('basedbot-prefs.js');
+  const idxAvePrefs = popupHtml.indexOf('ave-prefs.js');
   const idxPopupJs = popupHtml.indexOf('popup.js');
-  assert.ok(idxPrefs >= 0 && idxDebotPrefs > idxPrefs && idxPopupJs > idxDebotPrefs, 'popup.html must load prefs.js, debot-prefs.js, then popup.js');
+  assert.ok(
+    idxPrefs >= 0 && idxDebotPrefs > idxPrefs && idxBasedbotPrefs > idxDebotPrefs && idxAvePrefs > idxBasedbotPrefs && idxPopupJs > idxAvePrefs,
+    'popup.html must load prefs.js, debot-prefs.js, basedbot-prefs.js, ave-prefs.js, then popup.js'
+  );
 
   const refs = new Set([
     m.action.default_popup,
@@ -114,6 +168,8 @@ check('manifest.json v1.3.0, strict gmgn.ai vs debot.ai separation, debot-sideba
     'popup.js',
     'prefs.js',
     'debot-prefs.js',
+    'basedbot-prefs.js',
+    'ave-prefs.js',
     ...Object.values(m.icons || {}),
     ...Object.values(m.action.default_icon || {})
   ]);
@@ -131,11 +187,11 @@ check('manifest.json v1.3.0, strict gmgn.ai vs debot.ai separation, debot-sideba
 // 2. Balanced braces & comments across all CSS files, zero html.dark[ gates, and Liquid Glass backdrop-filter
 check('All CSS files have balanced { } braces, closed comments, zero html.dark[ gates, and Liquid Glass rules', () => {
   const cssFiles = fs.readdirSync(ROOT).filter(f => f.endsWith('.css'));
-  for (const required of ['sidebar.css', 'debot.css', 'debot-sidebar.css', 'popup.css']) {
+  for (const required of ['sidebar.css', 'debot.css', 'debot-sidebar.css', 'basedbot.css', 'basedbot-sidebar.css', 'ave.css', 'ave-sidebar.css', 'popup.css']) {
     assert.ok(cssFiles.includes(required), `Missing required CSS file: ${required}`);
   }
   for (const file of cssFiles) {
-    const css = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    const css = readText(file);
     assert.equal(css.includes('html.dark['), false, `${file}: still contains html.dark[ selector`);
     let depth = 0;
     let inComment = false;
@@ -163,17 +219,13 @@ check('All CSS files have balanced { } braces, closed comments, zero html.dark[ 
     assert.equal(quote, '', `${file}: unclosed string`);
     assert.equal(depth, 0, `${file}: unbalanced braces (depth=${depth})`);
   }
-  const sidebarCss = fs.readFileSync(path.join(ROOT, 'sidebar.css'), 'utf8');
-  const debotCss = fs.readFileSync(path.join(ROOT, 'debot.css'), 'utf8');
-  const debotSidebarCss = fs.readFileSync(path.join(ROOT, 'debot-sidebar.css'), 'utf8');
-  const popupCss = fs.readFileSync(path.join(ROOT, 'popup.css'), 'utf8');
-  assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(sidebarCss), 'sidebar.css must contain Liquid Glass backdrop-filter');
-  assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(debotCss), 'debot.css must contain Liquid Glass backdrop-filter');
-  assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(debotSidebarCss), 'debot-sidebar.css must contain Liquid Glass backdrop-filter');
-  assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(popupCss), 'popup.css must contain Liquid Glass backdrop-filter');
+  for (const glassCss of ['sidebar.css', 'debot.css', 'debot-sidebar.css', 'basedbot.css', 'basedbot-sidebar.css', 'ave.css', 'ave-sidebar.css', 'popup.css']) {
+    const src = fs.readFileSync(path.join(ROOT, glassCss), 'utf8');
+    assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(src), `${glassCss} must contain Liquid Glass backdrop-filter`);
+  }
 
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui.js'), 'utf8');
-  assert.ok(uiSrc.includes("'1.1.0'"), 'ui.js fallback version should be 1.1.0');
+  assert.ok(uiSrc.includes("'1.4.1'"), 'ui.js fallback version should be 1.4.1');
   assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(uiSrc), 'ui.js should contain Liquid Glass backdrop-filter');
 });
 
@@ -1711,7 +1763,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
     if (id) domById.set(id, el);
     return el;
   }
-  for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+  for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
     mkPopEl(id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div', id);
   }
   const popDoc = {
@@ -1723,7 +1775,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
     navigator: { language: 'zh-CN' },
     document: popDoc,
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.3.0' }) },
+      runtime: { getManifest: () => ({ version: '1.4.1' }) },
       storage: {
         local: {
           async get(keys) {
@@ -1754,9 +1806,11 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   popCtx.globalThis = popCtx;
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'prefs.js'), 'utf8'), popCtx);
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'debot-prefs.js'), 'utf8'), popCtx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-prefs.js'), 'utf8'), popCtx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), popCtx);
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8'), popCtx);
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(domById.get('version').textContent, 'v1.3.0');
+  assert.equal(domById.get('version').textContent, 'v1.4.1');
   assert.equal(domById.get('site-gmgn').getAttribute('aria-selected'), 'true');
   const gmgnAddBtn = domById.get('addCol');
   assert.ok(gmgnAddBtn, 'GMGN popup tab must render + Add column button');
@@ -1770,6 +1824,26 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   assert.ok(domById.get('modules').children.length === 6, 'DeBot popup tab must render 5 part blocks (incl. sidebar) + quick nav block');
   await debotAddBtn.onclick();
   assert.equal(popupStore.debot_sidebarCols.length, 2, 'Clicking DeBot popup addCol must add a DeBot sidebar column');
+
+  domById.get('site-basedbot').onclick();
+  assert.equal(domById.get('site-basedbot').getAttribute('aria-selected'), 'true');
+  assert.equal(popupStore.popup_site, 'basedbot');
+  assert.equal(domById.get('original').textContent, 'BasedBot 原版');
+  const bbAddBtn = domById.get('addCol');
+  assert.ok(bbAddBtn && bbAddBtn !== debotAddBtn, 'BasedBot popup tab must render BasedBot addCol');
+  assert.equal(domById.get('modules').children.length, 6, 'BasedBot popup tab must render 5 part blocks + quickNav');
+  await bbAddBtn.onclick();
+  assert.equal(popupStore.basedbot_sidebarCols.length, 2, 'Clicking BasedBot popup addCol must add a BasedBot sidebar column');
+
+  domById.get('site-ave').onclick();
+  assert.equal(domById.get('site-ave').getAttribute('aria-selected'), 'true');
+  assert.equal(popupStore.popup_site, 'ave');
+  assert.equal(domById.get('original').textContent, 'Ave 原版');
+  const avAddBtn = domById.get('addCol');
+  assert.ok(avAddBtn && avAddBtn !== bbAddBtn, 'Ave popup tab must render Ave addCol');
+  assert.equal(domById.get('modules').children.length, 6, 'Ave popup tab must render 5 part blocks + quickNav');
+  await avAddBtn.onclick();
+  assert.equal(popupStore.ave_sidebarCols.length, 2, 'Clicking Ave popup addCol must add an Ave sidebar column');
 });
 
 // 11. Backup Integrity & Clean Workspace (all 6 .bak-* files untouched when present + zero stray files)
@@ -1789,12 +1863,15 @@ check('Local .bak-* backup files (when present) match original SHA-256 digests, 
     assert.equal(actualHash, expectedHash, `Backup file modified: ${name}`);
   }
   const allowedEntries = new Set([
-    '.git', '.gitignore', '.github', 'LICENSE', 'README.md', 'tests',
+    '.git', '.gitattributes', '.gitignore', '.github', 'dist', 'LICENSE', 'README.md', 'tests',
     'Inter-LICENSE.txt',
-    'chart.js', 'contract.js', 'dashboard.js', 'debot-chart.js', 'debot-prefs.js', 'debot-sidebar.js',
+    'chart.js', 'contract.js', 'dashboard.js', 'debot-chart.js', 'debot-prefs.js', 'debot-sidebar.js', 'debot-tap.js',
     'debot.js', 'gmgn-tap.js', 'labels.js', 'monitor-list.js', 'popup.js', 'prefs.js', 'sidebar.js',
     'subview-contract.js', 'subviews.js', 'ui.js', 'wallet.js',
-    'dashboard.css', 'debot-sidebar.css', 'debot.css', 'font-faces.css', 'popup.css',
+    'basedbot-chart.js', 'basedbot-prefs.js', 'basedbot-sidebar.js', 'basedbot-tap.js', 'basedbot.js',
+    'ave-chart.js', 'ave-prefs.js', 'ave-sidebar.js', 'ave-tap.js', 'ave.js',
+    'dashboard.css', 'debot-sidebar.css', 'debot.css', 'basedbot-sidebar.css', 'basedbot.css',
+    'ave-sidebar.css', 'ave.css', 'font-faces.css', 'popup.css',
     'reference.css', 'sidebar.css', 'subview-reference.css', 'subviews.css', 'theme.css',
     'wallet-reference.css', 'wallet.css',
     'manifest.json', 'popup.html', 'icons',
@@ -2641,12 +2718,12 @@ check('ui.js RiskBar non-destructive mirror inside BaseInfoBar top-right preserv
 
 // 17. DeBot Activity table completely untouched in debot.css & debot.js tagStructure
 check('debot.css and debot.js leave DeBot Activity table (.MuiChip-root / tr[data-xxdb-side]) completely untouched', () => {
-  const debotCss = fs.readFileSync(path.join(ROOT, 'debot.css'), 'utf8');
+  const debotCss = readText('debot.css');
   assert.equal(/\.MuiChip-root/.test(debotCss), false, 'debot.css must not modify .MuiChip-root');
   assert.equal(/data-xxdb-side/.test(debotCss), false, 'debot.css must not style data-xxdb-side');
   assert.equal(/MuiTable(?:Head|Body|Cell)?-root/.test(debotCss), false, 'debot.css must not style MuiTable Activity table');
 
-  const debotJs = fs.readFileSync(path.join(ROOT, 'debot.js'), 'utf8');
+  const debotJs = readText('debot.js');
   const tagFnBody = debotJs.match(/function tagStructure\(\)\s*\{[\s\S]*?\n  \}/)?.[0] || '';
   assert.ok(tagFnBody.length > 0, 'tagStructure() must exist in debot.js');
   assert.equal(/data-xxdb-side/.test(tagFnBody), false, 'debot.js tagStructure() must not apply data-xxdb-side');
@@ -8279,7 +8356,7 @@ await checkAsync('GMGN MAIN-world tap (gmgn-tap.js), sidebar.js tap consumer/par
     );
     assert.equal(h.getCache('bsc', 'monitor')?.[0]?.title, 'CAKE_1H');
 
-    // Fav fixture from gmgn_schemas.json (percent points NOT *100) + pollAll fresh skip (<20s) + stale DOM fallback (>20s) + empty [] -> empty state
+    // Fav fixture from gmgn_schemas.json (percent points NOT *100) + pollAll fresh skip (<2s) + stale DOM fallback (>2s) + empty [] -> empty state
     assert.equal(
       h.handleGmgnTapMessage({
         __xxsbTap: 1, v: 1, status: 200,
@@ -8310,12 +8387,12 @@ await checkAsync('GMGN MAIN-world tap (gmgn-tap.js), sidebar.js tap consumer/par
 
     favQsaCalls = 0;
     h.pollAll();
-    assert.equal(favQsaCalls, 0, 'pollAll skips DOM read while tap is fresh (<20s)');
+    assert.equal(favQsaCalls, 0, 'pollAll skips DOM read while tap is fresh (<2s)');
 
-    h.tapFreshAt.set('bsc:fav', Date.now() - 25000);
+    h.tapFreshAt.set('bsc:fav', Date.now() - 2500);
     favQsaCalls = 0;
     h.pollAll();
-    assert.ok(favQsaCalls > 0, 'pollAll falls back to DOM read once tap is stale (>20s)');
+    assert.ok(favQsaCalls > 0, 'pollAll falls back to DOM read once tap is stale (>2s)');
     assert.equal(h.getCache('bsc', 'fav')?.[0]?.title, 'DOMFALLBACK');
 
     // Fav empty [] -> clears cache and renders empty state
@@ -8547,6 +8624,5914 @@ await checkAsync('GMGN MAIN-world tap (gmgn-tap.js), sidebar.js tap consumer/par
     pDoc.hidden = false;
     for (const fn of pDocListeners.visibilitychange || []) fn();
     assert.equal(pIntervals.size, 1, 'prefs.js xxWalletRemarks resumes refresh interval when visible again');
+  }
+});
+
+// 49. BasedBot Core: basedbot-prefs.js (0ms hydration + isolation), basedbot-chart.js (origin/round-trip/hidden), basedbot.js (classifier + Alt+X + OWN_MUT_SEL + hidden)
+await checkAsync('BasedBot core: basedbot-prefs.js 0ms hydration/dedupe, basedbot-chart.js origin/round-trip/pause, and basedbot.js classifier/Alt+X/OWN_MUT_SEL', async () => {
+  // (a) basedbot-prefs.js 0ms localStorage hydration + delayed storage dedupe + key isolation + addCol/clamping/reset
+  const bbStore = { mode: 'gmgn', debot_mode: 'native', basedbot_mode: 'xxyy', language: 'zh' };
+  const bbListeners = [];
+  const bbLsMap = new Map();
+  bbLsMap.set('xxyy_basedbot_prefs_v1', JSON.stringify({ basedbot_mode: 'xxyy', language: 'zh', basedbot_surface: 'xxyy' }));
+  bbLsMap.set('xxyy_basedbot_sidebar_cols_v1', JSON.stringify({
+    v: 1,
+    t: 1000,
+    cols: [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 320, xSub: 'all', cfg: false }]
+  }));
+  const bbLs = {
+    getItem: k => (bbLsMap.has(k) ? bbLsMap.get(k) : null),
+    setItem: (k, v) => { bbLsMap.set(k, String(v)); }
+  };
+  let resolveDelayedGet;
+  const delayedGetPromise = new Promise(r => { resolveDelayedGet = r; });
+  const bbPrefsCtx = {
+    navigator: { language: 'zh-CN' },
+    localStorage: bbLs,
+    chrome: {
+      storage: {
+        local: {
+          get: keys => delayedGetPromise.then(all => {
+            const out = {};
+            for (const k of keys) if (k in all) out[k] = structuredClone(all[k]);
+            return out;
+          }),
+          async set(obj) {
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: bbStore[k], newValue: structuredClone(v) };
+              bbStore[k] = structuredClone(v);
+            }
+            for (const l of bbListeners) l(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => bbListeners.push(fn),
+          removeListener: fn => {
+            const i = bbListeners.indexOf(fn);
+            if (i >= 0) bbListeners.splice(i, 1);
+          }
+        }
+      }
+    },
+    globalThis: null
+  };
+  bbPrefsCtx.globalThis = bbPrefsCtx;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-prefs.js'), 'utf8'), bbPrefsCtx);
+  const bp = bbPrefsCtx.xxBasedbotPrefs;
+  assert.deepEqual(JSON.parse(JSON.stringify(bp.parts)), ['surface', 'chart', 'dashboard', 'panels', 'sidebar']);
+  assert.deepEqual(JSON.parse(JSON.stringify(bp.feeds)), ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent']);
+
+  let syncSnap = null;
+  let emitCount = 0;
+  const watchPromise = bp.watch((mode, lang, parts, opts) => {
+    emitCount++;
+    syncSnap = { mode, lang, parts, opts };
+  });
+  assert.equal(emitCount, 1, 'basedbot-prefs.js watch() must emit synchronously at 0ms from localStorage');
+  assert.equal(syncSnap.opts.sidebarCols[0].width, 320);
+
+  resolveDelayedGet({
+    basedbot_mode: 'xxyy',
+    language: 'zh',
+    basedbot_surface: 'xxyy',
+    basedbot_sidebarCols: [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 320, xSub: 'all', cfg: false }],
+    basedbot_sidebarColsTs: 1000
+  });
+  await watchPromise;
+  assert.equal(emitCount, 1, 'basedbot-prefs.js must deduplicate identical delayed chrome.storage.local hydration');
+
+  await bp.addCol();
+  assert.equal(syncSnap.opts.sidebarCols.length, 2);
+  await bp.setCols([{ id: 'c1', tabs: ['monitor'], width: 120 }, { id: 'c2', tabs: ['track'], width: 999 }]);
+  assert.equal(syncSnap.opts.sidebarCols[0].width, 200);
+  assert.equal(syncSnap.opts.sidebarCols[1].width, 620);
+  await bp.mode('native');
+  assert.equal(bbStore.basedbot_mode, 'native');
+  assert.equal(bbStore.mode, 'gmgn', 'GMGN mode key untouched');
+  assert.equal(bbStore.debot_mode, 'native', 'DeBot mode key untouched');
+  await bp.reset();
+  assert.equal(syncSnap.mode, 'xxyy');
+  assert.equal(syncSnap.opts.sidebarCols.length, 1);
+  assert.equal(syncSnap.opts.sidebarCols[0].width, 288);
+
+  // (b) basedbot-chart.js top-frame *.basedbot.app guard, applyOverrides round-trip, document.hidden pause
+  function runBasedbotChartGuard({ hostname, isTop }) {
+    let observed = 0, listeners = 0;
+    const win = { addEventListener: () => { listeners++; } };
+    const c = {
+      window: win,
+      top: isTop ? win : { other: true },
+      location: { hostname, href: `https://${hostname}/token/solana/abc` },
+      document: {
+        documentElement: { dataset: {}, removeAttribute: () => {}, setAttribute: () => {} },
+        visibilityState: 'visible',
+        hidden: false,
+        querySelectorAll: () => []
+      },
+      MutationObserver: class { observe() { observed++; } disconnect() {} },
+      setInterval: () => 1,
+      clearInterval: () => {},
+      URL,
+      globalThis: null
+    };
+    c.globalThis = c;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-chart.js'), 'utf8'), c);
+    return { observed, listeners };
+  }
+  assert.deepEqual(runBasedbotChartGuard({ hostname: 'basedbot.app', isTop: false }), { observed: 0, listeners: 0 });
+  assert.deepEqual(runBasedbotChartGuard({ hostname: 'ave.ai', isTop: true }), { observed: 0, listeners: 0 });
+  assert.ok(runBasedbotChartGuard({ hostname: 'basedbot.app', isTop: true }).observed === 1);
+
+  {
+    const tvHeadChildren = [];
+    const overridesLog = [];
+    const propStore = {
+      'paneProperties.background': '#000000',
+      'paneProperties.backgroundType': 'solid',
+      'paneProperties.vertGridProperties.color': '#101010',
+      'paneProperties.horzGridProperties.color': '#101010',
+      'paneProperties.crossHairProperties.color': '#202020',
+      'scalesProperties.fontSize': 12,
+      'scalesProperties.lineColor': '#202020',
+      'scalesProperties.textColor': '#999999',
+      'mainSeriesProperties.candleStyle.upColor': '#00ff00',
+      'mainSeriesProperties.candleStyle.downColor': '#ff0000',
+      'mainSeriesProperties.candleStyle.borderUpColor': '#00ff00',
+      'mainSeriesProperties.candleStyle.borderDownColor': '#ff0000',
+      'mainSeriesProperties.candleStyle.wickUpColor': '#00ff00',
+      'mainSeriesProperties.candleStyle.wickDownColor': '#ff0000'
+    };
+    const mkProp = k => ({ value: () => propStore[k] });
+    const propTree = {
+      paneProperties: {
+        background: mkProp('paneProperties.background'),
+        backgroundType: mkProp('paneProperties.backgroundType'),
+        vertGridProperties: { color: mkProp('paneProperties.vertGridProperties.color') },
+        horzGridProperties: { color: mkProp('paneProperties.horzGridProperties.color') },
+        crossHairProperties: { color: mkProp('paneProperties.crossHairProperties.color') }
+      },
+      scalesProperties: {
+        fontSize: mkProp('scalesProperties.fontSize'),
+        lineColor: mkProp('scalesProperties.lineColor'),
+        textColor: mkProp('scalesProperties.textColor')
+      },
+      mainSeriesProperties: {
+        candleStyle: {
+          upColor: mkProp('mainSeriesProperties.candleStyle.upColor'),
+          downColor: mkProp('mainSeriesProperties.candleStyle.downColor'),
+          borderUpColor: mkProp('mainSeriesProperties.candleStyle.borderUpColor'),
+          borderDownColor: mkProp('mainSeriesProperties.candleStyle.borderDownColor'),
+          wickUpColor: mkProp('mainSeriesProperties.candleStyle.wickUpColor'),
+          wickDownColor: mkProp('mainSeriesProperties.candleStyle.wickDownColor')
+        }
+      }
+    };
+    const tvDoc = {
+      head: { append: node => tvHeadChildren.push(node) },
+      createElement: () => ({ dataset: {}, textContent: '', remove() { const idx = tvHeadChildren.indexOf(this); if (idx >= 0) tvHeadChildren.splice(idx, 1); } })
+    };
+    const tvApi = {
+      properties: () => propTree,
+      applyOverrides: obj => {
+        overridesLog.push(structuredClone(obj));
+        for (const [k, v] of Object.entries(obj)) propStore[k] = v;
+      },
+      getSeries: () => ({ chartStyleProperties: () => ({ upColor: propStore['mainSeriesProperties.candleStyle.upColor'], downColor: propStore['mainSeriesProperties.candleStyle.downColor'], borderUpColor: propStore['mainSeriesProperties.candleStyle.borderUpColor'], borderDownColor: propStore['mainSeriesProperties.candleStyle.borderDownColor'], wickUpColor: propStore['mainSeriesProperties.candleStyle.wickUpColor'], wickDownColor: propStore['mainSeriesProperties.candleStyle.wickDownColor'] }) })
+    };
+    const tvFrame = {
+      isConnected: true,
+      attrs: { id: 'tradingview_1', title: 'Financial Chart', src: 'https://basedbot.app/charting_library/' },
+      getAttribute: k => tvFrame.attrs[k] ?? null,
+      setAttribute: (k, v) => { tvFrame.attrs[k] = String(v); },
+      removeAttribute: k => { delete tvFrame.attrs[k]; },
+      contentDocument: tvDoc,
+      contentWindow: { tradingViewApi: { activeChart: () => tvApi } }
+    };
+    const rootListeners = {};
+    const docListeners = {};
+    const intervals = new Map();
+    let nextIv = 1;
+    let rootObsCb = null;
+    const rootEl = {
+      dataset: { xxyyBasedbotChart: 'xxyy' },
+      getAttribute: k => (k === 'data-xxyy-basedbot-chart' ? rootEl.dataset.xxyyBasedbotChart : null),
+      setAttribute: (k, v) => { if (k === 'data-xxbb-spa-nav-ack') rootEl.dataset.xxbbSpaNavAck = v; },
+      removeAttribute: () => {},
+      addEventListener: (ev, fn) => { (rootListeners[ev] ||= []).push(fn); }
+    };
+    const cWin = { addEventListener: () => {}, history: { pushState: () => {} }, dispatchEvent: () => {} };
+    const cCtx = {
+      window: cWin,
+      top: cWin,
+      location: { hostname: 'basedbot.app', origin: 'https://basedbot.app', pathname: '/token/solana/abc', search: '', hash: '', href: 'https://basedbot.app/token/solana/abc' },
+      document: {
+        documentElement: rootEl,
+        hidden: false,
+        visibilityState: 'visible',
+        addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); },
+        querySelectorAll: sel => (sel.includes('tradingview') ? [tvFrame] : [])
+      },
+      MutationObserver: class { constructor(cb) { rootObsCb = cb; } observe() {} disconnect() {} },
+      setInterval: (fn, ms) => { const id = nextIv++; intervals.set(id, { fn, ms }); return id; },
+      clearInterval: id => { intervals.delete(id); },
+      setTimeout,
+      clearTimeout,
+      URL,
+      globalThis: null
+    };
+    cCtx.globalThis = cCtx;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-chart.js'), 'utf8'), cCtx);
+    assert.equal(tvHeadChildren.length, 1, 'basedbot-chart.js must inject frameCSS into same-origin TradingView head');
+    assert.ok(tvHeadChildren[0].textContent.includes('--tv-color-platform-background:#111114'));
+    assert.equal(propStore['paneProperties.background'], '#111114');
+    assert.equal(propStore['mainSeriesProperties.candleStyle.upColor'], '#0A9982');
+    assert.equal(propStore['mainSeriesProperties.candleStyle.downColor'], '#F33546');
+    assert.equal(intervals.size, 1, 'basedbot-chart.js must start timer while visible');
+
+    cCtx.document.hidden = true;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 0, 'basedbot-chart.js must pause timer when document.hidden === true');
+    cCtx.document.hidden = false;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 1, 'basedbot-chart.js must resume timer when tab becomes visible');
+
+    rootEl.dataset.xxyyBasedbotChart = 'native';
+    rootObsCb([]);
+    assert.equal(tvHeadChildren.length, 0, 'basedbot-chart.js must remove injected style on restore');
+    assert.equal(propStore['paneProperties.background'], '#000000', 'basedbot-chart.js must restore original background via applyOverrides');
+  }
+
+  // (c) basedbot.js classifier, Alt+X / Alt+Shift+X, OWN_MUT_SEL guard, hidden pause
+  {
+    const bEnv = createTestDomEnv({ pathname: '/token/solana/So11111111111111111111111111111111111111112', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    const wrapShadow = el => {
+      el.attachShadow = () => {
+        const sr = bEnv.makeEl('shadow-root');
+        sr.innerHTML = '';
+        let _html = '';
+        Object.defineProperty(sr, 'innerHTML', {
+          get: () => _html,
+          set: v => {
+            _html = String(v);
+            sr.children = [];
+            sr.childNodes = [];
+            if (_html.includes('id="trigger"')) {
+              const tBtn = bEnv.makeEl('button', { id: 'trigger' });
+              sr.append(tBtn);
+            }
+            if (_html.includes('id="close"')) {
+              const cBtn = bEnv.makeEl('button', { id: 'close' });
+              sr.append(cBtn);
+            }
+          }
+        });
+        return sr;
+      };
+      return el;
+    };
+    const origCreate = bEnv.doc.createElement;
+    bEnv.doc.createElement = tag => wrapShadow(origCreate(tag));
+    const docListeners = {};
+    bEnv.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    const headerRight = bEnv.makeEl('div', { className: 'flex items-center gap-2' });
+    const header = bEnv.makeEl('header', { className: 'sticky top-0' }, headerRight);
+    const tbl = bEnv.makeEl('table', { className: 'w-full table-fixed' },
+      bEnv.makeEl('tbody', {},
+        bEnv.makeEl('tr', {}, bEnv.makeEl('td', {}, 'Buy'), bEnv.makeEl('td', {}, '$100')),
+        bEnv.makeEl('tr', {}, bEnv.makeEl('td', {}, 'Sell'), bEnv.makeEl('td', {}, '$50'))
+      )
+    );
+    bEnv.bodyEl.append(header, tbl);
+
+    const observers = [];
+    const timeouts = [];
+    const intervals = new Map();
+    let nextIv = 1;
+    let modeCalls = [];
+    bEnv.ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+      observe(target, opts) { this.targets.push({ target, opts }); }
+      disconnect() {}
+    };
+    bEnv.ctx.setTimeout = (fn, ms) => { timeouts.push({ fn, ms }); return timeouts.length; };
+    bEnv.ctx.clearTimeout = () => {};
+    bEnv.ctx.setInterval = (fn, ms) => { const id = nextIv++; intervals.set(id, { fn, ms }); return id; };
+    bEnv.ctx.clearInterval = id => { intervals.delete(id); };
+    bEnv.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    bEnv.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    bEnv.ctx.xxBasedbotSidebarSync = () => {};
+    bEnv.ctx.xxBasedbotPrefs = {
+      parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      defaults: { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false },
+      mode: v => { modeCalls.push(v); },
+      watch: cb => cb('xxyy', 'zh', { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' }, { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false })
+    };
+
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot.js'), 'utf8'), bEnv.ctx);
+    const { classifyActivityRow } = bEnv.ctx.xxBasedbotHelpers;
+    assert.equal(classifyActivityRow(bEnv.makeEl('tr', {}, bEnv.makeEl('td', {}, 'Buy'))), 'buy');
+    assert.equal(classifyActivityRow(bEnv.makeEl('tr', {}, bEnv.makeEl('td', {}, '买入'))), 'buy');
+    assert.equal(classifyActivityRow(bEnv.makeEl('tr', {}, bEnv.makeEl('td', { className: 'text-buy' }, ''))), 'buy');
+    assert.equal(classifyActivityRow(bEnv.makeEl('tr', {}, bEnv.makeEl('td', {}, 'Sell'))), 'sell');
+    assert.equal(classifyActivityRow(bEnv.makeEl('tr', {}, bEnv.makeEl('td', {}, '卖出'))), 'sell');
+    assert.equal(classifyActivityRow(bEnv.makeEl('tr', {}, bEnv.makeEl('td', { className: 'text-sell' }, ''))), 'sell');
+    assert.equal(classifyActivityRow(bEnv.makeEl('tr', {}, bEnv.makeEl('td', {}, 'Transfer'))), '');
+
+    const trs = tbl.querySelectorAll('tr');
+    assert.equal(trs[0].getAttribute('data-xxbb-side'), 'buy');
+    assert.equal(trs[1].getAttribute('data-xxbb-side'), 'sell');
+
+    // Alt+X opens popover, editable guard ignores Alt+X, Escape closes, Alt+Shift+X toggles mode
+    const keyHandlers = docListeners.keydown || [];
+    const inputEl = bEnv.makeEl('input');
+    for (const fn of keyHandlers) fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [inputEl], preventDefault() {} });
+    assert.equal(bEnv.htmlEl.querySelector('[data-xxyy-basedbot-ui="popover"]'), null, 'Alt+X inside input must not open popover');
+
+    let prevented = false;
+    for (const fn of keyHandlers) fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [bEnv.bodyEl], preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    const popHost = bEnv.htmlEl.querySelector('[data-xxyy-basedbot-ui="popover"]');
+    assert.ok(popHost && popHost.style.display === 'block', 'Alt+X must open BasedBot popover');
+    for (const fn of keyHandlers) fn({ key: 'Escape', composedPath: () => [bEnv.bodyEl] });
+    assert.equal(popHost.style.display, 'none', 'Escape must close BasedBot popover');
+    for (const fn of keyHandlers) fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: true, composedPath: () => [bEnv.bodyEl], preventDefault() {} });
+    assert.deepEqual(modeCalls, ['native']);
+
+    // OWN_MUT_SEL guard & document.hidden pause
+    const rootSubtreeObs = observers.find(o => o.targets.some(t => t.opts?.subtree && t.opts?.childList));
+    assert.ok(rootSubtreeObs, 'basedbot.js must register root subtree MutationObserver');
+    assert.equal(intervals.size, 1, 'basedbot.js starts chartPollTimer when visible');
+
+    const ownDock = bEnv.makeEl('div', { attrs: { 'data-xxbb-sb-dock': '' } });
+    const ownFrame = bEnv.makeEl('iframe', { attrs: { 'data-xxbb-sb-frame': 'monitor' } });
+    const pageNode = bEnv.makeEl('div', {}, 'page mutation');
+    bEnv.bodyEl.append(ownDock, ownFrame, pageNode);
+
+    timeouts.length = 0;
+    rootSubtreeObs.cb([{ type: 'childList', target: bEnv.bodyEl, addedNodes: [ownDock], removedNodes: [] }]);
+    rootSubtreeObs.cb([{ type: 'childList', target: ownFrame, addedNodes: [bEnv.makeEl('div')], removedNodes: [] }]);
+    assert.equal(timeouts.length, 0, 'basedbot.js must ignore own-dock & own-frame mutations');
+
+    rootSubtreeObs.cb([]);
+    assert.equal(timeouts.length, 1, 'basedbot.js must still trigger scan on records = [] mock');
+    timeouts.shift().fn();
+
+    bEnv.doc.hidden = true;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 0, 'basedbot.js pauses chartPollTimer when document.hidden === true');
+    timeouts.length = 0;
+    rootSubtreeObs.cb([]);
+    assert.equal(timeouts.length, 0, 'basedbot.js skips observer rescans while hidden');
+    bEnv.doc.hidden = false;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 1, 'basedbot.js resumes chartPollTimer when visible again');
+  }
+});
+
+// 50. BasedBot Sidebar & Tap: basedbot-tap.js security, basedbot-sidebar.css Option A layout, basedbot-sidebar.js SWR/parsers/SPA/visibility
+await checkAsync('BasedBot sidebar & tap: basedbot-tap.js security/stripping, basedbot-sidebar.css Option A layout, and basedbot-sidebar.js VM suite', async () => {
+  const tapSrc = fs.readFileSync(path.join(ROOT, 'basedbot-tap.js'), 'utf8');
+  assert.equal(/postMessage\([^)]*,\s*['"]\*['"]\s*\)/.test(tapSrc), false, 'basedbot-tap.js must NEVER use wildcard "*" targetOrigin');
+  assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(tapSrc), false, 'basedbot-tap.js must never access headers, cookies, or localStorage');
+
+  // (a) basedbot-tap.js runtime interception & query stripping
+  const posted = [];
+  const winObj = {
+    location: { origin: 'https://basedbot.app', href: 'https://basedbot.app/token/solana/abc' },
+    fetch: async () => new Response(JSON.stringify({ data: [{ symbol: 'LAVA', address: '0x1', chain: 'elysium', mc: 500000 }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }),
+    XMLHttpRequest: class {
+      open() {}
+      send() {}
+      addEventListener() {}
+    },
+    postMessage: (msg, origin) => { posted.push({ msg, origin }); }
+  };
+  winObj.top = winObj;
+  const tapCtx = {
+    window: winObj,
+    fetch: winObj.fetch,
+    XMLHttpRequest: winObj.XMLHttpRequest,
+    URL,
+    URLSearchParams,
+    Response,
+    globalThis: null
+  };
+  tapCtx.globalThis = tapCtx;
+  vm.runInNewContext(tapSrc, tapCtx);
+  assert.equal(winObj.__xxbbTapInstalled, true);
+  // Second run must be idempotent
+  vm.runInNewContext(tapSrc, tapCtx);
+
+  await tapCtx.fetch('https://api.basedbot.app/api/tokens?chain=solana&signature=secret&token=jwt123&user_id=u9');
+  await tapCtx.fetch('https://evil.example/api/tokens?chain=solana');
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(posted.length, 1, 'basedbot-tap.js must emit only whitelisted origin/prefix');
+  assert.equal(posted[0].origin, 'https://basedbot.app');
+  assert.equal(posted[0].msg.__xxbbTap, 1);
+  assert.equal(posted[0].msg.search.includes('signature'), false);
+  assert.equal(posted[0].msg.search.includes('token='), false);
+  assert.equal(posted[0].msg.search.includes('user_id'), false);
+  assert.ok(posted[0].msg.search.includes('chain=solana'));
+
+  // (b) basedbot-sidebar.css Option A invariants
+  const sbCss = fs.readFileSync(path.join(ROOT, 'basedbot-sidebar.css'), 'utf8');
+  assert.ok(sbCss.includes('container-name: xxbb-col'), 'basedbot-sidebar.css must define @container xxbb-col');
+  assert.ok(sbCss.includes('min-width: 200px') && sbCss.includes('max-width: 620px'), 'basedbot-sidebar.css must enforce 200..620px width');
+  assert.ok(sbCss.includes('--xxbb-surface: #111114'), 'basedbot-sidebar.css must use #111114 surface');
+  assert.ok(sbCss.includes('border-radius: 8px') && sbCss.includes('padding: 2px') && sbCss.includes('border-radius: 6px'), 'basedbot-sidebar.css must define 8px/2px/6px concentric tabs-row');
+
+  // (c) basedbot-sidebar.js Option A DOM, dock hostWidth >= 720, SWR quota fallback, tap consumer, sort, SPA nav, visibility
+  const sbEnv = createTestDomEnv({ pathname: '/token/solana/So11111111111111111111111111111111111111112', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+  const sbDocListeners = {};
+  sbEnv.doc.addEventListener = (ev, fn) => { (sbDocListeners[ev] ||= []).push(fn); };
+  const sbIntervals = new Map();
+  let sbIv = 1;
+  sbEnv.ctx.setInterval = (fn, ms) => { const id = sbIv++; sbIntervals.set(id, { fn, ms }); return id; };
+  sbEnv.ctx.clearInterval = id => { sbIntervals.delete(id); };
+  sbEnv.ctx.fetch = async url => {
+    if (String(url).includes('/api/tokens')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          data: [
+            { symbol: 'LAVA', address: '0x111', chain: 'elysium', mc: 450000, pct5m: 12, pct24h: 25, createdAt: Date.now() - 120000 },
+            { symbol: 'SOLMEME', address: 'So222', chain: 'solana', mc: 1200000, pct5m: -5, pct24h: 80, createdAt: Date.now() - 60000 }
+          ]
+        })
+      };
+    }
+    return { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({}) };
+  };
+  const dockHost = sbEnv.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 600 }, sbEnv.makeEl('div', { className: 'flex-1' }));
+  sbEnv.bodyEl.append(dockHost);
+
+  const colsState = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+  sbEnv.ctx.xxBasedbotPrefs = {
+    parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+    feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+    defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false },
+    getCols: () => colsState,
+    cleanCols: c => c,
+    cleanChainFilter: v => v || 'auto',
+    cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+    cleanTokSort: v => v || { period: '24h', dir: 'none' },
+    clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+    setCols: next => { colsState.splice(0, colsState.length, ...next); },
+    addCol: () => {},
+    part: () => {}
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-sidebar.js'), 'utf8'), sbEnv.ctx);
+  const h = sbEnv.ctx.xxBasedbotSidebarHelpers;
+  assert.equal(h.WARM_CACHE_KEY, 'xxyy_basedbot_warm_v1');
+  assert.equal(h.WARM_CACHE_TTL_MS, 24 * 60 * 60 * 1000);
+
+  // Refuse docking when hostWidth < 720
+  assert.equal(h.ensureDock(), false, 'basedbot-sidebar.js must refuse docking when hostWidth < 720');
+  dockHost.clientWidth = 1280;
+  assert.equal(h.ensureDock(), true, 'basedbot-sidebar.js must dock when hostWidth >= 720');
+
+  sbEnv.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+  sbEnv.ctx.xxBasedbotSidebarSync(true, 'en', { sidebarCols: colsState, sidebarNewTab: false });
+  await new Promise(r => setTimeout(r, 20));
+
+  const dock = sbEnv.doc.querySelector('[data-xxbb-sb-dock]');
+  assert.ok(dock && dock.parentElement === dockHost && dockHost.firstElementChild === dock);
+  assert.ok(dock.querySelector('.xxbb-chain-btn'), 'Option A header must render .xxbb-chain-btn');
+  assert.equal(dock.querySelectorAll('[data-xxbb-sb-act]').length >= 6, true, 'Option A header must render 6 SVG action buttons');
+  const trBar = dock.querySelector('.xxbb-trbar');
+  assert.ok(dock.querySelector('.xxbb-tr-toggle') && trBar && trBar.hidden === true, 'tr-toggle + collapsed-by-default trbar must exist');
+
+  // Tap consumer origin & source guard
+  assert.equal(h.handleBasedbotTapMessage(posted[0].msg, sbEnv.ctx.window, 'https://evil.example'), false, 'Reject cross-origin tap message');
+  assert.equal(h.handleBasedbotTapMessage(posted[0].msg, null, 'https://basedbot.app'), true, 'Accept same-origin tap message');
+
+  // Sort, track filter, SPA nav, isOwnMutRecord, hidden pause
+  const sorted = h.sortTokenItems([
+    { title: 'A', pct24h: '+10%' },
+    { title: 'B', pct24h: '+80%' }
+  ], { period: '24h', dir: 'desc' });
+  assert.equal(sorted[0].title, 'B');
+  assert.equal(h.isOwnMutRecord({ target: dock, addedNodes: [], removedNodes: [] }), true);
+  assert.equal(h.isOwnMutRecord({ target: sbEnv.bodyEl, addedNodes: [sbEnv.makeEl('div')], removedNodes: [] }), false);
+  assert.equal(h.triggerBasedbotSpaNav('/token/solana/So111'), true);
+  assert.equal(sbEnv.doc.documentElement.getAttribute('data-xxbb-spa-nav'), '/token/solana/So111');
+
+  sbEnv.doc.hidden = true;
+  for (const fn of sbDocListeners.visibilitychange || []) fn();
+  assert.equal(sbIntervals.size, 0, 'basedbot-sidebar.js pauses timers when document.hidden === true');
+});
+
+// 51. Ave.ai Core: ave-prefs.js (0ms hydration + isolation), ave-chart.js (blob TV iframe + origin/round-trip/hidden), ave.js (classifier + Alt+X + OWN_MUT_SEL + hidden)
+await checkAsync('Ave.ai core: ave-prefs.js 0ms hydration/dedupe, ave-chart.js blob iframe/origin/round-trip, and ave.js classifier/Alt+X/OWN_MUT_SEL', async () => {
+  // (a) ave-prefs.js 0ms localStorage hydration + delayed storage dedupe + isolation
+  const avStore = { mode: 'gmgn', debot_mode: 'native', basedbot_mode: 'native', ave_mode: 'xxyy', language: 'zh' };
+  const avListeners = [];
+  const avLsMap = new Map();
+  avLsMap.set('xxyy_ave_prefs_v1', JSON.stringify({ ave_mode: 'xxyy', language: 'zh', ave_surface: 'xxyy' }));
+  avLsMap.set('xxyy_ave_sidebar_cols_v1', JSON.stringify({
+    v: 1,
+    t: 2000,
+    cols: [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 340, xSub: 'all', cfg: false }]
+  }));
+  const avLs = {
+    getItem: k => (avLsMap.has(k) ? avLsMap.get(k) : null),
+    setItem: (k, v) => { avLsMap.set(k, String(v)); }
+  };
+  let resolveDelayedAv;
+  const delayedAvPromise = new Promise(r => { resolveDelayedAv = r; });
+  const avPrefsCtx = {
+    navigator: { language: 'zh-CN' },
+    localStorage: avLs,
+    chrome: {
+      storage: {
+        local: {
+          get: keys => delayedAvPromise.then(all => {
+            const out = {};
+            for (const k of keys) if (k in all) out[k] = structuredClone(all[k]);
+            return out;
+          }),
+          async set(obj) {
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: avStore[k], newValue: structuredClone(v) };
+              avStore[k] = structuredClone(v);
+            }
+            for (const l of avListeners) l(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => avListeners.push(fn),
+          removeListener: fn => {
+            const i = avListeners.indexOf(fn);
+            if (i >= 0) avListeners.splice(i, 1);
+          }
+        }
+      }
+    },
+    globalThis: null
+  };
+  avPrefsCtx.globalThis = avPrefsCtx;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), avPrefsCtx);
+  const ap = avPrefsCtx.xxAvePrefs;
+  let avSnap = null;
+  let avEmits = 0;
+  const avWatchPromise = ap.watch((mode, lang, parts, opts) => {
+    avEmits++;
+    avSnap = { mode, lang, parts, opts };
+  });
+  assert.equal(avEmits, 1, 'ave-prefs.js watch() must emit synchronously at 0ms from localStorage');
+  assert.equal(avSnap.opts.sidebarCols[0].width, 340);
+
+  resolveDelayedAv({
+    ave_mode: 'xxyy',
+    language: 'zh',
+    ave_surface: 'xxyy',
+    ave_sidebarCols: [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 340, xSub: 'all', cfg: false }],
+    ave_sidebarColsTs: 2000
+  });
+  await avWatchPromise;
+  assert.equal(avEmits, 1, 'ave-prefs.js must deduplicate identical delayed chrome.storage.local hydration');
+
+  await ap.addCol();
+  assert.equal(avSnap.opts.sidebarCols.length, 2);
+  await ap.setCols([{ id: 'c1', tabs: ['monitor'], width: 100 }, { id: 'c2', tabs: ['track'], width: 900 }]);
+  assert.equal(avSnap.opts.sidebarCols[0].width, 200);
+  assert.equal(avSnap.opts.sidebarCols[1].width, 620);
+  await ap.mode('native');
+  assert.equal(avStore.ave_mode, 'native');
+  assert.equal(avStore.mode, 'gmgn');
+  assert.equal(avStore.debot_mode, 'native');
+  assert.equal(avStore.basedbot_mode, 'native');
+  await ap.reset();
+  assert.equal(avSnap.mode, 'xxyy');
+  assert.equal(avSnap.opts.sidebarCols.length, 1);
+
+  // (b) ave-chart.js top-frame *.ave.ai guard, blob:https://ave.ai/ iframe & blob:null rejection, applyOverrides restore, hidden pause
+  function runAveChartGuard({ hostname, isTop }) {
+    let observed = 0, listeners = 0;
+    const win = { addEventListener: () => { listeners++; } };
+    const c = {
+      window: win,
+      top: isTop ? win : { other: true },
+      location: { hostname, origin: `https://${hostname}`, href: `https://${hostname}/token/So111-solana` },
+      document: {
+        documentElement: { dataset: {}, removeAttribute: () => {}, setAttribute: () => {} },
+        visibilityState: 'visible',
+        hidden: false,
+        querySelectorAll: () => []
+      },
+      MutationObserver: class { observe() { observed++; } disconnect() {} },
+      setInterval: () => 1,
+      clearInterval: () => {},
+      URL,
+      globalThis: null
+    };
+    c.globalThis = c;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-chart.js'), 'utf8'), c);
+    return { observed, listeners };
+  }
+  assert.deepEqual(runAveChartGuard({ hostname: 'ave.ai', isTop: false }), { observed: 0, listeners: 0 });
+  assert.deepEqual(runAveChartGuard({ hostname: 'basedbot.app', isTop: true }), { observed: 0, listeners: 0 });
+  assert.ok(runAveChartGuard({ hostname: 'ave.ai', isTop: true }).observed === 1);
+
+  {
+    const tvHead = [];
+    const blobNullHead = [];
+    const propStore = {
+      'paneProperties.background': '#050505',
+      'paneProperties.backgroundType': 'solid',
+      'paneProperties.vertGridProperties.color': '#101010',
+      'paneProperties.horzGridProperties.color': '#101010',
+      'paneProperties.crossHairProperties.color': '#202020',
+      'scalesProperties.fontSize': 12,
+      'scalesProperties.lineColor': '#202020',
+      'scalesProperties.textColor': '#999999',
+      'mainSeriesProperties.candleStyle.upColor': '#00ff00',
+      'mainSeriesProperties.candleStyle.downColor': '#ff0000',
+      'mainSeriesProperties.candleStyle.borderUpColor': '#00ff00',
+      'mainSeriesProperties.candleStyle.borderDownColor': '#ff0000',
+      'mainSeriesProperties.candleStyle.wickUpColor': '#00ff00',
+      'mainSeriesProperties.candleStyle.wickDownColor': '#ff0000'
+    };
+    const mkProp = k => ({ value: () => propStore[k] });
+    const propTree = {
+      paneProperties: {
+        background: mkProp('paneProperties.background'),
+        backgroundType: mkProp('paneProperties.backgroundType'),
+        vertGridProperties: { color: mkProp('paneProperties.vertGridProperties.color') },
+        horzGridProperties: { color: mkProp('paneProperties.horzGridProperties.color') },
+        crossHairProperties: { color: mkProp('paneProperties.crossHairProperties.color') }
+      },
+      scalesProperties: {
+        fontSize: mkProp('scalesProperties.fontSize'),
+        lineColor: mkProp('scalesProperties.lineColor'),
+        textColor: mkProp('scalesProperties.textColor')
+      },
+      mainSeriesProperties: {
+        candleStyle: {
+          upColor: mkProp('mainSeriesProperties.candleStyle.upColor'),
+          downColor: mkProp('mainSeriesProperties.candleStyle.downColor'),
+          borderUpColor: mkProp('mainSeriesProperties.candleStyle.borderUpColor'),
+          borderDownColor: mkProp('mainSeriesProperties.candleStyle.borderDownColor'),
+          wickUpColor: mkProp('mainSeriesProperties.candleStyle.wickUpColor'),
+          wickDownColor: mkProp('mainSeriesProperties.candleStyle.wickDownColor')
+        }
+      }
+    };
+    const tvApi = {
+      properties: () => propTree,
+      applyOverrides: obj => { for (const [k, v] of Object.entries(obj)) propStore[k] = v; },
+      getSeries: () => ({ chartStyleProperties: () => ({ upColor: propStore['mainSeriesProperties.candleStyle.upColor'], downColor: propStore['mainSeriesProperties.candleStyle.downColor'], borderUpColor: propStore['mainSeriesProperties.candleStyle.borderUpColor'], borderDownColor: propStore['mainSeriesProperties.candleStyle.borderDownColor'], wickUpColor: propStore['mainSeriesProperties.candleStyle.wickUpColor'], wickDownColor: propStore['mainSeriesProperties.candleStyle.wickDownColor'] }) })
+    };
+    const mkTvFrame = (id, src, headArr) => ({
+      isConnected: true,
+      attrs: { id, title: 'Financial Chart', src },
+      getAttribute: k => (k === 'id' ? id : k === 'title' ? 'Financial Chart' : k === 'src' ? src : null),
+      setAttribute: () => {},
+      removeAttribute: () => {},
+      contentDocument: {
+        head: { append: n => headArr.push(n) },
+        createElement: () => ({ dataset: {}, textContent: '', remove() { const idx = headArr.indexOf(this); if (idx >= 0) headArr.splice(idx, 1); } })
+      },
+      contentWindow: { tradingViewApi: { activeChart: () => tvApi } }
+    });
+    const validFrame = mkTvFrame('tradingview_1', 'blob:https://ave.ai/chart-blob-id', tvHead);
+    const nullFrame = mkTvFrame('tradingview_2', 'blob:null/opaque', blobNullHead);
+    const docListeners = {};
+    const intervals = new Map();
+    let nextIv = 1;
+    let rootObsCb = null;
+    const rootEl = {
+      dataset: { xxyyAveChart: 'xxyy' },
+      getAttribute: () => rootEl.dataset.xxyyAveChart,
+      setAttribute: () => {},
+      removeAttribute: () => {},
+      addEventListener: () => {}
+    };
+    const aWin = { addEventListener: () => {}, history: { pushState: () => {} }, dispatchEvent: () => {} };
+    const aCtx = {
+      window: aWin,
+      top: aWin,
+      location: { hostname: 'ave.ai', origin: 'https://ave.ai', pathname: '/token/So111-solana', search: '', hash: '', href: 'https://ave.ai/token/So111-solana' },
+      document: {
+        documentElement: rootEl,
+        hidden: false,
+        visibilityState: 'visible',
+        addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); },
+        querySelectorAll: sel => (sel.includes('tradingview') ? [validFrame, nullFrame] : [])
+      },
+      MutationObserver: class { constructor(cb) { rootObsCb = cb; } observe() {} disconnect() {} },
+      setInterval: (fn, ms) => { const id = nextIv++; intervals.set(id, { fn, ms }); return id; },
+      clearInterval: id => { intervals.delete(id); },
+      setTimeout,
+      clearTimeout,
+      URL,
+      globalThis: null
+    };
+    aCtx.globalThis = aCtx;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-chart.js'), 'utf8'), aCtx);
+    assert.equal(tvHead.length, 1, 'ave-chart.js must inject style into blob:https://ave.ai/ iframe');
+    assert.equal(blobNullHead.length, 0, 'ave-chart.js must reject blob:null iframe');
+    assert.equal(propStore['paneProperties.background'], '#111114');
+    assert.equal(intervals.size, 1);
+
+    aCtx.document.hidden = true;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 0, 'ave-chart.js pauses timer when hidden');
+    aCtx.document.hidden = false;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 1);
+
+    rootEl.dataset.xxyyAveChart = 'native';
+    rootObsCb([]);
+    assert.equal(tvHead.length, 0);
+    assert.equal(propStore['paneProperties.background'], '#050505', 'ave-chart.js must restore original background');
+  }
+
+  // (c) ave.js .el-table-v2__row classifier, Alt+X / Alt+Shift+X, OWN_MUT_SEL guard, hidden pause
+  {
+    const aEnv = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    const wrapShadow = el => {
+      el.attachShadow = () => {
+        const sr = aEnv.makeEl('shadow-root');
+        let _html = '';
+        Object.defineProperty(sr, 'innerHTML', {
+          get: () => _html,
+          set: v => {
+            _html = String(v);
+            sr.children = [];
+            sr.childNodes = [];
+            if (_html.includes('id="trigger"')) sr.append(aEnv.makeEl('button', { id: 'trigger' }));
+            if (_html.includes('id="close"')) sr.append(aEnv.makeEl('button', { id: 'close' }));
+          }
+        });
+        return sr;
+      };
+      return el;
+    };
+    const origCreate = aEnv.doc.createElement;
+    aEnv.doc.createElement = tag => wrapShadow(origCreate(tag));
+    const docListeners = {};
+    aEnv.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    const hdRight = aEnv.makeEl('div', { className: 'ave-hd-right' });
+    const header = aEnv.makeEl('header', {}, hdRight);
+    const v2Buy = aEnv.makeEl('div', { className: 'el-table-v2__row' }, aEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '买入'));
+    const v2Sell = aEnv.makeEl('div', { className: 'el-table-v2__row' }, aEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '卖出'));
+    aEnv.bodyEl.append(header, aEnv.makeEl('div', { className: 'ave-table-on-page' }, v2Buy, v2Sell));
+
+    const observers = [];
+    const timeouts = [];
+    const intervals = new Map();
+    let nextIv = 1;
+    let modeCalls = [];
+    aEnv.ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+      observe(target, opts) { this.targets.push({ target, opts }); }
+      disconnect() {}
+    };
+    aEnv.ctx.setTimeout = (fn, ms) => { timeouts.push({ fn, ms }); return timeouts.length; };
+    aEnv.ctx.clearTimeout = () => {};
+    aEnv.ctx.setInterval = (fn, ms) => { const id = nextIv++; intervals.set(id, { fn, ms }); return id; };
+    aEnv.ctx.clearInterval = id => { intervals.delete(id); };
+    aEnv.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    aEnv.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    aEnv.ctx.xxAveSidebarSync = () => {};
+    aEnv.ctx.xxAvePrefs = {
+      parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      defaults: { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false },
+      mode: v => { modeCalls.push(v); },
+      watch: cb => cb('xxyy', 'zh', { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' }, { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false })
+    };
+
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave.js'), 'utf8'), aEnv.ctx);
+    const { classifyActivityRow } = aEnv.ctx.xxAveHelpers;
+    assert.equal(classifyActivityRow(v2Buy), 'buy');
+    assert.equal(classifyActivityRow(v2Sell), 'sell');
+    assert.equal(classifyActivityRow(aEnv.makeEl('div', { className: 'el-table-v2__row' }, aEnv.makeEl('div', { className: 'el-table-v2__row-cell text-rise' }, ''))), 'buy');
+    assert.equal(classifyActivityRow(aEnv.makeEl('div', { className: 'el-table-v2__row' }, aEnv.makeEl('div', { className: 'el-table-v2__row-cell text-fall' }, ''))), 'sell');
+    assert.equal(v2Buy.getAttribute('data-xxav-side'), 'buy');
+    assert.equal(v2Sell.getAttribute('data-xxav-side'), 'sell');
+
+    const keyHandlers = docListeners.keydown || [];
+    const inputEl = aEnv.makeEl('textarea');
+    for (const fn of keyHandlers) fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [inputEl], preventDefault() {} });
+    assert.equal(aEnv.doc.querySelector('[data-xxyy-ave-popover-host]'), null, 'Alt+X inside textarea must not open popover');
+
+    for (const fn of keyHandlers) fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [aEnv.bodyEl], preventDefault() {} });
+    const popHost = aEnv.htmlEl.querySelector('[data-xxyy-ave-popover-host]');
+    assert.ok(popHost && popHost.style.display === 'block', 'Alt+X must open Ave popover');
+    for (const fn of keyHandlers) fn({ key: 'Escape', composedPath: () => [aEnv.bodyEl] });
+    assert.equal(popHost.style.display, 'none', 'Escape must close Ave popover');
+    for (const fn of keyHandlers) fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: true, composedPath: () => [aEnv.bodyEl], preventDefault() {} });
+    assert.deepEqual(modeCalls, ['native']);
+
+    const rootSubtreeObs = observers.find(o => o.targets.some(t => t.opts?.subtree && t.opts?.childList));
+    assert.ok(rootSubtreeObs);
+    assert.equal(intervals.size, 1);
+
+    const ownDock = aEnv.makeEl('div', { attrs: { 'data-xxav-sb-dock': '' } });
+    const ownFrame = aEnv.makeEl('iframe', { attrs: { 'data-xxav-sb-frame': 'monitor' } });
+    aEnv.bodyEl.append(ownDock, ownFrame);
+
+    timeouts.length = 0;
+    rootSubtreeObs.cb([{ type: 'childList', target: aEnv.bodyEl, addedNodes: [ownDock], removedNodes: [] }]);
+    rootSubtreeObs.cb([{ type: 'childList', target: ownFrame, addedNodes: [aEnv.makeEl('div')], removedNodes: [] }]);
+    assert.equal(timeouts.length, 0, 'ave.js must ignore own-dock & own-frame mutations');
+
+    rootSubtreeObs.cb([]);
+    assert.equal(timeouts.length, 1, 'ave.js must trigger scan on records = [] mock');
+    timeouts.shift().fn();
+
+    aEnv.doc.hidden = true;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 0, 'ave.js pauses chartPollTimer when hidden');
+    timeouts.length = 0;
+    rootSubtreeObs.cb([]);
+    assert.equal(timeouts.length, 0, 'ave.js skips observer rescans while hidden');
+    aEnv.doc.hidden = false;
+    for (const fn of docListeners.visibilitychange || []) fn();
+    assert.equal(intervals.size, 1);
+  }
+});
+
+// 52. Ave.ai Sidebar & ccwlsc.com Tap: ave-tap.js security, ave-sidebar.css Option A layout, ave-sidebar.js SWR/parsers/SPA/visibility
+await checkAsync('Ave.ai sidebar & ccwlsc.com tap: ave-tap.js security/10001-skip, ave-sidebar.css Option A layout, and ave-sidebar.js VM suite', async () => {
+  const tapSrc = fs.readFileSync(path.join(ROOT, 'ave-tap.js'), 'utf8');
+  assert.equal(/postMessage\([^)]*,\s*['"]\*['"]\s*\)/.test(tapSrc), false, 'ave-tap.js must NEVER use wildcard "*" targetOrigin');
+  assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(tapSrc), false, 'ave-tap.js must never access headers, cookies, or localStorage');
+
+  // (a) ave-tap.js ccwlsc.com interception, { status: 10001 } skip, query stripping
+  const posted = [];
+  const winObj = {
+    location: { origin: 'https://ave.ai', href: 'https://ave.ai/token/So111-solana' },
+    fetch: async url => {
+      if (String(url).includes('fail=1')) {
+        return new Response(JSON.stringify({ status: 10001, msg: 'authorization failure' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ status: 1, data: { list: [{ symbol: 'AVEBONK', token: 'So111', chain: 'solana', market_cap: 750000 }] } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+    XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+    postMessage: (msg, origin) => { posted.push({ msg, origin }); }
+  };
+  winObj.top = winObj;
+  const tapCtx = {
+    window: winObj,
+    fetch: winObj.fetch,
+    XMLHttpRequest: winObj.XMLHttpRequest,
+    URL,
+    URLSearchParams,
+    Response,
+    globalThis: null
+  };
+  tapCtx.globalThis = tapCtx;
+  vm.runInNewContext(tapSrc, tapCtx);
+  assert.equal(winObj.__xxavTapInstalled, true);
+
+  await tapCtx.fetch('https://ccwlsc.com/v2api/token/v1/hot?chain=solana&self_address=0xabc&ave_token=secret');
+  await tapCtx.fetch('https://ccwlsc.com/v2api/signals/v2/timeline?fail=1');
+  await tapCtx.fetch('https://evil.example/v2api/token/v1/hot');
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(posted.length, 1, 'ave-tap.js must forward valid ccwlsc.com response and skip status 10001 & unknown origins');
+  assert.equal(posted[0].origin, 'https://ave.ai');
+  assert.equal(posted[0].msg.__xxavTap, 1);
+  assert.equal(posted[0].msg.search.includes('self_address'), false);
+  assert.equal(posted[0].msg.search.includes('ave_token'), false);
+  assert.ok(posted[0].msg.search.includes('chain=solana'));
+
+  // (b) ave-sidebar.css Option A invariants
+  const sbCss = fs.readFileSync(path.join(ROOT, 'ave-sidebar.css'), 'utf8');
+  assert.ok(sbCss.includes('container-name: xxav-col'), 'ave-sidebar.css must define @container xxav-col');
+  assert.ok(sbCss.includes('min-width: 200px') && sbCss.includes('max-width: 620px'), 'ave-sidebar.css must enforce 200..620px width');
+  assert.ok(sbCss.includes('--xxav-surface: #111114'), 'ave-sidebar.css must use #111114 surface');
+  assert.ok(sbCss.includes('border-radius: 8px') && sbCss.includes('padding: 2px') && sbCss.includes('border-radius: 6px'), 'ave-sidebar.css must define 8px/2px/6px concentric tabs-row');
+
+  // (c) ave-sidebar.js Option A DOM, dock host, SWR quota fallback, tap consumer, sort, SPA nav, visibility
+  const avEnv = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+  avEnv.doc.createElementNS = (_ns, tag) => avEnv.makeEl(tag);
+  const avDocListeners = {};
+  avEnv.doc.addEventListener = (ev, fn) => { (avDocListeners[ev] ||= []).push(fn); };
+  const avIntervals = new Map();
+  let avIv = 1;
+  avEnv.ctx.setInterval = (fn, ms) => { const id = avIv++; avIntervals.set(id, { fn, ms }); return id; };
+  avEnv.ctx.clearInterval = id => { avIntervals.delete(id); };
+  avEnv.ctx.fetch = async () => ({ ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({}) });
+
+  const flexAnchor = avEnv.makeEl('div', { className: 'flex-1 min-w-0' });
+  const aveHost = avEnv.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1280 }, flexAnchor);
+  const mainEl = avEnv.makeEl('main', { clientWidth: 1280 }, aveHost);
+  avEnv.bodyEl.append(mainEl);
+
+  const colsState = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+  avEnv.ctx.xxAvePrefs = {
+    parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+    feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+    defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false },
+    getCols: () => colsState,
+    cleanCols: c => c,
+    cleanChainFilter: v => v || 'auto',
+    cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+    cleanTokSort: v => v || { period: '24h', dir: 'none' },
+    clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+    setCols: next => { colsState.splice(0, colsState.length, ...next); },
+    addCol: () => {},
+    part: () => {}
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-sidebar.js'), 'utf8'), avEnv.ctx);
+  const ah = avEnv.ctx.xxAveSidebarHelpers;
+  assert.equal(ah.WARM_CACHE_KEY, 'xxyy_ave_warm_v1');
+  assert.equal(ah.WARM_CACHE_TTL_MS, 24 * 60 * 60 * 1000);
+  assert.equal(ah.findDockHost(), aveHost);
+
+  avEnv.doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+  avEnv.ctx.xxAveSidebarSync(true, 'en', { sidebarCols: colsState, sidebarNewTab: false });
+  await new Promise(r => setTimeout(r, 20));
+
+  const dock = avEnv.doc.querySelector('[data-xxav-sb-dock]');
+  assert.ok(dock && dock.parentElement === aveHost && dock.nextElementSibling === flexAnchor, 'ave-sidebar.js must dock before div.flex-1.min-w-0');
+  assert.ok(dock.querySelector('.xxav-chain-btn'), 'Option A header must render .xxav-chain-btn');
+  assert.equal(dock.querySelectorAll('[data-xxav-sb-act]').length >= 6, true, 'Option A header must render 6 SVG action buttons');
+  const trBar = dock.querySelector('.xxav-trbar');
+  assert.ok(dock.querySelector('.xxav-tr-toggle') && trBar && trBar.hidden === true, 'tr-toggle + collapsed-by-default trbar must exist');
+
+  // Tap consumer origin guard, 10001 skip, multi-shape payload parsing
+  ah.handleTapMessage({ origin: 'https://evil.example', source: avEnv.ctx.window, data: posted[0].msg });
+  assert.equal(ah.getCache('solana', 'trending'), null, 'ave-sidebar.js must reject cross-origin tap message');
+  ah.handleTapMessage({ origin: '', source: avEnv.ctx.window, data: posted[0].msg });
+  assert.equal(ah.getCache('solana', 'trending'), null, 'ave-sidebar.js must reject empty-origin tap message');
+  ah.handleTapMessage({ origin: 'https://ave.ai', source: avEnv.ctx.window, data: posted[0].msg });
+  assert.equal(ah.getCache('solana', 'trending')?.length, 1, 'ave-sidebar.js must parse and cache same-origin tap payload');
+  assert.equal(ah.parseAveTokenPayload([{ symbol: 'RAW', token: '0x222', chain: 'bsc', market_cap: 120000 }], 'bsc').length, 1);
+
+  const sorted = ah.sortTokenItems([{ title: 'A', pct24h: '+5%' }, { title: 'B', pct24h: '+50%' }], { period: '24h', dir: 'desc' });
+  assert.equal(sorted[0].title, 'B');
+  assert.equal(ah.triggerAveSpaNav('/token/So111-solana'), true);
+  assert.equal(avEnv.doc.documentElement.getAttribute('data-xxav-spa-nav'), '/token/So111-solana');
+  assert.equal(ah.isOwnMutRecord({ target: dock, addedNodes: [], removedNodes: [] }), true);
+  assert.equal(ah.isOwnMutRecord({ target: avEnv.bodyEl, addedNodes: [avEnv.makeEl('div')], removedNodes: [] }), false);
+
+  avEnv.doc.hidden = true;
+  for (const fn of avDocListeners.visibilitychange || []) fn();
+  assert.equal(avIntervals.size, 0, 'ave-sidebar.js pauses timers when document.hidden === true');
+});
+
+// 53. Parity & Bug-Fix Regressions across BasedBot, Ave.ai, and 4-site Popup Auto-Selection
+await checkAsync('Parity audit regressions: 6-col/8-col row classifiers, non-token horizontal docking, metadata enrichment, feeder lifecycles, scroll append & popup auto-select', async () => {
+  // (a) Real 6-col BasedBot row + 8-col Ave row classifiers & basedbot.css column targets
+  const bbCss = fs.readFileSync(path.join(ROOT, 'basedbot.css'), 'utf8');
+  assert.equal(bbCss.includes('tr[data-xxbb-side="buy"] td:nth-child(1)'), false, 'basedbot.css must not tint Time col 1');
+  assert.ok(bbCss.includes('tr[data-xxbb-side="buy"] td:nth-child(2)'), 'basedbot.css must target Type col 2');
+  assert.ok(bbCss.includes('tr[data-xxbb-side="buy"] td:nth-child(5)'), 'basedbot.css must target Total USD col 5');
+
+  const bbClsEnv = createTestDomEnv({ pathname: '/token/elysium/0x49c', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+  bbClsEnv.ctx.location = { hostname: 'localhost', pathname: '/' };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot.js'), 'utf8'), bbClsEnv.ctx);
+  const { classifyActivityRow: classifyBb } = bbClsEnv.ctx.xxBasedbotHelpers;
+  const bbBuy6 = bbClsEnv.makeEl(
+    'tr',
+    {},
+    bbClsEnv.makeEl('td', {}, bbClsEnv.makeEl('a', {}, '1m')),
+    bbClsEnv.makeEl('td', {}, bbClsEnv.makeEl('span', { className: 'text-[var(--buy)]' }, '买入')),
+    bbClsEnv.makeEl('td', {}, '$5.8M'),
+    bbClsEnv.makeEl('td', {}, '1.03K'),
+    bbClsEnv.makeEl('td', {}, '$6'),
+    bbClsEnv.makeEl('td', {}, '0x2460...63e4')
+  );
+  const bbSell6 = bbClsEnv.makeEl(
+    'tr',
+    {},
+    bbClsEnv.makeEl('td', {}, bbClsEnv.makeEl('a', {}, '2m')),
+    bbClsEnv.makeEl('td', {}, bbClsEnv.makeEl('span', { className: 'text-[var(--sell)]' }, '卖出')),
+    bbClsEnv.makeEl('td', {}, '$5.8M'),
+    bbClsEnv.makeEl('td', {}, '500'),
+    bbClsEnv.makeEl('td', {}, '$3'),
+    bbClsEnv.makeEl('td', {}, '0x2460...63e4')
+  );
+  assert.equal(classifyBb(bbBuy6), 'buy', 'BasedBot 6-col row must classify buy on td[1]');
+  assert.equal(classifyBb(bbSell6), 'sell', 'BasedBot 6-col row must classify sell on td[1]');
+
+  const avClsEnv = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+  avClsEnv.ctx.location = { hostname: 'localhost', pathname: '/' };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave.js'), 'utf8'), avClsEnv.ctx);
+  const { classifyActivityRow: classifyAv } = avClsEnv.ctx.xxAveHelpers;
+  const avBuy8 = avClsEnv.makeEl(
+    'div',
+    { className: 'el-table-v2__row' },
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '1s'),
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell color-[--rise-one]' }, '买入'),
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '$352K'),
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '1.2K'),
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '$420'),
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '*ecaoT2'),
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '6.33'),
+    avClsEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, 'Raydium')
+  );
+  assert.equal(classifyAv(avBuy8), 'buy', 'Ave.ai 8-col row must classify buy on cell[1]');
+
+  // (b) BasedBot /base grid workspace docking + metadata/metrics enrichment + unauth Hot quick-switch + scroll pagination
+  const bbListEnv = createTestDomEnv({ pathname: '/base', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+  const bbGrid = bbListEnv.makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 });
+  const bbVertCol = bbListEnv.makeEl('div', { className: 'flex flex-col flex-1' }, bbListEnv.makeEl('div', {}, 'Discover feed'));
+  bbGrid.append(bbVertCol);
+  const hdrConnect = bbListEnv.makeEl('header', {}, bbListEnv.makeEl('button', {}, '连接'));
+  bbListEnv.bodyEl.append(hdrConnect, bbGrid);
+
+  let bbCols = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+  bbListEnv.ctx.xxBasedbotPrefs = {
+    parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+    feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+    defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false },
+    getCols: () => bbCols,
+    cleanCols: c => c,
+    cleanChainFilter: v => v || 'auto',
+    cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+    cleanTokSort: v => v || { period: '24h', dir: 'none' },
+    clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+    setCols: next => { bbCols = next; },
+    addCol: () => {},
+    part: () => {}
+  };
+  bbListEnv.ctx.fetch = async url => {
+    const u = String(url);
+    const isPage2 = u.includes('page=2');
+    const data = isPage2
+      ? Array.from({ length: 12 }, (_, i) => ({ symbol: 'P2_' + i, address: '0xp2_' + i, chain: 'base', mc: 250000 + i * 1000 }))
+      : [{ address: '0xbase111', chain: 'base' }];
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ data }) };
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-sidebar.js'), 'utf8'), bbListEnv.ctx);
+  const bh = bbListEnv.ctx.xxBasedbotSidebarHelpers;
+  bbListEnv.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+  bbListEnv.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: bbCols, sidebarNewTab: false });
+  await new Promise(r => setTimeout(r, 30));
+
+  const bbDock = bbListEnv.doc.querySelector('[data-xxbb-sb-dock]');
+  assert.ok(bbDock && bbDock.parentElement === bbGrid, 'BasedBot /base must dock on grid, never inside vertical flex-col child');
+  assert.equal(bbGrid.getAttribute('data-xxbb-grid-host'), 'true');
+
+  // Verify prewarmed trending cache was enriched cleanly by metadata + metrics batch object maps without overwriting
+  assert.equal(bh.getCache('base', 'trending')?.length, 1);
+  assert.equal(bh.handleBasedbotTapMessage({
+    __xxbbTap: 1, v: 1, status: 200, path: '/api/tokens/metadata', search: '?chain=8453',
+    body: { data: { '0xbase111': { symbol: 'BASEGEM', chain: 'base', logo: 'https://basedbot.app/gem.png' } } }
+  }, null, 'https://basedbot.app'), true);
+  assert.equal(bh.handleBasedbotTapMessage({
+    __xxbbTap: 1, v: 1, status: 200, path: '/api/tokens/metrics/batch', search: '?chain=8453',
+    body: { data: { '0xbase111': { marketCap: 910000, priceChange24h: 42.5 } } }
+  }, null, 'https://basedbot.app'), true);
+  const enrichedTrending = bh.getCache('base', 'trending');
+  assert.equal(enrichedTrending?.length, 1);
+  assert.equal(enrichedTrending[0].title, 'BASEGEM');
+  assert.equal(enrichedTrending[0].mc, '$910K');
+  assert.equal(enrichedTrending[0].pct24h, '+42.5%');
+
+  // Unauthenticated monitor empty state must offer quick-switch-to-Hot button
+  const quickHotBtn = bbDock.querySelector('.xxbb-sb-empty-btn');
+  assert.ok(quickHotBtn, 'Unauth BasedBot empty state must render quick-switch button to Hot');
+  quickHotBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(bbCols[0].active, 'trending', 'Clicking quick-switch button activates Hot tab immediately');
+
+  // Bottom scroll loadMore on trending fetches & appends page=2
+  const bbListEl = bbDock.querySelector('[data-xxbb-sb-part="list"]');
+  Object.defineProperty(bbListEl, 'scrollHeight', { value: 1200, configurable: true });
+  Object.defineProperty(bbListEl, 'clientHeight', { value: 400, configurable: true });
+  bbListEl.scrollTop = 760;
+  bbListEl.dispatchEvent({ type: 'scroll' });
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(bh.getCache('base', 'trending')?.length, 13, 'Scrolling trending list bottom must append page=2 tokens');
+
+  // (c) Ave /markets skipping flex-col + feeder frame mounting/cleanup + pageNO=2 append
+  const avListEnv = createTestDomEnv({ pathname: '/markets', origin: 'https://ave.ai', hostname: 'ave.ai' });
+  avListEnv.doc.createElementNS = (_ns, tag) => avListEnv.makeEl(tag);
+  const avDocListeners = {};
+  avListEnv.doc.addEventListener = (ev, fn) => { (avDocListeners[ev] ||= []).push(fn); };
+  const avMain = avListEnv.makeEl('main', { className: 'relative flex flex-1 min-h-0 min-w-0', clientWidth: 1280 });
+  const avVert = avListEnv.makeEl('div', { className: 'flex flex-col flex-1' }, avListEnv.makeEl('div', {}, 'Markets table'));
+  avMain.append(avVert);
+  avListEnv.bodyEl.append(avMain);
+  let avCols = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+  avListEnv.ctx.xxAvePrefs = {
+    parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+    feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+    defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false },
+    getCols: () => avCols,
+    cleanCols: c => c,
+    cleanChainFilter: v => v || 'auto',
+    cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+    cleanTokSort: v => v || { period: '24h', dir: 'none' },
+    clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+    setCols: next => { avCols = next; },
+    addCol: () => {},
+    part: () => {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-sidebar.js'), 'utf8'), avListEnv.ctx);
+  const avh = avListEnv.ctx.xxAveSidebarHelpers;
+  avListEnv.doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+  avListEnv.ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: avCols, sidebarNewTab: false });
+  await new Promise(r => setTimeout(r, 20));
+
+  const avDock = avListEnv.doc.querySelector('[data-xxav-sb-dock]');
+  assert.ok(avDock && avDock.parentElement === avMain, 'Ave /markets must skip flex-col child and dock horizontally on main');
+  assert.equal(avMain.getAttribute('data-xxav-row-host'), 'true');
+  assert.equal(avh.getActiveAveFrames().length, 0, 'Ave cold load must NEVER spawn offscreen data-xxav-frame iframes');
+  assert.equal(avListEnv.doc.querySelectorAll('[data-xxav-frame]').length, 0, 'Ave DOM must contain zero [data-xxav-frame] elements');
+  assert.equal(avh.ensureAveFeederFrame('monitor', 'solana', true), null, 'ensureAveFeederFrame must be a safe no-op returning null');
+
+  // pageNO=1 + pageNO=2 tap messages append without overwriting
+  avh.handleTapMessage({
+    origin: 'https://ave.ai',
+    source: avListEnv.ctx.window,
+    data: { __xxavTap: 1, v: 1, status: 200, path: '/v1api/v4/tokens/treasure/list', search: '?category=hot&pageNO=1', body: { data: { list: [{ symbol: 'P1', token: 'SoP1', chain: 'solana', market_cap: 100000 }] } } }
+  });
+  avh.handleTapMessage({
+    origin: 'https://ave.ai',
+    source: avListEnv.ctx.window,
+    data: { __xxavTap: 1, v: 1, status: 200, path: '/v1api/v4/tokens/treasure/list', search: '?category=hot&pageNO=2', body: { data: { list: [{ symbol: 'P2', token: 'SoP2', chain: 'solana', market_cap: 200000 }] } } }
+  });
+  assert.equal(avh.getCache('solana', 'trending')?.length, 2, 'Ave pageNO=2 tap must append unique items instead of overwriting page 1');
+
+  avListEnv.doc.hidden = true;
+  for (const fn of avDocListeners.visibilitychange || []) fn();
+  assert.equal(avh.getActiveAveFrames().length, 0, 'Ave hidden tab keeps zero feeder frames');
+  const hiddenApiRes = await avh.fetchAveFeedApi('trending', 'solana', 1, { force: true });
+  assert.equal(hiddenApiRes.ok, false, 'Ave fetchAveFeedApi must skip when document.hidden === true');
+  avListEnv.doc.hidden = false;
+
+  // (d) popup.js zero-permission active_terminal_site auto-selection
+  const popStore = { popup_site: 'gmgn', popup_site_ts: 1000, active_terminal_site: 'basedbot', active_terminal_ts: 2000 };
+  const popEls = {};
+  const mkPopEl2 = id => {
+    const attrs = {};
+    const el = {
+      id, textContent: '', disabled: false, dataset: {}, children: [], onclick: null,
+      append(...nodes) { this.children.push(...nodes); },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] ?? null; },
+      removeAttribute(k) { delete attrs[k]; },
+      hasAttribute(k) { return k in attrs; }
+    };
+    popEls[id] = el;
+    return el;
+  };
+  for (const id of ['language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version', 'site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave']) {
+    mkPopEl2(id);
+  }
+  const popCtx = {
+    navigator: { language: 'en-US' },
+    chrome: {
+      runtime: { getManifest: () => ({ version: '1.4.1' }) },
+      storage: {
+        local: {
+          get: async keys => {
+            const out = {};
+            for (const k of keys) if (k in popStore) out[k] = structuredClone(popStore[k]);
+            return out;
+          },
+          set: async obj => Object.assign(popStore, obj)
+        },
+        onChanged: { addListener: () => {} }
+      }
+    },
+    document: { documentElement: mkPopEl2('__docEl'), getElementById: id => popEls[id] || null, createElement: () => mkPopEl2('dyn_' + Math.random()) },
+    globalThis: null
+  };
+  popCtx.globalThis = popCtx;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'prefs.js'), 'utf8'), popCtx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'debot-prefs.js'), 'utf8'), popCtx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-prefs.js'), 'utf8'), popCtx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), popCtx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8'), popCtx);
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(popEls['site-basedbot'].getAttribute('aria-selected'), 'true', 'popup.js must auto-select active_terminal_site when active_terminal_ts > popup_site_ts');
+});
+
+// 54. Live-Audit Fix Regressions (BasedBot header visibility/footer/quickNav/20 chains/direct tracker+fomo APIs + Ave footer/quickNav/4-mirror tap/feeder frame source/searchHistoryList)
+await checkAsync('Live-audit fix regressions: BasedBot header/footer/quickNav/20-chain APIs & Ave footer/quickNav/mirror-tap/feeder source', async () => {
+  // (a) BasedBot header skips display:none md:hidden button, mounts footer switch in .footer-bar, and renders 6-row popover with quickNav
+  const bbDom = createTestDomEnv({ pathname: '/token/elysium/0x49c08c6bb912f512a467a2973fb93cb2c91436de', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+  const hiddenMobileBtn = bbDom.makeEl('button', {
+    className: 'md:hidden flex',
+    style: { display: 'none' },
+    getBoundingClientRect: () => ({ width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 })
+  }, 'M');
+  const deskWalletBtn = bbDom.makeEl('button', {
+    className: 'wallet-btn',
+    getBoundingClientRect: () => ({ width: 96, height: 32, top: 8, left: 1120, right: 1216, bottom: 40 })
+  }, 'Wallet');
+  const spacerDiv = bbDom.makeEl('div', {
+    className: 'flex-1',
+    getBoundingClientRect: () => ({ width: 400, height: 32, top: 8, left: 400, right: 800, bottom: 40 })
+  });
+  const bbHeader = bbDom.makeEl('header', {
+    getBoundingClientRect: () => ({ width: 1280, height: 48, top: 0, left: 0, right: 1280, bottom: 48 })
+  }, spacerDiv, deskWalletBtn, hiddenMobileBtn);
+  const bbFooterStrip = bbDom.makeEl('div', { className: 'footer-prices-strip' }, 'ETH $3000');
+  const bbFooter = bbDom.makeEl('div', { className: 'footer-bar' }, bbDom.makeEl('button', {}, 'Discover'), bbFooterStrip);
+  bbDom.bodyEl.append(bbHeader, bbFooter);
+
+  bbDom.ctx.getComputedStyle = el => {
+    if (el === hiddenMobileBtn) return { display: 'none', visibility: 'visible', backgroundColor: 'rgb(17, 17, 20)' };
+    return { display: 'flex', visibility: 'visible', backgroundColor: 'rgb(17, 17, 20)', position: 'relative' };
+  };
+  bbDom.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+  const bbStore54 = {};
+  const bbWatch54 = [];
+  bbDom.ctx.chrome = {
+    storage: {
+      local: {
+        get: async keys => {
+          const out = {};
+          for (const k of (Array.isArray(keys) ? keys : Object.keys(bbStore54))) {
+            if (k in bbStore54) out[k] = structuredClone(bbStore54[k]);
+          }
+          return out;
+        },
+        set: async obj => {
+          const changes = {};
+          for (const [k, v] of Object.entries(obj || {})) {
+            const oldValue = bbStore54[k];
+            bbStore54[k] = structuredClone(v);
+            changes[k] = { oldValue, newValue: structuredClone(v) };
+          }
+          for (const fn of bbWatch54) fn(changes, 'local');
+        }
+      },
+      onChanged: { addListener: fn => bbWatch54.push(fn) }
+    }
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-prefs.js'), 'utf8'), bbDom.ctx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot.js'), 'utf8'), bbDom.ctx);
+  await new Promise(r => setTimeout(r, 15));
+
+  const bbTrigger = bbDom.doc.querySelector('[data-xxyy-basedbot-trigger]');
+  assert.ok(bbTrigger && bbTrigger.parentElement === bbHeader, 'BasedBot trigger must mount inside visible <header> instead of floating');
+  assert.equal(bbTrigger.nextElementSibling, deskWalletBtn, 'BasedBot trigger must insert before visible desktop wallet button, skipping md:hidden button');
+  assert.equal(bbTrigger.style.cssText.includes('position:static'), true, 'BasedBot trigger in <header> must use static inline layout');
+
+  const bbFooterSw = bbDom.doc.querySelector('[data-xxbb-footer-switch]');
+  assert.ok(bbFooterSw && bbFooterSw.parentElement === bbFooter && bbFooterSw.nextElementSibling === bbFooterStrip, 'BasedBot footer switch must mount inside .footer-bar before .footer-prices-strip');
+
+  // Enable quickNav via basedbot-prefs while sidebar is off and check quickNav
+  await bbDom.ctx.xxBasedbotPrefs.setPart('sidebar', 'native');
+  await bbDom.ctx.xxBasedbotPrefs.setOpt('quickNav', true);
+  await new Promise(r => setTimeout(r, 15));
+  const bbQn = bbDom.doc.querySelector('[data-xxbb-quicknav]');
+  assert.ok(bbQn && bbQn.innerHTML.includes('data-qn-key="recent"') && bbQn.innerHTML.includes('data-qn-cfg="1"'), 'BasedBot quickNav bar must render when sidebar=native and quickNav=true');
+  assert.ok(Array.isArray(bbDom.ctx.xxBasedbotPrefs.navPool) && bbDom.ctx.xxBasedbotPrefs.navPool.includes('social'));
+
+  // (b) BasedBot 20-chain anti-poisoning, Solana=-1, tracker/monitor, tracker/trades UTC+volumeNative, social-posts platform=fomo, market_cap_usd + uuid icon
+  const bbSbEnv = createTestDomEnv({ pathname: '/token/elysium/0x49c08c6bb912f512a467a2973fb93cb2c91436de', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+  bbSbEnv.doc.createElementNS = (_ns, tag) => bbSbEnv.makeEl(tag);
+  const lsBacking54 = new Map();
+  bbSbEnv.ctx.localStorage = {
+    getItem: k => (lsBacking54.has(k) ? lsBacking54.get(k) : null),
+    setItem: (k, v) => { lsBacking54.set(String(k), String(v)); },
+    removeItem: k => { lsBacking54.delete(String(k)); },
+    key: i => [...lsBacking54.keys()][i] ?? null,
+    get length() { return lsBacking54.size; }
+  };
+  bbSbEnv.ctx.localStorage.setItem('xxyy_basedbot_chain_ids_v1', JSON.stringify({ elysium: 9745, customchain: 12345 }));
+  bbSbEnv.ctx.localStorage.setItem('trackerBoot:w:0xW1', JSON.stringify([{ address: '0xWallet1', name: 'AlphaDesk', emoji: '🐺' }]));
+  bbSbEnv.ctx.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/api/tracker/monitor')) {
+      return {
+        ok: true, status: 200, headers: { get: () => 'application/json' },
+        json: async () => ({
+          tokens: [{
+            uuid: '11111111-2222-3333-4444-555555555555',
+            address: '0xAnTs0000000000000000000000000000000001',
+            symbol: 'ANTS',
+            chain: 99901,
+            media_version: 2,
+            market_cap_usd: 1500000,
+            wallets: [{ address: '0xWallet1', buyTotalUsd: 1200, sellTotalUsd: 0, lastTradeTimestamp: '2026-12-03 15:14:53' }],
+            last_trade_ts: Math.floor(Date.now() / 1000) - 30
+          }]
+        })
+      };
+    }
+    if (u.includes('/api/tracker/trades')) {
+      return {
+        ok: true, status: 200, headers: { get: () => 'application/json' },
+        json: async () => ({
+          trades: [{
+            txHash: '0xTx1',
+            walletAddress: '0xWallet1',
+            tokenAddress: '0xAnTs0000000000000000000000000000000001',
+            tokenSymbol: 'ANTS',
+            chain: 99901,
+            type: 'buy',
+            actionLabel: 'Buy More',
+            volumeNative: '12.5',
+            marketCap: 1500000,
+            timestamp: '2026-12-03 15:14:53'
+          }]
+        })
+      };
+    }
+    if (u.includes('/api/social-posts/feed?platform=fomo')) {
+      return {
+        ok: true, status: 200, headers: { get: () => 'application/json' },
+        json: async () => ({
+          platform: 'fomo',
+          items: [{
+            id: 'fomo-1',
+            author: { handle: 'fomo_alpha', displayName: 'Fomo Alpha' },
+            text: 'Checking $ANTS on Elysium',
+            createdAt: '2026-12-03 15:00:00',
+            tokens: [{ address: '0xAnTs0000000000000000000000000000000001', symbol: 'ANTS', chain: 99901 }]
+          }]
+        })
+      };
+    }
+    if (u.includes('/api/tokens/trending')) {
+      return {
+        ok: true, status: 200, headers: { get: () => 'application/json' },
+        json: async () => ({ tokens: [{ uuid: 'aaaa-bbbb', address: 'SoHot1', symbol: 'SOHOT', chain: -1, market_cap_usd: 250000 }] })
+      };
+    }
+    return { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({}) };
+  };
+  const bbCols54 = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+  bbSbEnv.ctx.xxBasedbotPrefs = {
+    parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+    feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+    defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false },
+    getCols: () => bbCols54,
+    cleanCols: c => c,
+    cleanChainFilter: v => v || 'auto',
+    cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+    cleanTokSort: v => v || { period: '24h', dir: 'none' },
+    clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+    setCols: next => { bbCols54.splice(0, bbCols54.length, ...next); },
+    addCol: () => {},
+    part: () => {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'basedbot-sidebar.js'), 'utf8'), bbSbEnv.ctx);
+  const bh54 = bbSbEnv.ctx.xxBasedbotSidebarHelpers;
+  assert.equal(bh54.BASEDBOT_CHAIN_ID_KNOWN.elysium, 99901, 'Elysium chain ID must be verified 99901');
+  assert.equal(bh54.BASEDBOT_CHAIN_ID_KNOWN.solana, -1, 'Solana BasedBot chain ID must be -1');
+  bh54.recordDiscoveredChainId('elysium', 9745);
+  assert.equal(bh54.normalizeBasedbotChainKey(99901), 'elysium', 'Anti-poisoning must preserve elysium => 99901');
+  assert.equal(bh54.normalizeBasedbotChainKey(9745), 'plasma', 'Anti-poisoning must preserve plasma => 9745');
+  const healedMap = JSON.parse(bbSbEnv.ctx.localStorage.getItem('xxyy_basedbot_chain_ids_v1') || '{}');
+  assert.equal(healedMap.elysium, 99901, 'Poisoned known chain entry must be auto-healed to 99901');
+  assert.equal(bh54.resolveBasedbotTokenIcon({ uuid: '11111111-2222-3333-4444-555555555555', media_version: 2 }), 'https://storage.basedbot.app/token/11111111-2222-3333-4444-555555555555/icon?v=2');
+
+  const monParsed = bh54.parseBasedbotMonitorPayload({ tokens: [{ uuid: 'u-1', address: '0xAnt', symbol: 'ANTS', chain: 99901, market_cap_usd: 1500000, wallets: [{ address: '0xWallet1', buyTotalUsd: 1200, sellTotalUsd: 0, lastTradeTimestamp: '2026-12-03 15:14:53' }] }] }, 'elysium');
+  assert.equal(monParsed.length, 1);
+  assert.equal(monParsed[0].mc, '$1.5M');
+  assert.equal(monParsed[0].wallets[0].remark, '🐺 AlphaDesk');
+
+  const trParsed = bh54.parseBasedbotTrackPayload({ trades: [{ txHash: '0xT1', walletAddress: '0xWallet1', tokenAddress: '0xAnt', tokenSymbol: 'ANTS', chain: 99901, type: 'buy', actionLabel: 'Buy More', volumeNative: '12.5', marketCap: 1500000, timestamp: '2026-12-03 15:14:53' }] }, 'elysium');
+  assert.equal(trParsed.length, 1);
+  assert.equal(trParsed[0].tsMs, Date.parse('2026-12-03T15:14:53Z'), 'UTC space-separated timestamp must parse as UTC');
+  assert.ok(trParsed[0].amount.includes('12.5') && trParsed[0].amount.includes('HYPE'), 'Track volumeNative must format with native Elysium HYPE unit');
+
+  const fomoParsed = bh54.parseBasedbotTwitterPayload({ platform: 'fomo', items: [{ id: 'f1', author: { handle: 'desk', displayName: 'Fomo Desk' }, text: 'Checking $ANTS', postedAt: '2026-12-03 15:00:00', tokens: [{ address: '0xAnt', symbol: 'ANTS', chain: 99901 }] }] });
+  assert.equal(fomoParsed.length, 1);
+  assert.equal(fomoParsed[0].handle, '@desk');
+
+  const bbRoot = bbSbEnv.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 }, bbSbEnv.makeEl('div', { className: 'flex-1' }));
+  bbSbEnv.bodyEl.append(bbRoot);
+  bbSbEnv.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+  bbSbEnv.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: bbCols54, sidebarNewTab: false });
+  await new Promise(r => setTimeout(r, 40));
+  assert.ok((bh54.getCache('elysium', 'monitor')?.length || 0) >= 1, 'BasedBot direct /api/tracker/monitor must populate monitor cache cleanly');
+  assert.ok(bbSbEnv.doc.querySelectorAll('[data-xxbb-sb-part="row"]').length >= 1, 'BasedBot monitor view must render live token rows');
+
+  // (c) Ave.ai footer switch, quickNav, 4 mirror origins in ave-tap.js, feeder frame e.source acceptance, and searchHistoryList merge
+  const avDom = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+  const avRight = avDom.makeEl('div', { className: 'ave-hd-right' }, avDom.makeEl('button', {}, 'Connect'));
+  const avOverlayHidden = avDom.makeEl('div', { className: 'el-overlay', style: { display: 'none' } });
+  const avHdr = avDom.makeEl('header', { getBoundingClientRect: () => ({ width: 1280, height: 52, top: 0, left: 0, right: 1280, bottom: 52 }) }, avRight, avOverlayHidden);
+  const avStripWrap = avDom.makeEl('div', { className: 'strip-wrap' }, avDom.makeEl('div', { getBoundingClientRect: () => ({ left: 20, width: 300 }) }, 'P1'), avDom.makeEl('div', { getBoundingClientRect: () => ({ left: 1000, width: 200 }) }, 'RPC'));
+  const avFooter = avDom.makeEl('footer', { className: 'footer' }, avStripWrap);
+  avDom.bodyEl.append(avHdr, avFooter);
+  avDom.ctx.getComputedStyle = el => (el === avOverlayHidden ? { display: 'none', visibility: 'hidden' } : { display: 'flex', visibility: 'visible', backgroundColor: 'rgb(17, 17, 20)' });
+  avDom.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+  const avStore54 = {};
+  const avWatch54 = [];
+  avDom.ctx.chrome = {
+    storage: {
+      local: {
+        get: async keys => {
+          const out = {};
+          for (const k of (Array.isArray(keys) ? keys : Object.keys(avStore54))) {
+            if (k in avStore54) out[k] = structuredClone(avStore54[k]);
+          }
+          return out;
+        },
+        set: async obj => {
+          const changes = {};
+          for (const [k, v] of Object.entries(obj || {})) {
+            const oldValue = avStore54[k];
+            avStore54[k] = structuredClone(v);
+            changes[k] = { oldValue, newValue: structuredClone(v) };
+          }
+          for (const fn of avWatch54) fn(changes, 'local');
+        }
+      },
+      onChanged: { addListener: fn => avWatch54.push(fn) }
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), avDom.ctx);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave.js'), 'utf8'), avDom.ctx);
+  await new Promise(r => setTimeout(r, 15));
+  const avFooterSw = avDom.doc.querySelector('[data-xxav-footer-switch]');
+  assert.ok(avFooterSw && avFooterSw.parentElement === avStripWrap, 'Ave footer switch must mount inside footer .strip-wrap');
+  await avDom.ctx.xxAvePrefs.setPart('sidebar', 'native');
+  await avDom.ctx.xxAvePrefs.setOpt('quickNav', true);
+  await new Promise(r => setTimeout(r, 15));
+  const avQn = avDom.doc.querySelector('[data-xxav-quicknav]');
+  assert.ok(avQn && avQn.innerHTML.includes('data-qn-key="recent"') && avQn.innerHTML.includes('data-qn-cfg="1"'), 'Ave quickNav bar must render when sidebar=native and quickNav=true');
+
+  // Ave tap 4 mirror origins + xxavApiOrigins dataset
+  const avTapPosts = [];
+  const avTapWin = {
+    location: { href: 'https://ave.ai/token/So111-solana', origin: 'https://ave.ai' },
+    postMessage: (msg, origin) => avTapPosts.push({ msg, origin }),
+    fetch: async () => new Response(JSON.stringify({ status: 1, data: { list: [{ symbol: 'MIR', token: 'SoMir', chain: 'solana' }] } }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    XMLHttpRequest: class { open() {} send() {} addEventListener() {} }
+  };
+  avTapWin.top = avTapWin;
+  const avTapCtx = {
+    window: avTapWin,
+    document: { documentElement: { dataset: { xxavApiOrigins: 'https://custom-ave.example' } } },
+    fetch: avTapWin.fetch,
+    XMLHttpRequest: avTapWin.XMLHttpRequest,
+    URL, URLSearchParams, Response, globalThis: null
+  };
+  avTapWin.document = avTapCtx.document;
+  avTapCtx.globalThis = avTapCtx;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-tap.js'), 'utf8'), avTapCtx);
+  await avTapCtx.fetch('https://hbhuixinkx.com/v2api/token/v1/hot?chain=solana');
+  await avTapCtx.fetch('https://primpom.com/v2api/token/v1/hot?chain=solana');
+  await avTapCtx.fetch('https://ft367.com/v2api/token/v1/hot?chain=solana');
+  await avTapCtx.fetch('https://custom-ave.example/v2api/token/v1/hot?chain=solana');
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(avTapPosts.length, 4, 'ave-tap.js must forward mirror origins (hbhuixinkx, primpom, ft367) and dataset.xxavApiOrigins');
+
+  // Ave sidebar feeder frame e.source acceptance + searchHistoryList merge in readAveRecent
+  const avSbEnv = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+  avSbEnv.doc.createElementNS = (_ns, tag) => avSbEnv.makeEl(tag);
+  if (!avSbEnv.doc.documentElement.dataset) avSbEnv.doc.documentElement.dataset = {};
+  avSbEnv.ctx.localStorage.setItem('searchHistoryList', JSON.stringify([{ type: 'token', text: 'MIC', query: '0xdce1000000000000000000000000000000000001', chain: 'eth', icon: 'https://www.iconaves.com/mic.png' }]));
+  avSbEnv.ctx.localStorage.setItem('apiList1', JSON.stringify(['https://hbhuixinkx.com', 'https://primpom.com']));
+  const avHost54 = avSbEnv.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1280 }, avSbEnv.makeEl('div', { className: 'flex-1 min-w-0' }));
+  avSbEnv.bodyEl.append(avSbEnv.makeEl('main', { clientWidth: 1280 }, avHost54));
+  const avCols54 = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+  avSbEnv.ctx.xxAvePrefs = {
+    parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+    feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+    defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false },
+    getCols: () => avCols54,
+    cleanCols: c => c,
+    cleanChainFilter: v => v || 'auto',
+    cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+    cleanTokSort: v => v || { period: '24h', dir: 'none' },
+    clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+    setCols: next => { avCols54.splice(0, avCols54.length, ...next); },
+    addCol: () => {},
+    part: () => {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-sidebar.js'), 'utf8'), avSbEnv.ctx);
+  avSbEnv.doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+  avSbEnv.ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: avCols54, sidebarNewTab: false });
+  await new Promise(r => setTimeout(r, 20));
+  const avh54 = avSbEnv.ctx.xxAveSidebarHelpers;
+  const recentMerged = avh54.readAveRecent(avSbEnv.doc, 'solana');
+  assert.ok(recentMerged.some(it => it.symbol === 'MIC' && it.chain === 'eth'), 'readAveRecent must merge localStorage[searchHistoryList] token entries');
+  assert.ok(String(avSbEnv.doc.documentElement.dataset?.xxavApiOrigins || '').includes('hbhuixinkx.com'), 'ave-sidebar must publish apiList1 origins to dataset.xxavApiOrigins');
+  assert.equal(avh54.getActiveAveFrames().length, 0, 'ave-sidebar must NOT spawn frame-busting <iframe data-xxav-frame> elements');
+  assert.equal(avSbEnv.doc.querySelectorAll('[data-xxav-frame]').length, 0, 'ave-sidebar must leave zero [data-xxav-frame] in DOM');
+  avh54.handleTapMessage({
+    origin: 'https://ave.ai',
+    source: avSbEnv.ctx.window,
+    data: { __xxavTap: 1, v: 1, status: 200, path: '/v2api/token/v1/hot', search: '?chain=solana', body: { data: { list: [{ symbol: 'WINOK', token: 'SoWin1', chain: 'solana', market_cap: 500000 }] } } }
+  });
+  assert.equal(avh54.getCache('solana', 'trending')?.some(x => x.symbol === 'WINOK'), true, 'ave-sidebar must accept same-window postMessage from ave-tap.js');
+
+  // Direct API fetchAveFeedApi verification (headers + fav/trending/monitor/track/twitter)
+  avSbEnv.ctx.localStorage.setItem('ave_token', 'tok_ave_54');
+  avSbEnv.ctx.localStorage.setItem('bot_accessToken', 'bot_jwt_54');
+  avSbEnv.ctx.localStorage.setItem('device_id', 'udid_54');
+  const aveFetchLog = [];
+  avSbEnv.ctx.fetch = async (url, init = {}) => {
+    aveFetchLog.push({ url: String(url), headers: init?.headers || {} });
+    const u = String(url);
+    if (u.includes('/v2api/uniform_monitor/v1/tokens/favorite')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          status: 1,
+          data: {
+            list: [{
+              symbol: 'FAVIPFS',
+              token_address: 'SoFav54',
+              token_chain: 'solana',
+              m_price_change_24h: '18.5',
+              logo_url: 'ipfs/thumbs/temp_fav54.png',
+              market_cap: 880000
+            }]
+          }
+        })
+      };
+    }
+    if (u.includes('/v1api/v4/tokens/treasure/list')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({ status: 1, data: { list: [{ symbol: 'HOT54', token: 'SoHot54', chain: 'solana', market_cap: 990000 }] } })
+      };
+    }
+    if (u.includes('/v2api/signals/v2/timeline')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({ status: 1, data: { golds: [{ symbol: 'GLD54', token_address: 'SoGld54', token_chain: 'solana', market_cap: 420000 }] } })
+      };
+    }
+    if (u.includes('/v2api/fav_users/v1/user/historyMonitorv2')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({ status: 1, data: { list: [{ wallet_address: '0xWallet54', token_address: 'SoTrk54', token_symbol: 'TRK54', chain: 'solana', action: 'buy', amount_usd: 1500, created_at: Math.floor(Date.now() / 1000) }] } })
+      };
+    }
+    if (u.includes('/v2api/social/v1/post/homepage')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({ status: 1, data: { list: [{ id: 'tw54', author_name: 'AveDesk', handle: 'avedesk', content: 'Watching $HOT54', created_at: Math.floor(Date.now() / 1000), tokens: [{ symbol: 'HOT54', token: 'SoHot54', chain: 'solana' }] }] } })
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  await avh54.fetchAveFeedApi('fav', 'solana', 1, { force: true });
+  const favEntry = avh54.getCache('all', 'fav')?.find(x => x.symbol === 'FAVIPFS');
+  assert.ok(favEntry && favEntry.chain === 'solana' && favEntry.pct24h === '+18.5%' && favEntry.avatar === 'https://www.iconaves.com/ipfs/thumbs/temp_fav54.png', 'fetchAveFeedApi(fav) must normalize token_chain, m_price_change_24h, and ipfs/ icon URL');
+  const favReqHeaders = aveFetchLog.find(x => x.url.includes('/tokens/favorite'))?.headers || {};
+  assert.equal(favReqHeaders['Ave-Platform'], 'web');
+  assert.equal(favReqHeaders['X-Auth'], 'tok_ave_54');
+  assert.equal(favReqHeaders['Authorization'], 'Bearer bot_jwt_54');
+  assert.equal(favReqHeaders['Ave-Udid'], 'udid_54');
+
+  await avh54.fetchAveFeedApi('trending', 'solana', 1, { force: true });
+  assert.equal(avh54.getCache('solana', 'trending')?.some(x => x.symbol === 'HOT54'), true, 'fetchAveFeedApi(trending) must populate trending cache');
+  await avh54.fetchAveFeedApi('track', 'solana', 1, { force: true });
+  assert.equal(avh54.getCache('all', 'track')?.some(x => x.symbol === 'TRK54'), true, 'fetchAveFeedApi(track) must populate track cache');
+  assert.equal(avh54.getCache('all', 'monitor')?.some(x => x.symbol === 'TRK54'), true, 'fetchAveFeedApi(track) must aggregate into monitor cache when monitor is empty');
+  await avh54.fetchAveFeedApi('monitor', 'solana', 1, { force: true });
+  assert.equal(avh54.getCache('all', 'monitor')?.some(x => x.symbol === 'GLD54'), true, 'fetchAveFeedApi(monitor) must extract golds timeline entries');
+  await avh54.fetchAveFeedApi('twitter', 'solana', 1, { force: true });
+  assert.equal(avh54.getCache('all', 'twitter')?.some(x => x.handle === '@avedesk'), true, 'fetchAveFeedApi(twitter) must populate twitter cache');
+});
+
+// 55. Cross-site 4-bug regressions (BasedBot /portfolio non-dock, SPA non-flash K-line, Ave anti-flicker, Mac/Windows parity & CI CRLF safety)
+await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-flash, Ave anti-flicker & Mac/Windows parity', async () => {
+  // (a) BasedBot /portfolio & /settings non-docking + scoped basedbot.css selectors
+  {
+    const bbEnv = createTestDomEnv({ pathname: '/token/solana/So11111111111111111111111111111111111111112', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    bbEnv.doc.createElementNS = (_ns, tag) => bbEnv.makeEl(tag);
+    if (!bbEnv.doc.documentElement.dataset) bbEnv.doc.documentElement.dataset = {};
+    const bbHost = bbEnv.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 }, bbEnv.makeEl('div', { className: 'flex-1' }));
+    bbEnv.bodyEl.append(bbHost);
+    const bbCols55 = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    bbEnv.ctx.xxBasedbotPrefs = {
+      parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+      defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false },
+      getCols: () => bbCols55,
+      cleanCols: c => c,
+      cleanChainFilter: v => v || 'auto',
+      cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      cleanTokSort: v => v || { period: '24h', dir: 'none' },
+      clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+      setCols: next => { bbCols55.splice(0, bbCols55.length, ...next); },
+      addCol: () => {},
+      part: () => {}
+    };
+    vm.runInNewContext(readText('basedbot-sidebar.js'), bbEnv.ctx);
+    const bh = bbEnv.ctx.xxBasedbotSidebarHelpers;
+    assert.equal(bh.isBasedbotDockableRoute('/portfolio'), false, '/portfolio must not be dockable');
+    assert.equal(bh.isBasedbotDockableRoute('/settings'), false, '/settings must not be dockable');
+    assert.equal(bh.isBasedbotDockableRoute('/token/solana/So11111111111111111111111111111111111111112'), true);
+    assert.equal(bh.isBasedbotDockableRoute('/pulse'), true);
+    assert.equal(bh.isBasedbotDockableRoute('/'), true);
+
+    bbEnv.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    bbEnv.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: bbCols55, sidebarNewTab: false });
+    assert.ok(bbEnv.doc.querySelector('[data-xxbb-sb-dock]'), 'BasedBot dock must mount on /token/ route');
+    assert.equal(bbEnv.doc.querySelectorAll('[data-xxbb-grid-host], [data-xxbb-row-host]').length, 1, 'BasedBot host marker must be stamped on dockable route');
+
+    bbEnv.ctx.location.pathname = '/portfolio';
+    bbEnv.ctx.location.href = 'https://basedbot.app/portfolio';
+    bbEnv.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: bbCols55, sidebarNewTab: false });
+    assert.equal(bbEnv.doc.querySelector('[data-xxbb-sb-dock]'), null, 'BasedBot dock must detach cleanly on /portfolio');
+    assert.equal(bbEnv.doc.querySelectorAll('[data-xxbb-grid-host], [data-xxbb-row-host]').length, 0, 'No data-xxbb-grid-host or data-xxbb-row-host may remain on /portfolio');
+
+    const bbCssText = readText('basedbot.css');
+    assert.equal(bbCssText.includes('#__next > div > div:nth-child(2)'), false, 'basedbot.css must not target bare #__next > div > div:nth-child(2)');
+    const bbCssNoComments = bbCssText.replace(/\/\*[\s\S]*?\*\//g, '');
+    const tableBlocks = bbCssNoComments.match(/[^{}]*table\.w-full\.table-fixed[^{]*\{/g) || [];
+    assert.ok(tableBlocks.length > 0, 'Expected scoped table.w-full.table-fixed rules in basedbot.css');
+    for (const sel of tableBlocks) {
+      assert.ok(sel.includes('[data-xxbb-dashboard="true"]'), `Unscoped table.w-full.table-fixed selector in basedbot.css: ${sel.trim()}`);
+    }
+  }
+
+  // (b) BasedBot & Ave SPA internal nav (no synchronous raw a.click() / duplicate pushState) + 4-site K-line prev.doc === doc in-place update
+  {
+    const bbSpaEnv = createTestDomEnv({ pathname: '/token/solana/SoStart', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    bbSpaEnv.doc.createElementNS = (_ns, tag) => bbSpaEnv.makeEl(tag);
+    if (!bbSpaEnv.doc.documentElement.dataset) bbSpaEnv.doc.documentElement.dataset = {};
+    let bbPushCount = 0;
+    let bbPopCount = 0;
+    bbSpaEnv.ctx.history = { pushState: () => { bbPushCount++; } };
+    bbSpaEnv.ctx.PopStateEvent = class { constructor(type) { this.type = type; } };
+    bbSpaEnv.ctx.window.dispatchEvent = ev => { if (ev?.type === 'popstate') bbPopCount++; };
+    const dispatchedBb = [];
+    const origBbRootDispatch = bbSpaEnv.htmlEl.dispatchEvent;
+    bbSpaEnv.htmlEl.dispatchEvent = ev => {
+      if (ev?.type === 'xxbb:spa-nav') dispatchedBb.push(ev);
+      return origBbRootDispatch(ev);
+    };
+    vm.runInNewContext(readText('basedbot-sidebar.js'), bbSpaEnv.ctx);
+    const bbTarget = '/token/solana/SoNextSpa';
+    const bbNavOk = bbSpaEnv.ctx.xxBasedbotSidebarHelpers.triggerBasedbotSpaNav(bbTarget);
+    assert.equal(bbNavOk, true);
+    assert.equal(bbSpaEnv.htmlEl.getAttribute('data-xxbb-spa-nav'), bbTarget, 'triggerBasedbotSpaNav must stamp data-xxbb-spa-nav');
+    assert.equal(dispatchedBb.length, 1, 'triggerBasedbotSpaNav must dispatch xxbb:spa-nav');
+    assert.equal(bbPushCount, 0, 'triggerBasedbotSpaNav must not synchronously call history.pushState');
+    assert.equal(bbPopCount, 0, 'triggerBasedbotSpaNav must not synchronously dispatch duplicate popstate');
+    bbSpaEnv.htmlEl.setAttribute('data-xxbb-spa-nav-ack', bbTarget);
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(bbPushCount, 0, 'triggerBasedbotSpaNav must skip pushState fallback when data-xxbb-spa-nav-ack matches');
+    const bbSidebarSrc = readText('basedbot-sidebar.js');
+    const bbSpaFn = bbSidebarSrc.match(/function triggerBasedbotSpaNav\([\s\S]*?\n  \}/)?.[0] || '';
+    assert.ok(bbSpaFn.length > 0);
+    assert.equal(/\.click\s*\(/.test(bbSpaFn), false, 'triggerBasedbotSpaNav must not fall back to raw a.click()');
+
+    const avSpaEnv = createTestDomEnv({ pathname: '/token/SoStart-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    avSpaEnv.doc.createElementNS = (_ns, tag) => avSpaEnv.makeEl(tag);
+    if (!avSpaEnv.doc.documentElement.dataset) avSpaEnv.doc.documentElement.dataset = {};
+    let avPushCount = 0;
+    let avPopCount = 0;
+    avSpaEnv.ctx.history = { pushState: () => { avPushCount++; } };
+    avSpaEnv.ctx.PopStateEvent = class { constructor(type) { this.type = type; } };
+    avSpaEnv.ctx.window.dispatchEvent = ev => { if (ev?.type === 'popstate') avPopCount++; };
+    const dispatchedAv = [];
+    const origAvRootDispatch = avSpaEnv.htmlEl.dispatchEvent;
+    avSpaEnv.htmlEl.dispatchEvent = ev => {
+      if (ev?.type === 'xxav:spa-nav') dispatchedAv.push(ev);
+      return origAvRootDispatch(ev);
+    };
+    vm.runInNewContext(readText('ave-sidebar.js'), avSpaEnv.ctx);
+    const avTarget = '/token/SoNextSpa-solana';
+    const avNavOk = avSpaEnv.ctx.xxAveSidebarHelpers.triggerAveSpaNav(avTarget);
+    assert.equal(avNavOk, true);
+    assert.equal(avSpaEnv.htmlEl.getAttribute('data-xxav-spa-nav'), avTarget, 'triggerAveSpaNav must stamp data-xxav-spa-nav');
+    assert.equal(dispatchedAv.length, 1, 'triggerAveSpaNav must dispatch xxav:spa-nav');
+    assert.equal(avPushCount, 0, 'triggerAveSpaNav must not synchronously call history.pushState');
+    assert.equal(avPopCount, 0, 'triggerAveSpaNav must not synchronously dispatch duplicate popstate');
+    avSpaEnv.htmlEl.setAttribute('data-xxav-spa-nav-ack', avTarget);
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(avPushCount, 0, 'triggerAveSpaNav must skip pushState fallback when data-xxav-spa-nav-ack matches');
+
+    function verifyChartInPlaceUpdate(file, hostname, origin, pathname, rootAttrs) {
+      const env = createTestDomEnv({ pathname, origin, hostname });
+      for (const [k, v] of Object.entries(rootAttrs)) env.htmlEl.setAttribute(k, v);
+      let styleCreateCount = 0;
+      let styleRemoveCount = 0;
+      const headChildren = [];
+      const propStore = {
+        'paneProperties.background': '#000000',
+        'paneProperties.backgroundType': 'solid',
+        'paneProperties.vertGridProperties.color': '#101010',
+        'paneProperties.horzGridProperties.color': '#101010',
+        'paneProperties.crossHairProperties.color': '#202020',
+        'scalesProperties.fontSize': 12,
+        'scalesProperties.lineColor': '#202020',
+        'scalesProperties.textColor': '#999999',
+        'mainSeriesProperties.candleStyle.upColor': '#00ff00',
+        'mainSeriesProperties.candleStyle.downColor': '#ff0000',
+        'mainSeriesProperties.candleStyle.borderUpColor': '#00ff00',
+        'mainSeriesProperties.candleStyle.borderDownColor': '#ff0000',
+        'mainSeriesProperties.candleStyle.wickUpColor': '#00ff00',
+        'mainSeriesProperties.candleStyle.wickDownColor': '#ff0000'
+      };
+      const mkProp = k => ({ value: () => propStore[k] });
+      const propTree = {
+        paneProperties: {
+          background: mkProp('paneProperties.background'),
+          backgroundType: mkProp('paneProperties.backgroundType'),
+          vertGridProperties: { color: mkProp('paneProperties.vertGridProperties.color') },
+          horzGridProperties: { color: mkProp('paneProperties.horzGridProperties.color') },
+          crossHairProperties: { color: mkProp('paneProperties.crossHairProperties.color') }
+        },
+        scalesProperties: {
+          fontSize: mkProp('scalesProperties.fontSize'),
+          lineColor: mkProp('scalesProperties.lineColor'),
+          textColor: mkProp('scalesProperties.textColor')
+        },
+        mainSeriesProperties: {
+          candleStyle: {
+            upColor: mkProp('mainSeriesProperties.candleStyle.upColor'),
+            downColor: mkProp('mainSeriesProperties.candleStyle.downColor'),
+            borderUpColor: mkProp('mainSeriesProperties.candleStyle.borderUpColor'),
+            borderDownColor: mkProp('mainSeriesProperties.candleStyle.borderDownColor'),
+            wickUpColor: mkProp('mainSeriesProperties.candleStyle.wickUpColor'),
+            wickDownColor: mkProp('mainSeriesProperties.candleStyle.wickDownColor')
+          }
+        }
+      };
+      const mkApi = () => ({
+        properties: () => propTree,
+        applyOverrides: obj => { for (const [k, v] of Object.entries(obj)) propStore[k] = v; },
+        getSeries: () => ({
+          chartStyleProperties: () => ({
+            upColor: propStore['mainSeriesProperties.candleStyle.upColor'],
+            downColor: propStore['mainSeriesProperties.candleStyle.downColor'],
+            borderUpColor: propStore['mainSeriesProperties.candleStyle.borderUpColor'],
+            borderDownColor: propStore['mainSeriesProperties.candleStyle.borderDownColor'],
+            wickUpColor: propStore['mainSeriesProperties.candleStyle.wickUpColor'],
+            wickDownColor: propStore['mainSeriesProperties.candleStyle.wickDownColor']
+          })
+        })
+      });
+      const tvDoc = {
+        head: {
+          append: node => {
+            node.isConnected = true;
+            headChildren.push(node);
+          }
+        },
+        createElement: () => {
+          styleCreateCount++;
+          const st = {
+            dataset: {},
+            textContent: '',
+            isConnected: false,
+            remove() {
+              styleRemoveCount++;
+              st.isConnected = false;
+              const i = headChildren.indexOf(st);
+              if (i >= 0) headChildren.splice(i, 1);
+            }
+          };
+          return st;
+        }
+      };
+      let currentApi = mkApi();
+      const tvFrame = env.makeEl('iframe', { id: 'tradingview_1', attrs: { title: 'Financial Chart', src: origin + '/tv.html' } });
+      tvFrame.contentDocument = tvDoc;
+      tvFrame.contentWindow = { tradingViewApi: { activeChart: () => currentApi } };
+      env.bodyEl.append(tvFrame);
+
+      const obsCallbacks = [];
+      env.ctx.MutationObserver = class {
+        constructor(cb) { obsCallbacks.push(cb); }
+        observe() {}
+        disconnect() {}
+      };
+      env.ctx.navigator = { language: 'zh-CN' };
+      env.ctx.setInterval = () => 1;
+      env.ctx.clearInterval = () => {};
+      env.ctx.matchMedia = () => ({ matches: false });
+
+      vm.runInNewContext(readText(file), env.ctx);
+      assert.equal(styleCreateCount, 1, `${file}: initial sync must inject <style> once`);
+      assert.equal(styleRemoveCount, 0, `${file}: initial sync must not remove <style>`);
+      assert.equal(headChildren.length, 1);
+      const firstStyle = headChildren[0];
+
+      // Simulate SPA chart instance swap inside same contentDocument (prev.doc === doc)
+      currentApi = mkApi();
+      for (const cb of obsCallbacks) cb([]);
+      assert.equal(styleRemoveCount, 0, `${file}: prev.doc === doc sync must NOT call drop(f)/remove()`);
+      assert.equal(styleCreateCount, 1, `${file}: prev.doc === doc sync must keep style in-place`);
+      assert.equal(headChildren[0], firstStyle);
+      assert.equal(firstStyle.isConnected, true);
+    }
+
+    verifyChartInPlaceUpdate('chart.js', 'gmgn.ai', 'https://gmgn.ai', '/sol/token/So111', { 'data-xxyy-chart': 'xxyy' });
+    verifyChartInPlaceUpdate('debot-chart.js', 'debot.ai', 'https://debot.ai', '/token/sol/So111', { 'data-xxyy-debot-chart': 'xxyy' });
+    verifyChartInPlaceUpdate('basedbot-chart.js', 'basedbot.app', 'https://basedbot.app', '/token/solana/So111', { 'data-xxyy-basedbot-chart': 'xxyy' });
+    verifyChartInPlaceUpdate('ave-chart.js', 'ave.ai', 'https://ave.ai', '/token/So111-solana', { 'data-xxyy-ave-chart': 'xxyy' });
+  }
+
+  // (c) Ave anti-flicker: ave.js top === window guard, throttled MutationObserver & no xxAveSidebarSync spam, tagActivityRows memoization, ave.css no transition on .el-table-v2__row, ave-sidebar.js framesByFeed >= 4 & cooldown
+  {
+    const nonTopEnv = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    nonTopEnv.ctx.top = { otherFrame: true };
+    vm.runInNewContext(readText('ave.js'), nonTopEnv.ctx);
+    assert.equal(nonTopEnv.ctx.xxAveSync, undefined, 'ave.js must exit immediately when top !== window');
+
+    const avEnv = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    const observers = [];
+    const timeouts = [];
+    let sidebarSyncCalls = 0;
+    let computedStyleCalls = 0;
+    const dockEl = avEnv.makeEl('div', { attrs: { 'data-xxav-sb-dock': '' } });
+    const rowEl = avEnv.makeEl('div', { className: 'el-table-v2__row' }, avEnv.makeEl('div', { className: 'el-table-v2__row-cell' }, '买入'));
+    const dashWrap = avEnv.makeEl('div', { className: 'ave-table-on-page' }, rowEl);
+    avEnv.bodyEl.append(dashWrap, dockEl);
+
+    avEnv.ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+      observe(target, opts) { this.targets.push({ target, opts }); }
+      disconnect() {}
+    };
+    avEnv.ctx.setTimeout = (fn, ms) => { timeouts.push({ fn, ms }); return timeouts.length; };
+    avEnv.ctx.clearTimeout = () => {};
+    avEnv.ctx.setInterval = () => 1;
+    avEnv.ctx.clearInterval = () => {};
+    avEnv.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    avEnv.ctx.getComputedStyle = () => {
+      computedStyleCalls++;
+      return { colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' };
+    };
+    avEnv.ctx.xxAveSidebarSync = () => { sidebarSyncCalls++; };
+    avEnv.ctx.xxAvePrefs = {
+      parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      defaults: { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false },
+      mode: () => {},
+      watch: cb => cb('xxyy', 'zh', { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' }, { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false })
+    };
+    vm.runInNewContext(readText('ave.js'), avEnv.ctx);
+
+    const rootSubtreeObs = observers.find(o => o.targets.some(t => t.opts?.subtree && t.opts?.childList));
+    assert.ok(rootSubtreeObs, 'ave.js must observe root subtree mutations');
+    assert.equal(rowEl.getAttribute('data-xxav-side'), 'buy');
+    assert.equal(rowEl._xxLastSide, 'buy', 'ave.js tagActivityRows must memoize row._xxLastSide');
+
+    sidebarSyncCalls = 0;
+    computedStyleCalls = 0;
+    timeouts.length = 0;
+    const extNode = avEnv.makeEl('div', {}, 'tick');
+    rootSubtreeObs.cb([{ type: 'childList', target: avEnv.bodyEl, addedNodes: [extNode], removedNodes: [] }]);
+    assert.equal(timeouts.length, 1);
+    assert.equal(timeouts[0].ms, 250, 'ave.js must throttle unchanged-URL MutationObserver scans to 250ms when dock is connected');
+    timeouts.shift().fn();
+    assert.equal(sidebarSyncCalls, 0, 'ave.js must not spam xxAveSidebarSync on unchanged URL when dock is connected');
+    assert.equal(computedStyleCalls, 0, 'ave.js tagActivityRows must skip getComputedStyle on memoized unchanged rows');
+
+    const avCssNoComments = readText('ave.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    const v2RowBlocks = avCssNoComments.match(/[^}]*\.el-table-v2__row[^}]*\{[^}]*\}/g) || [];
+    assert.ok(v2RowBlocks.length > 0);
+    for (const blk of v2RowBlocks) {
+      assert.equal(/\btransition\s*:/i.test(blk), false, `ave.css must not define transition on .el-table-v2__row: ${blk}`);
+    }
+
+    const avSbEnv = createTestDomEnv({ pathname: '/token/So111-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    avSbEnv.doc.createElementNS = (_ns, tag) => avSbEnv.makeEl(tag);
+    if (!avSbEnv.doc.documentElement.dataset) avSbEnv.doc.documentElement.dataset = {};
+    const avHost55 = avSbEnv.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1280 }, avSbEnv.makeEl('div', { className: 'flex-1 min-w-0' }));
+    avSbEnv.bodyEl.append(avSbEnv.makeEl('main', { clientWidth: 1280 }, avHost55));
+    const avCols55 = [
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'monitor', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+      { id: 'c2', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+      { id: 'c3', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+      { id: 'c4', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'twitter', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+    ];
+    avSbEnv.ctx.xxAvePrefs = {
+      parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+      defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false },
+      getCols: () => avCols55,
+      cleanCols: c => c,
+      cleanChainFilter: v => v || 'auto',
+      cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      cleanTokSort: v => v || { period: '24h', dir: 'none' },
+      clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+      setCols: next => { avCols55.splice(0, avCols55.length, ...next); },
+      addCol: () => {},
+      part: () => {}
+    };
+    let avFetchCount55 = 0;
+    avSbEnv.ctx.fetch = async url => {
+      avFetchCount55++;
+      const u = String(url);
+      if (u.includes('/v2api/token/v1/hot')) {
+        return { ok: true, status: 200, json: async () => ({ status: 1, data: { list: [{ symbol: 'FB55', token: 'SoFb55', chain: 'solana', market_cap: 300000 }] } }) };
+      }
+      if (u.includes('/v1api/v4/tokens/treasure/list')) {
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: 1, data: { list: [] } }) };
+    };
+    vm.runInNewContext(readText('ave-sidebar.js'), avSbEnv.ctx);
+    avSbEnv.doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    avSbEnv.ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: avCols55, sidebarNewTab: false });
+    await new Promise(r => setTimeout(r, 20));
+    const avh55 = avSbEnv.ctx.xxAveSidebarHelpers;
+    assert.equal(avh55.getActiveAveFrames().length, 0, 'ave-sidebar.js must never spawn frame-busting <iframe data-xxav-frame> across 4 columns');
+    assert.equal(avSbEnv.doc.querySelectorAll('[data-xxav-frame]').length, 0, 'ave-sidebar.js must leave zero [data-xxav-frame] elements in DOM');
+    assert.equal(avh55.ensureAveFeederFrame('trending', 'solana', true), null, 'ensureAveFeederFrame must safely return null');
+    assert.equal(avh55.getCache('solana', 'trending')?.some(x => x.symbol === 'FB55'), true, 'fetchAveFeedApi must fall back to /v2api/token/v1/hot when treasure/list fails');
+    const throttledRes = await avh55.fetchAveFeedApi('monitor', 'solana', 1, { force: false });
+    assert.equal(throttledRes.throttled, true, 'ave-sidebar.js must throttle duplicate non-forced fetchAveFeedApi calls within 15s');
+    const fetchCountBefore = avFetchCount55;
+    avSbEnv.ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: avCols55, sidebarNewTab: false });
+    assert.equal(avFetchCount55, fetchCountBefore, 'ave-sidebar.js re-sync within 15s throttle window must not spam direct API fetches');
+    assert.match(readText('ave-sidebar.js'), /lastApiAttemptAt[\s\S]*15000/, 'ave-sidebar.js must define 15s non-forced API attempt throttle');
+  }
+
+  // (d) Mac vs Windows shortcut hints, 5px dark scrollbars, Windows/Mac CJK/Mono font stacks, and .gitattributes
+  {
+    function checkSiteShortcutHints(scriptFile, origin, hostname, pathname, platform) {
+      const env = createTestDomEnv({ pathname, origin, hostname });
+      const capturedHtml = [];
+      const wrapShadow = el => {
+        let _elHtml = '';
+        Object.defineProperty(el, 'innerHTML', {
+          configurable: true,
+          get: () => _elHtml,
+          set: v => {
+            _elHtml = String(v);
+            capturedHtml.push(_elHtml);
+          }
+        });
+        el.attachShadow = () => {
+          const sr = env.makeEl('shadow-root');
+          let _html = '';
+          Object.defineProperty(sr, 'innerHTML', {
+            get: () => _html,
+            set: v => {
+              _html = String(v);
+              capturedHtml.push(_html);
+              sr.children = [];
+              sr.childNodes = [];
+              if (_html.includes('id="trigger"')) sr.append(env.makeEl('button', { id: 'trigger' }));
+              if (_html.includes('id="close"')) sr.append(env.makeEl('button', { id: 'close' }));
+            }
+          });
+          sr.append = (...ns) => {
+            for (const n of ns) {
+              if (!n) continue;
+              n.parentElement = sr;
+              sr.children.push(n);
+              sr.childNodes.push(n);
+            }
+          };
+          return sr;
+        };
+        return el;
+      };
+      const origCreate = env.doc.createElement;
+      env.doc.createElement = tag => wrapShadow(origCreate(tag));
+      const docListeners = {};
+      env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+      env.ctx.navigator = { platform, language: 'zh-CN' };
+      env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+      env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+      env.ctx.setInterval = () => 1;
+      env.ctx.clearInterval = () => {};
+      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.1' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
+      if (scriptFile === 'ui.js') {
+        env.htmlEl.classList.add('dark');
+        env.ctx.xxPrefs = { parts: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'], defaults: { forceDark: false, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false }, mode: () => {}, part: () => {}, opt: () => {}, lang: () => {}, reset: () => {}, addCol: () => {} };
+      } else if (scriptFile === 'debot.js') {
+        env.htmlEl.dataset.theme = 'dark';
+        env.ctx.xxDebotPrefs = { parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'], defaults: { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false }, mode: () => {}, watch: cb => cb('xxyy', 'zh', { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' }, { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false }) };
+      } else if (scriptFile === 'basedbot.js') {
+        env.ctx.xxBasedbotPrefs = { parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'], defaults: { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false }, mode: () => {}, watch: cb => cb('xxyy', 'zh', { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' }, { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false }) };
+      } else if (scriptFile === 'ave.js') {
+        env.ctx.xxAvePrefs = { parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'], defaults: { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false }, mode: () => {}, watch: cb => cb('xxyy', 'zh', { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' }, { forceDark: true, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false }) };
+      }
+      vm.runInNewContext(readText(scriptFile), env.ctx);
+      if (scriptFile === 'ui.js') {
+        env.ctx.xxUiSync({ allowed: true, mode: 'xxyy', language: 'zh', parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', wallet: 'xxyy', sidebar: 'xxyy' }, opts: { forceDark: false, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false, sidebarCols: [] } });
+      }
+      for (const fn of docListeners.keydown || []) {
+        fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+      }
+      const combined = capturedHtml.join('\n');
+      if (platform === 'MacIntel') {
+        assert.ok(combined.includes('⌥+X') && combined.includes('⌥+⇧+X'), `${scriptFile} on MacIntel must show ⌥+X and ⌥+⇧+X`);
+        assert.equal(combined.includes('Alt+X'), false, `${scriptFile} on MacIntel must not show Alt+X`);
+      } else {
+        assert.ok(combined.includes('Alt+X') && combined.includes('Alt+Shift+X'), `${scriptFile} on Win32 must show Alt+X and Alt+Shift+X`);
+        assert.equal(combined.includes('⌥+X'), false, `${scriptFile} on Win32 must not show ⌥+X`);
+      }
+    }
+
+    for (const platform of ['MacIntel', 'Win32']) {
+      checkSiteShortcutHints('ui.js', 'https://gmgn.ai', 'gmgn.ai', '/sol/token/So111', platform);
+      checkSiteShortcutHints('debot.js', 'https://debot.ai', 'debot.ai', '/token/sol/So111', platform);
+      checkSiteShortcutHints('basedbot.js', 'https://basedbot.app', 'basedbot.app', '/token/solana/So111', platform);
+      checkSiteShortcutHints('ave.js', 'https://ave.ai', 'ave.ai', '/token/So111-solana', platform);
+
+      const popEls55 = {};
+      const mkPopEl55 = (tag = 'div', id = '') => {
+        const attrs = {};
+        const el = {
+          tagName: tag.toUpperCase(), id, className: '', type: '', value: '', disabled: false, dataset: {}, children: [], _text: '',
+          get textContent() { return el._text; },
+          set textContent(v) { el._text = String(v); if (v === '') el.children = []; },
+          setAttribute: (k, v) => { attrs[k] = String(v); },
+          getAttribute: k => (Object.hasOwn(attrs, k) ? attrs[k] : null),
+          append: (...ns) => { for (const n of ns) if (n) { el.children.push(n); if (n.id) popEls55[n.id] = n; } },
+          onclick: null
+        };
+        if (id) popEls55[id] = el;
+        return el;
+      };
+      for (const id of ['version', 'language', 'label', 'reset', 'xxyy', 'original', 'modules', 'detail', 'tip', 'site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave']) mkPopEl55('div', id);
+      const popStore55 = {};
+      const popCtx55 = {
+        navigator: { platform, language: 'zh-CN' },
+        chrome: {
+          runtime: { getManifest: () => ({ version: '1.4.1' }) },
+          storage: {
+            local: {
+              get: async keys => { const out = {}; for (const k of keys) if (k in popStore55) out[k] = popStore55[k]; return out; },
+              set: async obj => Object.assign(popStore55, obj)
+            },
+            onChanged: { addListener: () => {} }
+          }
+        },
+        document: { documentElement: mkPopEl55('html', '__docEl'), getElementById: id => popEls55[id] || null, createElement: tag => mkPopEl55(tag) },
+        globalThis: null
+      };
+      popCtx55.globalThis = popCtx55;
+      vm.runInNewContext(readText('prefs.js'), popCtx55);
+      vm.runInNewContext(readText('debot-prefs.js'), popCtx55);
+      vm.runInNewContext(readText('basedbot-prefs.js'), popCtx55);
+      vm.runInNewContext(readText('ave-prefs.js'), popCtx55);
+      vm.runInNewContext(readText('popup.js'), popCtx55);
+      await new Promise(r => setTimeout(r, 20));
+      const tipText = popEls55.tip.textContent;
+      if (platform === 'MacIntel') {
+        assert.ok(tipText.includes('⌥+X') && tipText.includes('⌥+⇧+X'), 'popup.js on MacIntel must show ⌥+X and ⌥+⇧+X');
+        assert.equal(tipText.includes('Alt+X'), false, 'popup.js on MacIntel must not show Alt+X');
+      } else {
+        assert.ok(tipText.includes('Alt+X') && tipText.includes('Alt+Shift+X'), 'popup.js on Win32 must show Alt+X and Alt+Shift+X');
+        assert.equal(tipText.includes('⌥+X'), false, 'popup.js on Win32 must not show ⌥+X');
+      }
+    }
+
+    for (const cssFile of ['sidebar.css', 'debot-sidebar.css', 'basedbot-sidebar.css', 'ave-sidebar.css', 'popup.css']) {
+      const css = readText(cssFile);
+      assert.match(css, /scrollbar-width\s*:\s*thin/i, `${cssFile} must set scrollbar-width: thin`);
+      assert.match(css, /::-webkit-scrollbar\b/, `${cssFile} must define ::-webkit-scrollbar`);
+      assert.match(css, /width\s*:\s*5px/i, `${cssFile} must define 5px scrollbar width`);
+      assert.match(css, /::-webkit-scrollbar-thumb/, `${cssFile} must define ::-webkit-scrollbar-thumb`);
+      assert.match(css, /"Cascadia Mono"\s*,\s*Consolas/, `${cssFile} must include Cascadia Mono & Consolas mono fallback`);
+    }
+    for (const uiCssFile of ['theme.css', 'sidebar.css', 'debot.css', 'debot-sidebar.css', 'basedbot.css', 'basedbot-sidebar.css', 'ave.css', 'ave-sidebar.css', 'popup.css']) {
+      const css = readText(uiCssFile);
+      for (const fontName of ['"Segoe UI Variable Text"', '"Segoe UI"', '"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei UI"', '"Microsoft YaHei"']) {
+        assert.ok(css.includes(fontName), `${uiCssFile} must include cross-platform font ${fontName}`);
+      }
+    }
+    assert.ok(fs.existsSync(path.join(ROOT, '.gitattributes')), '.gitattributes must exist');
+    const gitAttr = readText('.gitattributes');
+    assert.match(gitAttr, /eol=lf/, '.gitattributes must enforce eol=lf');
+  }
+});
+
+// 56. Cross-site sort reset, recent/trending sort cycling, BasedBot/Ave enrichment, and 0%/null display regressions
+await checkAsync('Sort reset on recent/trending, pill cycling, BasedBot BLOB & Ave recent enrich, and 0%/null display across 4 platforms', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const plainClone = v => JSON.parse(JSON.stringify(v));
+
+  const mkNativeTokens = (prefix, makeHref) => ([
+    {
+      addr: `${prefix}Addr1111111111111111111111111111111111`,
+      title: 'N1',
+      href: makeHref(`${prefix}Addr1111111111111111111111111111111111`),
+      mc: '$100K',
+      pct5m: '-5%',
+      pct1h: '+30%',
+      pct24h: '+2%',
+      p5: -5,
+      p1: 30,
+      p24: 2
+    },
+    {
+      addr: `${prefix}Addr2222222222222222222222222222222222`,
+      title: 'N2',
+      href: makeHref(`${prefix}Addr2222222222222222222222222222222222`),
+      mc: '$200K',
+      pct5m: '+25%',
+      pct1h: '-10%',
+      pct24h: '+15%',
+      p5: 25,
+      p1: -10,
+      p24: 15
+    },
+    {
+      addr: `${prefix}Addr3333333333333333333333333333333333`,
+      title: 'N3',
+      href: makeHref(`${prefix}Addr3333333333333333333333333333333333`),
+      mc: '$300K',
+      pct5m: '+5%',
+      pct1h: '+5%',
+      pct24h: '+50%',
+      p5: 5,
+      p1: 5,
+      p24: 50
+    }
+  ]);
+
+  const verifySortResetAndCycle = async ({
+    platform,
+    aside,
+    getCol,
+    tabSel,
+    pillSel,
+    defSel,
+    rowSel,
+    titleSel
+  }) => {
+    const rowTitles = () => aside.querySelectorAll(rowSel).map(r => r.querySelector(titleSel)?.textContent || '');
+    const defBtn = () => aside.querySelector(defSel);
+    const pillBtn = p => aside.querySelector(pillSel(p));
+    const tabBtn = k => aside.querySelector(tabSel(k));
+
+    // Switch from sorted fav (5m desc) -> recent: must reset tokSort to 24h none & preserve native order
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '5m', dir: 'desc' }, `${platform}: pre-switch fav must stay 5m desc`);
+    assert.deepEqual(rowTitles(), ['N2', 'N3', 'N1'], `${platform}: pre-switch fav must render 5m desc order`);
+
+    tabBtn('recent').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '24h', dir: 'none' }, `${platform}: switching fav->recent must reset tokSort`);
+    assert.equal(defBtn()?.getAttribute('aria-pressed'), 'true', `${platform}: recent 默认 button must be aria-pressed="true"`);
+    assert.deepEqual(rowTitles(), ['N1', 'N2', 'N3'], `${platform}: switching fav->recent must preserve native order`);
+
+    // Cycle 5m while on recent: desc -> asc -> none
+    pillBtn('5m').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '5m', dir: 'desc' }, `${platform}: recent 5m 1st click -> desc`);
+    assert.deepEqual(rowTitles(), ['N2', 'N3', 'N1'], `${platform}: recent 5m desc order`);
+
+    pillBtn('5m').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '5m', dir: 'asc' }, `${platform}: recent 5m 2nd click -> asc`);
+    assert.deepEqual(rowTitles(), ['N1', 'N3', 'N2'], `${platform}: recent 5m asc order`);
+
+    pillBtn('5m').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '5m', dir: 'none' }, `${platform}: recent 5m 3rd click -> none`);
+    assert.deepEqual(rowTitles(), ['N1', 'N2', 'N3'], `${platform}: recent 5m none restores native order`);
+
+    // Switch back to fav, sort 5m desc, then switch -> trending: must reset tokSort & render native order
+    tabBtn('fav').click();
+    await tick();
+    pillBtn('5m').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '5m', dir: 'desc' }, `${platform}: fav sorted 5m desc before trending switch`);
+
+    tabBtn('trending').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '24h', dir: 'none' }, `${platform}: switching fav->trending must reset tokSort`);
+    assert.equal(defBtn()?.getAttribute('aria-pressed'), 'true', `${platform}: trending 默认 button must be aria-pressed="true"`);
+    assert.deepEqual(rowTitles(), ['N1', 'N2', 'N3'], `${platform}: switching fav->trending must preserve native order`);
+
+    // Cycle 1h & 24h while on trending: desc -> asc -> none
+    pillBtn('1h').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '1h', dir: 'desc' }, `${platform}: trending 1h 1st click -> desc`);
+    assert.deepEqual(rowTitles(), ['N1', 'N3', 'N2'], `${platform}: trending 1h desc order`);
+
+    pillBtn('24h').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '24h', dir: 'desc' }, `${platform}: trending 24h 1st click -> desc`);
+    assert.deepEqual(rowTitles(), ['N3', 'N2', 'N1'], `${platform}: trending 24h desc order`);
+
+    pillBtn('24h').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '24h', dir: 'asc' }, `${platform}: trending 24h 2nd click -> asc`);
+    assert.deepEqual(rowTitles(), ['N1', 'N2', 'N3'], `${platform}: trending 24h asc order`);
+
+    pillBtn('24h').click();
+    await tick();
+    assert.deepEqual(plainClone(getCol().tokSort), { period: '24h', dir: 'none' }, `${platform}: trending 24h 3rd click -> none`);
+    assert.deepEqual(rowTitles(), ['N1', 'N2', 'N3'], `${platform}: trending 24h none restores native order`);
+  };
+
+  // --- (1a) GMGN (sidebar.js) ---
+  {
+    const gmTokens = mkNativeTokens('Gm56', addr => `/sol/token/${addr}`);
+    const gmItems = gmTokens.map(t => ({
+      kind: 'token', title: t.title, avatar: '', age: '1m', mc: t.mc, value: t.pct24h, pct: t.pct24h,
+      down: false, pctDown: false, href: t.href,
+      pcts: { '5m': t.pct5m, '1h': t.pct1h, '24h': t.pct24h },
+      pctNums: { '5m': t.p5, '1h': t.p1, '24h': t.p24 }
+    }));
+    const runGmgnEnv = async initialCols => {
+      const { ctx, bodyEl, makeEl } = createTestDomEnv({ pathname: '/sol/token/' + gmTokens[0].addr, origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+      const store = { sidebarColsVer: 3, sidebarCols: plainClone(initialCols) };
+      ctx.navigator = { language: 'zh-CN' };
+      ctx.chrome = makeChromeStore(store);
+      ctx.localStorage.setItem('KEY_RECENT_VIEW_TOKENS', JSON.stringify(gmTokens.map(t => ({
+        address: t.addr, chain: 'sol', symbol: t.title, mcp: 100000,
+        price_change_percent5m: t.p5, price_change_percent1h: t.p1, price_change_percent24h: t.p24
+      }))));
+      ctx.sessionStorage.setItem('xxsb_cache_v7', JSON.stringify({
+        'sol:recent': plainClone(gmItems),
+        'sol:trending': plainClone(gmItems),
+        'sol:fav': plainClone(gmItems)
+      }));
+      ctx.fetch = async url => {
+        if (String(url).includes('/defi/quotation/v1/rank/')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              code: 0,
+              data: {
+                rank: gmTokens.map(t => ({
+                  address: t.addr, chain: 'sol', symbol: t.title, market_cap: 100000,
+                  price_change_percent5m: t.p5, price_change_percent1h: t.p1, price_change_percent24h: t.p24
+                }))
+              }
+            })
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+      vm.runInNewContext(readText('prefs.js'), ctx);
+      vm.runInNewContext(readText('sidebar.js'), ctx);
+      const mainEl = makeEl('main', { clientWidth: 1600 });
+      bodyEl.append(mainEl);
+      await ctx.xxPrefs.watch((m, l, p, opts) => ctx.xxSidebarSync(p.sidebar === 'xxyy', l, opts));
+      await tick();
+      return { ctx, store, asides: mainEl.querySelectorAll('aside[data-xxsb]') };
+    };
+
+    const gmTitles = a => a.querySelectorAll('a[data-xxsb-kind="token"]').map(r => r.querySelector('[data-xxsb-part="title"]')?.textContent || '');
+    const gmEnv1 = await runGmgnEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } },
+      { id: 'c2', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.equal(gmEnv1.asides.length, 2);
+    assert.deepEqual(plainClone(gmEnv1.store.sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'GMGN cold-open recent resets stale tokSort');
+    assert.equal(gmEnv1.asides[0].querySelector('[data-xxsb-sort-reset]')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(gmTitles(gmEnv1.asides[0]), ['N1', 'N2', 'N3'], 'GMGN cold-open recent preserves native order');
+
+    const gmEnv2 = await runGmgnEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.deepEqual(plainClone(gmEnv2.store.sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'GMGN cold-open trending resets stale tokSort');
+    assert.equal(gmEnv2.asides[0].querySelector('[data-xxsb-sort-reset]')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(gmTitles(gmEnv2.asides[0]), ['N1', 'N2', 'N3'], 'GMGN cold-open trending preserves native order');
+
+    const { ctx, store, asides } = gmEnv1;
+    await verifySortResetAndCycle({
+      platform: 'GMGN',
+      aside: asides[1],
+      getCol: () => store.sidebarCols[1],
+      tabSel: k => `[data-xxsb-key="${k}"]`,
+      pillSel: p => `[data-xxsb-sort-period="${p}"]`,
+      defSel: '[data-xxsb-sort-reset]',
+      rowSel: 'a[data-xxsb-kind="token"]',
+      titleSel: '[data-xxsb-part="title"]'
+    });
+
+    // GMGN 0% and null display check
+    const gh = ctx.xxSidebarHelpers;
+    assert.equal(gh.formatSignedPct(0), '0%', 'GMGN formatSignedPct(0) must return "0%"');
+    assert.deepEqual(
+      { text: gh.resolveTokenDisplayPct({ pctNums: { '24h': 0 }, pcts: { '24h': '0%' } }, '24h').text, missing: gh.resolveTokenDisplayPct({ pctNums: { '24h': 0 }, pcts: { '24h': '0%' } }, '24h').missing },
+      { text: '0%', missing: false },
+      'GMGN numeric 0 resolves to 0% (missing: false)'
+    );
+    assert.equal(gh.resolveTokenDisplayPct({ pctNums: { '24h': null }, pcts: {} }, '24h').missing, true, 'GMGN null resolves to missing: true');
+
+    const zeroNullItems = [
+      { kind: 'token', title: 'Z0', avatar: '', age: '1m', mc: '$100K', value: '', pct: '', down: false, pctDown: false, href: '/sol/token/GmZero111111111111111111111111111111', pcts: { '24h': '0%' }, pctNums: { '24h': 0 } },
+      { kind: 'token', title: 'ZN', avatar: '', age: '1m', mc: '$200K', value: '', pct: '', down: false, pctDown: false, href: '/sol/token/GmNull111111111111111111111111111111', pcts: {}, pctNums: {} }
+    ];
+    gh.saveCache('sol', 'fav', zeroNullItems);
+    asides[1].querySelector('[data-xxsb-key="fav"]').click();
+    await tick();
+    const gmZeroRow = asides[1].querySelectorAll('a[data-xxsb-kind="token"]').find(r => r.querySelector('[data-xxsb-part="title"]')?.textContent === 'Z0');
+    const gmNullRow = asides[1].querySelectorAll('a[data-xxsb-kind="token"]').find(r => r.querySelector('[data-xxsb-part="title"]')?.textContent === 'ZN');
+    const gmZeroBadge = gmZeroRow?.querySelector('[data-xxsb-pct="true"]');
+    const gmNullBadge = gmNullRow?.querySelector('[data-xxsb-pct="true"]');
+    assert.equal(gmZeroBadge?.textContent, '0%', 'GMGN DOM renders numeric 0 as "0%"');
+    assert.equal(gmZeroBadge?.getAttribute('data-missing'), null, 'GMGN DOM 0% must not have data-missing="true"');
+    assert.equal(gmNullBadge?.textContent, '--', 'GMGN DOM renders null/missing as "--"');
+    assert.equal(gmNullBadge?.getAttribute('data-missing'), 'true', 'GMGN DOM null/missing sets data-missing="true"');
+  }
+
+  // --- (1b) DeBot (debot-sidebar.js) ---
+  {
+    const dbTokens = mkNativeTokens('Db56', addr => `/token/solana/100001_${addr}`);
+    const dbItems = dbTokens.map(t => ({
+      kind: 'token', chain: 'solana', address: t.addr, title: t.title, avatar: '', age: '1m', mc: t.mc,
+      value: t.pct24h, pct: t.pct24h, pct5m: t.pct5m, pct1h: t.pct1h, pct24h: t.pct24h,
+      pct5mNum: t.p5, pct1hNum: t.p1, pct24hNum: t.p24,
+      pcts: { '5m': t.pct5m, '1h': t.pct1h, '24h': t.pct24h },
+      pctNums: { '5m': t.p5, '1h': t.p1, '24h': t.p24 },
+      down: false, pctDown: false, href: t.href
+    }));
+    const runDebotEnv = async initialCols => {
+      const { ctx, bodyEl, makeEl } = createTestDomEnv({
+        pathname: `/token/solana/100001_${dbTokens[0].addr}`,
+        origin: 'https://debot.ai',
+        hostname: 'debot.ai'
+      });
+      const store = { debot_sidebarColsVer: 1, debot_sidebarCols: plainClone(initialCols) };
+      ctx.navigator = { language: 'zh-CN' };
+      ctx.chrome = makeChromeStore(store);
+      ctx.localStorage.setItem('history_bar', JSON.stringify(dbTokens.map(t => ({
+        chain: 'solana', address: t.addr, symbol: t.title, mc: 100000, price_change_24h: t.p24
+      }))));
+      const dbMetricsMap = {};
+      for (const t of dbTokens) {
+        dbMetricsMap['solana:' + t.addr] = {
+          ts: Date.now(), mc: t.mc, mcNum: 100000,
+          pct5m: t.pct5m, pct5mNum: t.p5, pct1h: t.pct1h, pct1hNum: t.p1, pct24h: t.pct24h, pct24hNum: t.p24
+        };
+      }
+      ctx.sessionStorage.setItem('xxdb_tok_metrics_v1', JSON.stringify(dbMetricsMap));
+      ctx.sessionStorage.setItem('xxdb_sb_cache_v2', JSON.stringify({
+        'solana:recent': plainClone(dbItems),
+        'solana:trending': plainClone(dbItems),
+        'solana:fav': plainClone(dbItems)
+      }));
+      ctx.fetch = async url => {
+        if (String(url).includes('/hot_token')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              code: 0,
+              data: dbTokens.map(t => ({
+                chain: 'solana', address: t.addr, symbol: t.title,
+                market_info: { mkt_cap: 100000, percent_5m: t.p5 / 100, percent_1h: t.p1 / 100, percent_24h: t.p24 / 100 }
+              }))
+            })
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+      const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, makeEl('div', {}));
+      bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+      vm.runInNewContext(readText('debot-prefs.js'), ctx);
+      vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+      await ctx.xxDebotPrefs.watch((m, l, p, opts) => ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, opts));
+      await tick();
+      return { ctx, store, asides: rowHost.querySelectorAll('aside[data-xxdb-sb]') };
+    };
+
+    const dbTitles = a => a.querySelectorAll('a[data-xxdb-sb-kind="token"]').map(r => r.querySelector('[data-xxdb-sb-part="title"]')?.textContent || '');
+    const dbEnv1 = await runDebotEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } },
+      { id: 'c2', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.equal(dbEnv1.asides.length, 2);
+    assert.deepEqual(plainClone(dbEnv1.store.debot_sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'DeBot cold-open recent resets stale tokSort');
+    assert.equal(dbEnv1.asides[0].querySelector('[data-xxdb-sort-reset="true"]')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(dbTitles(dbEnv1.asides[0]), ['N1', 'N2', 'N3'], 'DeBot cold-open recent preserves native order');
+
+    const dbEnv2 = await runDebotEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.deepEqual(plainClone(dbEnv2.store.debot_sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'DeBot cold-open trending resets stale tokSort');
+    assert.equal(dbEnv2.asides[0].querySelector('[data-xxdb-sort-reset="true"]')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(dbTitles(dbEnv2.asides[0]), ['N1', 'N2', 'N3'], 'DeBot cold-open trending preserves native order');
+
+    const { ctx, store, asides } = dbEnv1;
+    await verifySortResetAndCycle({
+      platform: 'DeBot',
+      aside: asides[1],
+      getCol: () => store.debot_sidebarCols[1],
+      tabSel: k => `[data-xxdb-sb-key="${k}"]`,
+      pillSel: p => `[data-xxdb-sort-period="${p}"]`,
+      defSel: '[data-xxdb-sort-reset="true"]',
+      rowSel: 'a[data-xxdb-sb-kind="token"]',
+      titleSel: '[data-xxdb-sb-part="title"]'
+    });
+
+    // DeBot 0% and null display check
+    const dh = ctx.xxDebotSidebarHelpers;
+    const dbZero = dh.resolveTokenDisplayPct({ pct24h: 0 }, '24h');
+    assert.equal(dbZero.text, '0%', 'DeBot numeric 0 resolves to "0%"');
+    assert.equal(dbZero.missing, false, 'DeBot numeric 0 has missing: false');
+    const dbNull = dh.resolveTokenDisplayPct({ pct24h: null }, '24h');
+    assert.equal(dbNull.missing, true, 'DeBot null resolves to missing: true');
+
+    dh.saveCache('solana', 'fav', [
+      { kind: 'token', chain: 'solana', address: 'DbZero111', title: 'Z0', mc: '$100K', pct24h: 0, pct24hNum: 0, href: '/token/solana/100001_DbZero111' },
+      { kind: 'token', chain: 'solana', address: 'DbNull111', title: 'ZN', mc: '$200K', pct24h: null, href: '/token/solana/100001_DbNull111' }
+    ]);
+    asides[1].querySelector('[data-xxdb-sb-key="fav"]').click();
+    await tick();
+    const dbZeroRow = asides[1].querySelectorAll('a[data-xxdb-sb-kind="token"]').find(r => r.querySelector('[data-xxdb-sb-part="title"]')?.textContent === 'Z0');
+    assert.equal(dbZeroRow?.querySelector('[data-xxdb-sb-part="pct"]')?.textContent, '0%', 'DeBot DOM renders numeric 0 as "0%"');
+  }
+
+  // --- (1c) & (2) BasedBot (basedbot-sidebar.js) ---
+  {
+    const bbTokens = mkNativeTokens('Bb56', addr => `/token/solana/${addr}`);
+    const bbItems = bbTokens.map(t => ({
+      kind: 'token', id: 'solana:' + t.addr, chain: 'solana', addr: t.addr, title: t.title, href: t.href,
+      avatar: 'https://basedbot.app/a.png', mc: t.mc,
+      pct5m: t.pct5m, pct1h: t.pct1h, pct24h: t.pct24h, pct: t.pct24h,
+      down: false, tsMs: 0, age: ''
+    }));
+    const runBasedbotEnv = async initialCols => {
+      const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+        pathname: '/token/solana/' + bbTokens[0].addr,
+        origin: 'https://basedbot.app',
+        hostname: 'basedbot.app'
+      });
+      doc.createElementNS = (_ns, tag) => makeEl(tag);
+      const store = { basedbot_sidebarColsVer: 1, basedbot_sidebarCols: plainClone(initialCols) };
+      ctx.navigator = { language: 'zh-CN' };
+      ctx.chrome = makeChromeStore(store);
+      ctx.localStorage.setItem('xxyy_basedbot_recent_v1', JSON.stringify(bbItems.map((it, i) => ({ ...it, tsMs: 3000 - i }))));
+      ctx.sessionStorage.setItem('xxyy_basedbot_sb_cache_v1', JSON.stringify({
+        'solana:recent': plainClone(bbItems),
+        'solana:trending': plainClone(bbItems),
+        'solana:fav': plainClone(bbItems)
+      }));
+
+      const bbFetchUrls = [];
+      let bbTrendingEmptyOnce = false;
+      ctx.fetch = async (url, init = {}) => {
+        const u = String(url);
+        bbFetchUrls.push({ url: u, method: init?.method || 'GET', body: init?.body ? String(init.body) : '' });
+        if (u.includes('/api/tokens') && (!init?.method || init.method === 'GET')) {
+          if (bbTrendingEmptyOnce && u.includes('tab=top')) {
+            return { ok: true, status: 200, json: async () => ({ data: [] }) };
+          }
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              data: bbTokens.map(t => ({
+                chain: 'solana', address: t.addr, symbol: t.title, market_cap_usd: 100000,
+                priceChange5m: t.p5, priceChange1h: t.p1, priceChange24h: t.p24
+              }))
+            })
+          };
+        }
+        if (u.includes('/api/tokens') && init?.method === 'POST') {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              data: [{ chain: 'solana', address: 'SoBlob56', symbol: 'BLOB', market_cap_usd: 450000, logo: 'https://basedbot.app/blob.png', price_change_24h: 33.4 }]
+            })
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+
+      const host = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1 w-full', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+      bodyEl.append(makeEl('main', { clientWidth: 1600 }, host));
+      vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+      vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+      doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+      await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+      await tick(30);
+      return {
+        ctx, store, bbFetchUrls,
+        setTrendingEmptyOnce: v => { bbTrendingEmptyOnce = v; },
+        asides: host.querySelectorAll('aside[data-xxbb-sb]')
+      };
+    };
+
+    const bbTitles = a => a.querySelectorAll('a[data-xxbb-sb-kind="token"]').map(r => r.querySelector('[data-xxbb-sb-part="title"]')?.textContent || '');
+    const bbEnv1 = await runBasedbotEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } },
+      { id: 'c2', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.equal(bbEnv1.asides.length, 2);
+    assert.deepEqual(plainClone(bbEnv1.store.basedbot_sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'BasedBot cold-open recent resets stale tokSort');
+    assert.equal(bbEnv1.asides[0].querySelector('[data-sort-default="true"]')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(bbTitles(bbEnv1.asides[0]), ['N1', 'N2', 'N3'], 'BasedBot cold-open recent preserves native order');
+
+    const bbEnv2 = await runBasedbotEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.deepEqual(plainClone(bbEnv2.store.basedbot_sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'BasedBot cold-open trending resets stale tokSort');
+    assert.equal(bbEnv2.asides[0].querySelector('[data-sort-default="true"]')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(bbTitles(bbEnv2.asides[0]), ['N1', 'N2', 'N3'], 'BasedBot cold-open trending preserves native order');
+
+    const { ctx, store, asides, bbFetchUrls, setTrendingEmptyOnce } = bbEnv1;
+    await verifySortResetAndCycle({
+      platform: 'BasedBot',
+      aside: asides[1],
+      getCol: () => store.basedbot_sidebarCols[1],
+      tabSel: k => `[data-xxbb-sb-key="${k}"]`,
+      pillSel: p => `[data-xxbb-sort-period="${p}"]`,
+      defSel: '[data-sort-default="true"]',
+      rowSel: 'a[data-xxbb-sb-kind="token"]',
+      titleSel: '[data-xxbb-sb-part="title"]'
+    });
+
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    // (2a) fetchBasedbotTrendingApi requests tab=top before tab=trending & preserves API order
+    bbFetchUrls.length = 0;
+    const trendRes1 = await bh.fetchBasedbotTrendingApi('solana', '1h', 1);
+    assert.equal(trendRes1.ok, true);
+    assert.deepEqual(Array.from(trendRes1.items, x => x.title), ['N1', 'N2', 'N3'], 'fetchBasedbotTrendingApi preserves exact API order');
+    assert.ok(bbFetchUrls[0]?.url.includes('tab=top') && bbFetchUrls[0]?.url.includes('timeframe=1h'), 'fetchBasedbotTrendingApi requests tab=top & timeframe=1h first');
+
+    bbFetchUrls.length = 0;
+    setTrendingEmptyOnce(true);
+    const trendRes2 = await bh.fetchBasedbotTrendingApi('solana', '1h', 1);
+    setTrendingEmptyOnce(false);
+    assert.equal(trendRes2.ok, true);
+    assert.equal(bbFetchUrls.length >= 2, true, 'fetchBasedbotTrendingApi falls back to tab=trending when tab=top is empty');
+    assert.ok(bbFetchUrls[0].url.includes('tab=top') && bbFetchUrls[1].url.includes('tab=trending'), 'fetchBasedbotTrendingApi requests tab=top before tab=trending');
+
+    // (2b) parseBasedbotTokensPayload maps price_change_24h into pct5m/pct1h/pct24h by timeframe
+    const tfPayload = { data: [{ chain: 'solana', address: 'SoTf56', symbol: 'TF56', market_cap_usd: 150000, price_change_24h: 12.5 }] };
+    const tf5m = bh.parseBasedbotTokensPayload(tfPayload, 'solana', '5m');
+    assert.equal(tf5m[0].pct5m, '+12.5%');
+    assert.equal(tf5m[0].pct24h, '');
+    const tf1h = bh.parseBasedbotTokensPayload(tfPayload, 'solana', '1h');
+    assert.equal(tf1h[0].pct1h, '+12.5%');
+    assert.equal(tf1h[0].pct24h, '');
+    const tf24h = bh.parseBasedbotTokensPayload(tfPayload, 'solana', '24h');
+    assert.equal(tf24h[0].pct24h, '+12.5%');
+    assert.equal(tf24h[0].pct, '+12.5%');
+
+    // (2c) BLOB bug reproduction: tsnap item with mc/avatar/title but no pct24h/pct is enriched by enrichTokensPostApi & updates DOM % without reordering
+    bh.ingestBasedbotTokenMeta({
+      data: { SoOther56: { chain: 'solana', symbol: 'OTHER', logo: 'https://basedbot.app/other.png', market_cap_usd: 120000, price_change_24h: 10 } }
+    }, 'solana');
+    const blobRecentList = [
+      { kind: 'token', id: 'solana:SoOther56', chain: 'solana', addr: 'SoOther56', title: 'OTHER', href: '/token/solana/SoOther56', avatar: 'https://basedbot.app/other.png', mc: '$120K', pct5m: '', pct1h: '', pct24h: '+10%', pct: '+10%', down: false, tsMs: 2000 },
+      { kind: 'token', id: 'solana:SoBlob56', chain: 'solana', addr: 'SoBlob56', title: 'BLOB', href: '/token/solana/SoBlob56', avatar: 'https://basedbot.app/blob.png', mc: '$450K', pct5m: '', pct1h: '', pct24h: '', pct: '', down: false, tsMs: 1000 }
+    ];
+    bbFetchUrls.length = 0;
+    const enrichedBlobList = await bh.enrichTokensPostApi(blobRecentList, '24h');
+    const postReq = bbFetchUrls.find(r => r.method === 'POST' && r.url.includes('/api/tokens'));
+    assert.ok(postReq && postReq.body.includes('SoBlob56') && !postReq.body.includes('SoOther56'), 'enrichTokensPostApi must fetch BLOB lacking pct24h even when mc/avatar/title exist');
+    assert.deepEqual(Array.from(enrichedBlobList, x => x.title), ['OTHER', 'BLOB'], 'enrichTokensPostApi must not reorder list');
+    assert.equal(enrichedBlobList[1].pct24h, '+33.4%');
+
+    const blobEnv = createTestDomEnv({ pathname: '/pulse/solana', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    blobEnv.doc.createElementNS = (_ns, tag) => blobEnv.makeEl(tag);
+    const blobStore = {
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    };
+    blobEnv.ctx.navigator = { language: 'zh-CN' };
+    blobEnv.ctx.chrome = makeChromeStore(blobStore);
+    blobEnv.ctx.localStorage.setItem('basedbot_recently_viewed', JSON.stringify([
+      { address: 'SoOther56', chain: -1, viewedAt: 2000 },
+      { address: 'SoBlob56', chain: -1, viewedAt: 1000 }
+    ]));
+    blobEnv.ctx.localStorage.setItem('tsnap:v1:-1:SoOther56', JSON.stringify({ d: { symbol: 'OTHER', market_cap_usd: 120000, logo: 'https://basedbot.app/other.png', price_change_24h: 10 } }));
+    blobEnv.ctx.localStorage.setItem('tsnap:v1:-1:SoBlob56', JSON.stringify({ d: { symbol: 'BLOB', market_cap_usd: 450000, logo: 'https://basedbot.app/blob.png' } }));
+    blobEnv.ctx.fetch = async (url, init = {}) => {
+      if (String(url).includes('/api/tokens') && init?.method === 'POST') {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            data: [{ chain: 'solana', address: 'SoBlob56', symbol: 'BLOB', market_cap_usd: 450000, logo: 'https://basedbot.app/blob.png', price_change_24h: 33.4 }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const blobHost = blobEnv.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1 w-full', clientWidth: 1600 }, blobEnv.makeEl('div', { className: 'flex-1 min-w-0' }));
+    blobEnv.bodyEl.append(blobEnv.makeEl('main', { clientWidth: 1600 }, blobHost));
+    vm.runInNewContext(readText('basedbot-prefs.js'), blobEnv.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), blobEnv.ctx);
+    blobEnv.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await blobEnv.ctx.xxBasedbotPrefs.watch((m, l, p, opts) => blobEnv.ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+    const bbRecRows = blobHost.querySelectorAll('aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"]');
+    assert.deepEqual(bbRecRows.map(r => r.querySelector('[data-xxbb-sb-part="title"]')?.textContent), ['OTHER', 'BLOB'], 'BasedBot recent DOM preserves order after BLOB enrich');
+    assert.equal(bbRecRows[1].querySelector('[data-xxbb-sb-part="pct"]')?.textContent, '+33.4%', 'BasedBot recent DOM updates BLOB % after enrich');
+
+    // BasedBot 0% and null display check
+    const bbZero = bh.resolveTokenDisplayPct({ pct24h: 0 }, '24h');
+    assert.deepEqual({ text: bbZero.text, missing: bbZero.missing }, { text: '0%', missing: false }, 'BasedBot numeric 0 resolves to 0% (missing: false)');
+    assert.equal(bh.resolveTokenDisplayPct({ pct24h: null }, '24h').missing, true, 'BasedBot null resolves to missing: true');
+    bh.saveCache('solana', 'fav', [
+      { kind: 'token', id: 'solana:BbZero1', chain: 'solana', addr: 'BbZero1', title: 'Z0', href: '/token/solana/BbZero1', mc: '$100K', pct24h: 0, pct: 0 },
+      { kind: 'token', id: 'solana:BbNull1', chain: 'solana', addr: 'BbNull1', title: 'ZN', href: '/token/solana/BbNull1', mc: '$200K', pct24h: null, pct: null }
+    ]);
+    asides[1].querySelector('[data-xxbb-sb-key="fav"]').click();
+    await tick();
+    const bbZeroRow = asides[1].querySelectorAll('a[data-xxbb-sb-kind="token"]').find(r => r.querySelector('[data-xxbb-sb-part="title"]')?.textContent === 'Z0');
+    const bbNullRow = asides[1].querySelectorAll('a[data-xxbb-sb-kind="token"]').find(r => r.querySelector('[data-xxbb-sb-part="title"]')?.textContent === 'ZN');
+    assert.equal(bbZeroRow?.querySelector('[data-xxbb-sb-part="pct"]')?.textContent, '0%', 'BasedBot DOM renders numeric 0 as "0%"');
+    assert.equal(bbZeroRow?.querySelector('[data-xxbb-sb-part="pct"]')?.getAttribute('data-missing'), 'false');
+    assert.equal(bbNullRow?.querySelector('[data-xxbb-sb-part="pct"]')?.textContent, '--', 'BasedBot DOM renders null as "--"');
+    assert.equal(bbNullRow?.querySelector('[data-xxbb-sb-part="pct"]')?.getAttribute('data-missing'), 'true');
+  }
+
+  // --- (1d), (3), & (4) Ave.ai (ave-sidebar.js) ---
+  {
+    const avTokens = mkNativeTokens('Av56', addr => `/token/${addr}-solana`);
+    const avItems = avTokens.map((t, i) => ({
+      kind: 'token', title: t.title, symbol: t.title, address: t.addr, chain: 'solana', href: t.href,
+      avatar: 'https://www.iconaves.com/a.png', mc: t.mc,
+      pct: t.pct24h, pct5m: t.pct5m, pct1h: t.pct1h, pct24h: t.pct24h,
+      pcts: { '5m': t.pct5m, '1h': t.pct1h, '24h': t.pct24h },
+      value: t.pct24h, down: false, ts: 3000 - i, age: ''
+    }));
+    const runAveEnv = async initialCols => {
+      const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+        pathname: '/markets',
+        search: '?chain=solana',
+        origin: 'https://ave.ai',
+        hostname: 'ave.ai'
+      });
+      doc.createElementNS = (_ns, tag) => makeEl(tag);
+      const store = { ave_sidebarColsVer: 1, ave_sidebarCols: plainClone(initialCols) };
+      ctx.navigator = { language: 'zh-CN' };
+      ctx.chrome = makeChromeStore(store);
+      ctx.localStorage.setItem('xxyy_ave_recent_v1', JSON.stringify(avItems));
+      ctx.sessionStorage.setItem('xxyy_ave_sb_cache_v1', JSON.stringify({
+        'solana:recent': plainClone(avItems),
+        'solana:trending': plainClone(avItems),
+        'solana:fav': plainClone(avItems)
+      }));
+      ctx.fetch = async url => {
+        const u = String(url);
+        if (u.includes('/v1api/v4/tokens/treasure/list') || u.includes('/v2api/token/v1/hot')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              status: 1,
+              data: {
+                list: avTokens.map(t => ({
+                  symbol: t.title, token: t.addr, chain: 'solana', market_cap: 100000,
+                  price_change_5m: t.p5, price_change_1h: t.p1, price_change_24h: t.p24
+                }))
+              }
+            })
+          };
+        }
+        if (u.includes('/v2api/token_info/v1/token/detail')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              status: 1,
+              msg: 'SUCCESS',
+              data: {
+                token: { symbol: 'BNEW', token: 'SoAveEnrichB', chain: 'solana', market_cap: 650000, price_change: 17.5 },
+                pairs: [{ volume_u_24h: 1000, price_change_5m: 1.1, price_change_1h: 4.2, price_change_24h: 17.5 }]
+              }
+            })
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+      const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+      bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+      vm.runInNewContext(readText('ave-prefs.js'), ctx);
+      vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+      doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+      await ctx.xxAvePrefs.watch((m, l, p, opts) => ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, opts));
+      await tick(30);
+      return { ctx, store, asides: avHost.querySelectorAll('aside[data-xxav-sb]') };
+    };
+
+    const avTitles = a => a.querySelectorAll('a[data-xxav-sb-kind="token"]').map(r => r.querySelector('[data-xxav-sb-part="title"]')?.textContent || '');
+    const avEnv1 = await runAveEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } },
+      { id: 'c2', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.equal(avEnv1.asides.length, 2);
+    assert.deepEqual(plainClone(avEnv1.store.ave_sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'Ave.ai cold-open recent resets stale tokSort');
+    assert.equal(avEnv1.asides[0].querySelector('.xxav-sb-sort-def')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(avTitles(avEnv1.asides[0]), ['N1', 'N2', 'N3'], 'Ave.ai cold-open recent preserves native order');
+
+    const avEnv2 = await runAveEnv([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+    ]);
+    assert.deepEqual(plainClone(avEnv2.store.ave_sidebarCols[0].tokSort), { period: '24h', dir: 'none' }, 'Ave.ai cold-open trending resets stale tokSort');
+    assert.equal(avEnv2.asides[0].querySelector('.xxav-sb-sort-def')?.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(avTitles(avEnv2.asides[0]), ['N1', 'N2', 'N3'], 'Ave.ai cold-open trending preserves native order');
+
+    const { ctx, store, asides } = avEnv1;
+    await verifySortResetAndCycle({
+      platform: 'Ave.ai',
+      aside: asides[1],
+      getCol: () => store.ave_sidebarCols[1],
+      tabSel: k => `[data-xxav-sb-key="${k}"]`,
+      pillSel: p => `[data-sort-period="${p}"]`,
+      defSel: '.xxav-sb-sort-def',
+      rowSel: 'a[data-xxav-sb-kind="token"]',
+      titleSel: '[data-xxav-sb-part="title"]'
+    });
+
+    const ah = ctx.xxAveSidebarHelpers;
+
+    // (3a) rememberTokenMeta preserves cached pct24h/mc/title when called with '' fields & enrichAveRecentTokensApi enriches without reordering
+    ah.rememberTokenMeta({
+      address: 'SoAveEnrichA', chain: 'solana', href: '/token/SoAveEnrichA-solana',
+      title: 'AVECACHE', mc: '$550K', pct5m: '+1.2%', pct1h: '+8.4%', pct24h: '+24.5%', pct: '+24.5%'
+    });
+    ah.rememberTokenMeta({
+      address: 'SoAveEnrichA', chain: 'solana', href: '/token/SoAveEnrichA-solana',
+      title: '', mc: '', pct5m: '', pct1h: '', pct24h: '', pct: ''
+    });
+    const restoredA = ah.applyRememberedTokenMeta({
+      address: 'SoAveEnrichA', chain: 'solana', href: '/token/SoAveEnrichA-solana',
+      title: '', mc: '', pct5m: '', pct1h: '', pct24h: '', pct: ''
+    });
+    assert.equal(restoredA.title, 'AVECACHE', 'rememberTokenMeta must preserve title across empty updates');
+    assert.equal(restoredA.mc, '$550K', 'rememberTokenMeta must preserve mc across empty updates');
+    assert.equal(restoredA.pct24h, '+24.5%', 'rememberTokenMeta must preserve pct24h across empty updates');
+
+    const aveRecEnrich = await ah.enrichAveRecentTokensApi([
+      { kind: 'token', address: 'SoAveEnrichA', chain: 'solana', href: '/token/SoAveEnrichA-solana', title: '', mc: '', pct24h: '', pct: '' },
+      { kind: 'token', address: 'SoAveEnrichB', chain: 'solana', href: '/token/SoAveEnrichB-solana', title: 'BNEW', mc: '', pct24h: '', pct: '' }
+    ]);
+    assert.equal(aveRecEnrich.ok, true);
+    assert.deepEqual(Array.from(aveRecEnrich.items, x => x.address), ['SoAveEnrichA', 'SoAveEnrichB'], 'enrichAveRecentTokensApi must preserve item order');
+    assert.equal(aveRecEnrich.items[0].pct24h, '+24.5%');
+    assert.equal(aveRecEnrich.items[1].pct24h, '+17.5%');
+
+    // Ave.ai 0% and null display check
+    const avZero = ah.resolveTokenDisplayPct({ pct24h: 0 }, '24h');
+    assert.deepEqual({ text: avZero.text, missing: avZero.missing }, { text: '0%', missing: false }, 'Ave.ai numeric 0 resolves to 0% (missing: false)');
+    assert.equal(ah.resolveTokenDisplayPct({ pct24h: null }, '24h').missing, true, 'Ave.ai null resolves to missing: true');
+    ah.saveCache('solana', 'fav', [
+      { kind: 'token', address: 'AvZero1', chain: 'solana', title: 'Z0', href: '/token/AvZero1-solana', mc: '$100K', pct24h: 0, pct: 0 },
+      { kind: 'token', address: 'AvNull1', chain: 'solana', title: 'ZN', href: '/token/AvNull1-solana', mc: '$200K', pct24h: null, pct: null }
+    ]);
+    asides[1].querySelector('[data-xxav-sb-key="fav"]').click();
+    await tick();
+    const avZeroRow = asides[1].querySelectorAll('a[data-xxav-sb-kind="token"]').find(r => r.querySelector('[data-xxav-sb-part="title"]')?.textContent === 'Z0');
+    const avNullRow = asides[1].querySelectorAll('a[data-xxav-sb-kind="token"]').find(r => r.querySelector('[data-xxav-sb-part="title"]')?.textContent === 'ZN');
+    assert.equal(avZeroRow?.querySelector('[data-xxav-sb-part="pct"]')?.textContent, '0%', 'Ave.ai DOM renders numeric 0 as "0%"');
+    assert.equal(avZeroRow?.querySelector('[data-xxav-sb-part="pct"]')?.getAttribute('data-missing'), 'false');
+    assert.equal(avNullRow?.querySelector('[data-xxav-sb-part="pct"]')?.textContent, '--', 'Ave.ai DOM renders null as "--"');
+    assert.equal(avNullRow?.querySelector('[data-xxav-sb-part="pct"]')?.getAttribute('data-missing'), 'true');
+  }
+});
+
+// 57. Deep audit fixes: BasedBot tap isolation, timeframe race guard, native discover_panel_timeframe, Ave real token_info detail & p24h priority
+await checkAsync('Audit fixes: BasedBot tap guard/race/discover_panel_timeframe & Ave token_info detail + p24h priority', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const plainClone = v => JSON.parse(JSON.stringify(v));
+
+  // (1) BasedBot tap guard (tab=top vs tab=trending/surge/POST), timeframe race guard, discover_panel_timeframe
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/base',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.localStorage.setItem('discover_panel_timeframe', '"1h"');
+    const store = {
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } },
+        { id: 'c2', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '5m', dir: 'desc' } }
+      ]
+    };
+    ctx.chrome = makeChromeStore(store);
+
+    let resolveSlow24 = null;
+    ctx.fetch = async url => {
+      const u = String(url);
+      if (u.includes('/api/tokens') && u.includes('timeframe=1h')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            data: [{ chain: 'base', address: '0xInit1h', symbol: 'INIT1H', market_cap_usd: 500000, price_change_24h: 11.5 }]
+          })
+        };
+      }
+      if (u.includes('/api/tokens') && u.includes('timeframe=24h')) {
+        return await new Promise(resolve => {
+          resolveSlow24 = () => resolve({
+            ok: true, status: 200,
+            json: async () => ({
+              data: [{ chain: 'base', address: '0xSlow24', symbol: 'SLOW24', market_cap_usd: 750000, price_change_24h: 99 }]
+            })
+          });
+        });
+      }
+      if (u.includes('/api/tokens') && u.includes('timeframe=5m')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            data: [{ chain: 'base', address: '0xFast5m', symbol: 'FAST5M', market_cap_usd: 300000, price_change_24h: 4.5 }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const host = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1 w-full', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1600 }, host));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    // Cold-open discover_panel_timeframe="1h" on trending, recent stays 24h
+    assert.deepEqual(plainClone(store.basedbot_sidebarCols[0].tokSort), { period: '1h', dir: 'none' }, 'BasedBot trending resets to discover_panel_timeframe="1h"');
+    assert.deepEqual(plainClone(store.basedbot_sidebarCols[1].tokSort), { period: '24h', dir: 'none' }, 'BasedBot recent resets to 24h regardless of discover_panel_timeframe');
+
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    const trAside = host.querySelectorAll('aside[data-xxbb-sb]')[0];
+    const recAside = host.querySelectorAll('aside[data-xxbb-sb]')[1];
+    const titles = a => a.querySelectorAll('a[data-xxbb-sb-kind="token"]').map(r => r.querySelector('[data-xxbb-sb-part="title"]')?.textContent || '');
+
+    // Seed recent item missing mc, then test POST batch enrichment without overwriting trending list
+    bh.saveCache('base', 'recent', [
+      { kind: 'token', id: 'base:0xbatchpost', chain: 'base', addr: '0xBatchPost', title: 'BPOST', href: '/token/base/0xBatchPost', mc: '', pct5m: '', pct1h: '', pct24h: '+8%', pct: '+8%' }
+    ]);
+    recAside.querySelector('[data-xxbb-sb-key="recent"]').click();
+    await tick();
+
+    // Switch trending period to 24h (starts slow fetch), then quickly switch to 5m before slow 24h resolves
+    trAside.querySelector('[data-xxbb-sort-period="24h"]').click();
+    await tick(10);
+    assert.ok(resolveSlow24, 'Slow 24h trending request must be in-flight');
+    trAside.querySelector('[data-xxbb-sort-period="5m"]').click();
+    await tick(25);
+    assert.deepEqual(titles(trAside), ['FAST5M'], '5m trending list must render');
+    resolveSlow24();
+    await tick(25);
+    assert.deepEqual(titles(trAside), ['FAST5M'], 'Stale 24h response must NOT overwrite active 5m trending list');
+
+    // Switch trending to 24h for tap tests
+    bh.saveCache('base', 'trending', [
+      { kind: 'token', id: 'base:0xinit1h', chain: 'base', addr: '0xInit1h', title: 'KEEPME', href: '/token/base/0xInit1h', mc: '$500K', pct5m: '', pct1h: '', pct24h: '+5%', pct: '+5%' }
+    ]);
+    // Set column sort to 24h without clearing KEEPME
+    await ctx.xxBasedbotPrefs.setCols([
+      { ...plainClone(store.basedbot_sidebarCols[0]), tokSort: { period: '24h', dir: 'none' } },
+      plainClone(store.basedbot_sidebarCols[1])
+    ]);
+    await tick(10);
+
+    // Non-top tabs & untagged POST batches must NOT replace trending cache/list
+    for (const badSearch of ['?chain=8453&timeframe=24h&tab=trending', '?chain=8453&timeframe=24h&tab=surge', '']) {
+      bh.handleBasedbotTapMessage({
+        __xxbbTap: 1, v: 1, status: 200, path: '/api/tokens', search: badSearch,
+        body: { data: [{ chain: 8453, address: '0xBatchPost', symbol: 'BPOST', market_cap_usd: 990000, price_change_24h: 15 }] }
+      }, null, 'https://basedbot.app');
+      assert.deepEqual(Array.from(bh.getCache('base', 'trending'), x => x.title), ['KEEPME'], `Tap /api/tokens "${badSearch}" must NOT overwrite trending`);
+    }
+    // Untyped POST batch above must still enrich missing mc on cached recent item without touching trending
+    const recentAfterPost = bh.getCache('base', 'recent') || [];
+    assert.equal(recentAfterPost[0]?.mc, '$990K', 'POST batch /api/tokens tap must enrich missing mc on cached rows');
+
+    // Valid tab=top matching chain & active timeframe=24h MUST update trending
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, path: '/api/tokens', search: '?chain=8453&timeframe=24h&tab=top',
+      body: { data: [{ chain: 8453, address: '0xTopReal', symbol: 'TOPREAL', market_cap_usd: 1200000, price_change_24h: 22.5 }] }
+    }, null, 'https://basedbot.app');
+    assert.deepEqual(Array.from(bh.getCache('base', 'trending'), x => x.title), ['TOPREAL'], 'Matching tab=top tap updates trending');
+  }
+
+  // (2) Ave real /v2api/token_info/v1/token/detail + max-volume pair selection + price_change over since-launch m_price_change_24h
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/markets',
+      search: '?chain=solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    const jesusAddr = 'DfeN5vFzXsSam7EqKr8X87Ddi6eVSMo3aWjGuRpqJj15';
+    const reqUrls = [];
+    ctx.fetch = async url => {
+      const u = String(url);
+      reqUrls.push(u);
+      if (u.includes('/v2api/token_info/v1/token/detail')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            status: 1,
+            msg: 'SUCCESS',
+            data: {
+              token: {
+                token: jesusAddr, chain: 'solana', symbol: 'Jesus',
+                logo_url: 'ipfs/thumbs/jesus.png',
+                price_change: 544.88,
+                price_change_v2: 544.88,
+                t_price_change_24h: 138169219.83,
+                m_price_change_24h: 138169219.83
+              },
+              pairs: [
+                { volume_u_24h: 5, price_change_5m: 1, price_change_1h: 2, price_change_24h: 99 },
+                { volume_u_24h: 50000, price_change_5m: 0, price_change_1h: 3.5, price_change_24h: 329.35 }
+              ],
+              is_audited: true
+            }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ah = ctx.xxAveSidebarHelpers;
+
+    const jesusEnriched = await ah.enrichAveRecentTokensApi([
+      { kind: 'token', address: jesusAddr, chain: 'solana', href: `/token/${jesusAddr}-solana`, title: 'Jesus', mc: '', pct24h: '', pct: '' }
+    ]);
+    assert.equal(jesusEnriched.ok, true);
+    assert.equal(jesusEnriched.items[0].pct5m, '0%');
+    assert.equal(jesusEnriched.items[0].pct1h, '+3.5%');
+    assert.equal(jesusEnriched.items[0].pct24h, '+329%', 'enrichAveRecentTokensApi picks max-volume pair price_change_24h and never 138169219%');
+    assert.ok(reqUrls.length > 0 && reqUrls.every(u => !u.includes('/v2api/tokens/detail') && !u.includes('/v2api/token/v1/search')), 'Only calls verified token_info detail endpoint');
+
+    const directNorm = ah.normalizeAveTokenRecord({
+      token: 'SoDirectNorm57', chain: 'solana', symbol: 'Jesus',
+      price_change: 544.88,
+      m_price_change_24h: 138169219.83,
+      t_price_change_24h: 138169219.83
+    }, 'solana');
+    assert.equal(directNorm.pct24h, '+545%', 'normalizeAveTokenRecord must prefer price_change over since-launch m_price_change_24h');
+  }
+});
+
+// 58. BasedBot sidebar BLOB market cap staleness fix (tsnap override + LIVE_META_FRESH_MS refresh)
+await checkAsync('BasedBot sidebar live market cap overrides stale tsnap snapshot and refreshes after LIVE_META_FRESH_MS', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const plainClone = v => JSON.parse(JSON.stringify(v));
+  const blobAddr = '0x547a2a9c5af6e4372ead794e80eaf3f42dbbaaac';
+  let fakeNow = 1000000;
+  let mcNow = 607628.36;
+  let postCount = 0;
+
+  const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+    pathname: `/token/elysium/${blobAddr}`,
+    origin: 'https://basedbot.app',
+    hostname: 'basedbot.app'
+  });
+  doc.createElementNS = (_ns, tag) => makeEl(tag);
+  const HostDate = Date;
+  ctx.Date = class extends HostDate {
+    static now() { return fakeNow; }
+  };
+  ctx.navigator = { language: 'zh-CN' };
+  ctx.chrome = makeChromeStore({
+    basedbot_sidebarColsVer: 1,
+    basedbot_sidebarCols: [
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+    ]
+  });
+  ctx.localStorage.setItem('axiom_watchlist', JSON.stringify([
+    { address: blobAddr, chain: 99901, symbol: 'BLOB', addedAt: 1 }
+  ]));
+  ctx.localStorage.setItem(`tsnap:v1:99901:${blobAddr}`, JSON.stringify({
+    t: 1,
+    d: { symbol: 'BLOB', market_cap_usd: 581651.5, price_usd: 0.00058, icon_url: 'https://basedbot.app/b.png' }
+  }));
+
+  ctx.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/api/tokens') && init?.method === 'POST') {
+      postCount++;
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          data: [{
+            chain: 99901,
+            address: blobAddr,
+            symbol: 'BLOB',
+            market_cap_usd: mcNow,
+            price_change_24h: 68.5,
+            icon_url: 'https://basedbot.app/b.png'
+          }]
+        })
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+
+  const host = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1 w-full', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+  bodyEl.append(makeEl('main', { clientWidth: 1600 }, host));
+  vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+  vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+  doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+  await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+  await tick(30);
+
+  const aside = host.querySelector('aside[data-xxbb-sb]');
+  const subText = aside.querySelector('a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="sub"]')?.textContent || '';
+  const pctText = aside.querySelector('a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="pct"]')?.textContent || '';
+  assert.ok(subText.includes('$607.6K'), `Expected live mc $607.6K (not stale $581.7K), got "${subText}"`);
+  assert.equal(subText.includes('$581.7K'), false, 'Stale $581.7K snapshot must not persist');
+  assert.equal(pctText, '+68.5%');
+
+  const bh = ctx.xxBasedbotSidebarHelpers;
+  const cachedFav = plainClone(bh.getCache('all', 'fav') || []);
+  const postsBefore = postCount;
+  await bh.enrichTokensPostApi(cachedFav, '24h');
+  assert.equal(postCount, postsBefore, 'Within LIVE_META_FRESH_MS, enrichTokensPostApi must not re-POST');
+
+  fakeNow += 25000;
+  mcNow = 650000;
+  const refreshed = await bh.enrichTokensPostApi(cachedFav, '24h');
+  assert.equal(postCount, postsBefore + 1, 'After LIVE_META_FRESH_MS elapses, enrichTokensPostApi must re-POST');
+  assert.equal(refreshed[0]?.mc, '$650K', 'Fresh POST response updates market cap to $650K');
+
+  // Verify enrichTokenItem keeps an API-list item own newer mc when meta is older
+  const olderMetaAddr = '0xNewerApiItemTest58';
+  bh.ingestBasedbotTokenMeta({ data: { [olderMetaAddr]: { chain: 'elysium', symbol: 'NEWI', market_cap_usd: 111000 } } }, 'elysium');
+  fakeNow += 10000;
+  const apiNewerItem = { kind: 'token', id: `elysium:${olderMetaAddr.toLowerCase()}`, chain: 'elysium', addr: olderMetaAddr, title: 'NEWI', mc: '$222K', mcAt: fakeNow };
+  const kept = bh.enrichTokenItem(apiNewerItem);
+  assert.equal(kept.mc, '$222K', 'enrichTokenItem must keep API-list item own newer mc when meta is older');
+});
+
+// 59. Native real-time WebSocket tap + main-doc/feeder MutationObserver push across BasedBot, Ave.ai, GMGN, and DeBot
+await checkAsync('Native real-time WS tap and live DOM MutationObserver updates across all 4 platforms (zero polling lag)', async () => {
+  const tick = (ms = 25) => new Promise(r => setTimeout(r, ms));
+  const makeMockWsClass = () => {
+    class MockWS {
+      constructor(url) {
+        this.url = url;
+        this._listeners = {};
+        MockWS.instances.push(this);
+      }
+      addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
+      emitMessage(data) {
+        for (const fn of this._listeners.message || []) fn({ data });
+      }
+    }
+    MockWS.CONNECTING = 0;
+    MockWS.OPEN = 1;
+    MockWS.CLOSING = 2;
+    MockWS.CLOSED = 3;
+    MockWS.instances = [];
+    return MockWS;
+  };
+
+  // (1) basedbot-tap.js WebSocket interception + security/filtering
+  {
+    const posted = [];
+    const MockWS = makeMockWsClass();
+    const winObj = {
+      location: { origin: 'https://basedbot.app', href: 'https://basedbot.app/token/elysium/0x547a2a9c5af6e4372ead794e80eaf3f42dbbaaac', hostname: 'basedbot.app' },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, text: async () => '{}' }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      WebSocket: MockWS,
+      postMessage: (msg, origin) => posted.push({ msg, origin })
+    };
+    winObj.top = winObj;
+    const tapCtx = { window: winObj, fetch: winObj.fetch, XMLHttpRequest: winObj.XMLHttpRequest, WebSocket: MockWS, URL, URLSearchParams, Response, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(readText('basedbot-tap.js'), tapCtx);
+
+    assert.equal(tapCtx.window.WebSocket.OPEN, 1, 'Wrapped WebSocket preserves static OPEN constant');
+    const wsOk = new tapCtx.window.WebSocket('wss://ws.basedbot.app/stream?token=secret123&chain=elysium');
+    assert.equal(wsOk instanceof MockWS, true, 'Wrapped WebSocket preserves instanceof');
+    const wsForeign = new tapCtx.window.WebSocket('wss://evil.example/ws');
+    wsForeign.emitMessage(JSON.stringify({ address: '0x547a2a9c5af6e4372ead794e80eaf3f42dbbaaac', market_cap_usd: 999999 }));
+    assert.equal(posted.length, 0, 'Foreign WebSocket messages must never be emitted');
+
+    wsOk.emitMessage(JSON.stringify({ type: 'ping' }));
+    assert.equal(posted.length, 0, 'Heartbeat ping frames must be ignored');
+
+    wsOk.emitMessage('42["token_tick",{"address":"0x547a2a9c5af6e4372ead794e80eaf3f42dbbaaac","market_cap_usd":612400,"price_change_24h":71.2}]');
+    assert.equal(posted.length, 1, 'Socket.IO WS tick emitted immediately');
+    assert.equal(posted[0].msg.transport, 'ws');
+    assert.equal(posted[0].msg.event, 'token_tick');
+    assert.equal(posted[0].msg.search.includes('token='), false, 'WS tap strips secret query params');
+  }
+
+  // (2) basedbot-sidebar.js WS tick + native token header MutationObserver + price vs MC disambiguation (setInterval is no-op!)
+  {
+    const blobAddr = '0x547a2a9c5af6e4372ead794e80eaf3f42dbbaaac';
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: `/token/elysium/${blobAddr}`,
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    const moObservers = [];
+    ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.target = null; }
+      observe(target) { this.target = target; moObservers.push(this); }
+      disconnect() {}
+    };
+    ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['fav', 'trending'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.localStorage.setItem('axiom_watchlist', JSON.stringify([{ address: blobAddr, chain: 99901, symbol: 'BLOB', addedAt: 1 }]));
+    ctx.localStorage.setItem(`tsnap:v1:99901:${blobAddr}`, JSON.stringify({
+      t: 1,
+      d: { symbol: 'BLOB', market_cap_usd: 581651.5, icon_url: 'https://basedbot.app/b.png' }
+    }));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const mcValueEl = makeEl('span', { text: '$581.7K' });
+    const headerWrap = makeEl('div', {}, makeEl('h1', { text: 'BLOB' }), makeEl('div', {}, makeEl('span', { text: '市值' }), mcValueEl));
+    const watchBar = makeEl('div', {}, makeEl('a', { attrs: { href: `/token/elysium/${blobAddr}` } }, 'BLOB $0.00058 +60%'));
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }, headerWrap));
+    const nextRoot = makeEl('div', { attrs: { id: '__next' } }, makeEl('div', {}, makeEl('div', {}), watchBar, rowHost));
+    bodyEl.append(nextRoot);
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    const aside = rowHost.querySelector('aside[data-xxbb-sb]');
+    const readSub = () => aside.querySelector('a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="sub"]')?.textContent || '';
+
+    // WS tick updates sidebar immediately without HTTP poll
+    assert.equal(bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'token_tick',
+      body: { address: blobAddr, chain: 'elysium', market_cap_usd: 612400, price_change_24h: 71.2 }
+    }, ctx.window, 'https://basedbot.app'), true);
+    assert.ok(readSub().includes('$612.4K'), `Expected WS live mc $612.4K, got "${readSub()}"`);
+
+    // Native token header DOM mutation pushes updated MC within ~60ms (with setInterval disabled)
+    mcValueEl.textContent = '$635K';
+    const rootObs = moObservers.find(o => o.target === nextRoot || o.target === bodyEl);
+    assert.ok(rootObs, 'BasedBot sidebar must attach MutationObserver on #__next');
+    rootObs.cb([{ type: 'characterData', target: mcValueEl }]);
+    await tick(60);
+    assert.ok(readSub().includes('$635K'), `Expected MutationObserver live header mc $635K (not $0.00058), got "${readSub()}"`);
+    assert.equal(readSub().includes('$0.00058'), false, 'Low token price must never be misparsed as MC');
+
+    // Switching to off-page trending column mounts feeder frame with MutationObserver
+    aside.querySelector('[data-xxbb-sb-key="trending"]').click();
+    await tick(20);
+    assert.ok(doc.querySelector('iframe[data-xxbb-sb-frame="trending"]'), 'Off-page BasedBot trending column mounts native feeder iframe');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (3) ave-tap.js WS + ave-sidebar.js live WS/MutationObserver token header update (zero iframes!)
+  {
+    const avPosted = [];
+    const MockAvWS = makeMockWsClass();
+    const avTapWin = {
+      location: { origin: 'https://ave.ai', href: 'https://ave.ai/token/SoAve59-solana', hostname: 'ave.ai' },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, text: async () => '{}' }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      WebSocket: MockAvWS,
+      postMessage: (msg, origin) => avPosted.push({ msg, origin })
+    };
+    avTapWin.top = avTapWin;
+    const avTapCtx = { window: avTapWin, fetch: avTapWin.fetch, XMLHttpRequest: avTapWin.XMLHttpRequest, WebSocket: MockAvWS, URL, URLSearchParams, Response, globalThis: null };
+    avTapCtx.globalThis = avTapCtx;
+    vm.runInNewContext(readText('ave-tap.js'), avTapCtx);
+
+    const avWsOk = new avTapCtx.window.WebSocket('wss://ccwlsc.com/ws?ave_token=secret');
+    const avWsBad = new avTapCtx.window.WebSocket('wss://evil.example/ws');
+    avWsBad.emitMessage('{"token":"SoAve59","market_cap":999}');
+    avWsOk.emitMessage('{"token":"SoAve59","chain":"solana","market_cap":420000,"price_change":15.5}');
+    assert.equal(avPosted.length, 1);
+    assert.equal(avPosted[0].msg.transport, 'ws');
+    assert.equal(avPosted[0].msg.search.includes('ave_token'), false);
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve59-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    const avMos = [];
+    ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.target = null; }
+      observe(target) { this.target = target; avMos.push(this); }
+      disconnect() {}
+    };
+    ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const avMcSpan = makeEl('span', { text: '$400K' });
+    const avHdr = makeEl('div', { className: 'token-header' }, makeEl('h1', { text: 'AVETOK' }), makeEl('span', { text: 'Market Cap' }), avMcSpan);
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }, avHdr));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await ctx.xxAvePrefs.watch((m, l, p, opts) => ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const ah = ctx.xxAveSidebarHelpers;
+    assert.equal(ah.getActiveAveFrames().length, 0, 'Ave must still keep zero feeder iframes');
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', body: { token: 'SoAve59', chain: 'solana', symbol: 'AVETOK', market_cap: 510000, price_change: 21 } }
+    });
+    assert.ok((avHost.querySelector('[data-xxav-sb-part="sub"]')?.textContent || '').includes('$510K'), 'Ave WS tick updates sidebar MC immediately');
+
+    avMcSpan.textContent = '$540K';
+    assert.ok(avMos.length >= 1);
+    avMos[0].cb([{ type: 'characterData', target: avMcSpan }]);
+    await tick(60);
+    assert.ok((avHost.querySelector('[data-xxav-sb-part="sub"]')?.textContent || '').includes('$540K'), 'Ave live token header MutationObserver updates sidebar MC without polling');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // (4) gmgn-tap.js WS + sidebar.js attachFeederObserver works even during HTTP tapFresh window (<20s)
+  {
+    const gPosted = [];
+    const MockGWS = makeMockWsClass();
+    const gTapWin = {
+      location: { origin: 'https://gmgn.ai', href: 'https://gmgn.ai/sol/token/SoGmgn59', hostname: 'gmgn.ai' },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, text: async () => '{}' }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      WebSocket: MockGWS,
+      postMessage: (msg, origin) => gPosted.push({ msg, origin })
+    };
+    gTapWin.top = gTapWin;
+    const gTapCtx = { window: gTapWin, fetch: gTapWin.fetch, XMLHttpRequest: gTapWin.XMLHttpRequest, WebSocket: MockGWS, URL, URLSearchParams, Response, globalThis: null };
+    gTapCtx.globalThis = gTapCtx;
+    vm.runInNewContext(readText('gmgn-tap.js'), gTapCtx);
+    const gWs = new gTapCtx.window.WebSocket('wss://gmgn.ai/ws?device_id=abc');
+    gWs.emitMessage('{"address":"SoGmgn59","market_cap":880000}');
+    assert.equal(gPosted.length, 1);
+    assert.equal(gPosted[0].msg.transport, 'ws');
+    assert.equal(gPosted[0].msg.search.includes('device_id'), false);
+
+    // Also verify sidebar.js consumes GMGN WS tick and updates cached fav row immediately
+    const { ctx: gSbCtx, doc: gDoc, bodyEl: gBody, makeEl: gMake } = createTestDomEnv({
+      pathname: '/sol/token/SoGmgn59',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    gDoc.createElementNS = (_ns, tag) => gMake(tag);
+    gSbCtx.navigator = { language: 'zh-CN' };
+    gSbCtx.setInterval = () => 1;
+    gSbCtx.clearInterval = () => {};
+    gSbCtx.chrome = makeChromeStore({
+      sidebarColsVer: 1,
+      sidebarCols: [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 296, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }]
+    });
+    gSbCtx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const gMain = gMake('main', { clientWidth: 1400 }, gMake('div', {}));
+    gBody.append(gMain);
+    vm.runInNewContext(readText('prefs.js'), gSbCtx);
+    vm.runInNewContext(readText('sidebar.js'), gSbCtx);
+    await gSbCtx.xxPrefs.watch((m, l, p, o) => gSbCtx.xxSidebarSync(true, l, o));
+    const gh = gSbCtx.xxSidebarHelpers;
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200,
+      path: '/api/v1/follow_token/following_group_tokens/sol',
+      search: '', frameFeed: 'fav', xTab: '', ts: Date.now(),
+      body: { code: 0, data: [{ chain: 'sol', address: 'SoGmgn59', symbol: 'GM59', market_cap: 500000, price_change_percent24h: 10 }] }
+    }, gSbCtx.window, 'https://gmgn.ai');
+    assert.equal(gh.getCache('sol', 'fav')?.[0]?.mc, '$500K');
+    assert.equal(gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws',
+      path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+      body: { chain: 'sol', address: 'SoGmgn59', market_cap: 880000, price_change_percent24h: 35 }
+    }, gSbCtx.window, 'https://gmgn.ai'), true);
+    assert.equal(gh.getCache('sol', 'fav')?.[0]?.mc, '$880K', 'GMGN WS tick updates fav token MC from $500K to $880K');
+    assert.equal(gh.getCache('sol', 'fav')?.[0]?.pct24h, '+35%', 'GMGN WS tick updates fav token 24h pct');
+    gSbCtx.xxSidebarSync(false);
+  }
+
+  // (5) debot-chart.js WS tap + debot-sidebar.js __xxdbTap + live token header MutationObserver
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoDb59',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    const dbMos = [];
+    ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.target = null; }
+      observe(target) { this.target = target; dbMos.push(this); }
+      disconnect() {}
+    };
+    ctx.chrome = makeChromeStore({
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.localStorage.setItem('history_bar', JSON.stringify([{ chain: 'solana', address: 'SoDb59', symbol: 'DB59' }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const dbMcSpan = makeEl('span', { text: '$310K' });
+    const dbHdr = makeEl('div', {}, makeEl('span', { text: '市值' }), dbMcSpan);
+    const dbRowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, makeEl('div', { className: 'flex-1' }, dbHdr));
+    const dbWrapper = makeEl('div', { className: 'page-wrapper' }, dbRowHost);
+    bodyEl.append(dbWrapper);
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await ctx.xxDebotPrefs.watch((m, l, p, opts) => ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const dbAside = dbRowHost.querySelector('aside[data-xxdb-sb]');
+    const readDbSub = () => dbAside.querySelector('[data-xxdb-sb-part="sub"]')?.textContent || '';
+    assert.ok(readDbSub().includes('$310K'), `Initial live header MC $310K, got "${readDbSub()}"`);
+
+    // Dispatch __xxdbTap WS update
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      data: { __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', body: { chain: 'solana', address: 'SoDb59', mkt_cap: 365000, percent_24h: 0.25 } }
+    });
+    assert.ok(readDbSub().includes('$365K'), `DeBot __xxdbTap WS tick updates MC to $365K, got "${readDbSub()}"`);
+
+    // Live token header DOM mutation pushes updated MC within ~60ms
+    dbMcSpan.textContent = '$392K';
+    const dbMainObs = dbMos.find(o => o.target === dbWrapper || o.target === bodyEl);
+    assert.ok(dbMainObs, 'DeBot sidebar attaches MutationObserver on .page-wrapper');
+    dbMainObs.cb([{ type: 'characterData', target: dbMcSpan }]);
+    await tick(60);
+    assert.ok(readDbSub().includes('$392K'), `DeBot MutationObserver pushes live header MC $392K, got "${readDbSub()}"`);
+    ctx.xxDebotSidebarSync(false);
+  }
+});
+
+// 60. Audit regressions: WS/DOM ping-pong, frameFeed chain guard, Ave WS list classification, GMGN mainDoc/recent ticks, DeBot SharedWorker + WS streams
+await checkAsync('Audit regressions: WS/DOM ping-pong guards, BasedBot frameFeed/ca/track-down, Ave WS list isolation & row reuse, GMGN liveWsMetrics, DeBot SharedWorker', async () => {
+  const tick = (ms = 25) => new Promise(r => setTimeout(r, ms));
+
+  // (1) BasedBot: frameFeed='trending' must NOT become chain='trending'; unchanged DOM must NOT overwrite newer WS; track/monitor down preserved; raw.ca supported; row DOM reused
+  {
+    const blobAddr = '0x547a2a9c5af6e4372ead794e80eaf3f42dbbaaac';
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: `/token/elysium/${blobAddr}`,
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    const mos = [];
+    ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.target = null; }
+      observe(target) { this.target = target; mos.push(this); }
+      disconnect() {}
+    };
+    ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['fav', 'trending', 'track', 'monitor'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.localStorage.setItem('axiom_watchlist', JSON.stringify([{ address: blobAddr, chain: 99901, symbol: 'BLOB', addedAt: 1 }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const mcSpan = makeEl('span', { text: '$581.7K' });
+    const hdrWrap = makeEl('div', {}, makeEl('h1', { text: 'BLOB' }), makeEl('span', { text: '市值' }), mcSpan);
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }, hdrWrap));
+    const nextRoot = makeEl('div', { attrs: { id: '__next' } }, makeEl('div', {}, makeEl('div', {}), makeEl('div', {}), rowHost));
+    bodyEl.append(nextRoot);
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    const aside = rowHost.querySelector('aside[data-xxbb-sb]');
+    const firstRowBefore = aside.querySelector('a[data-xxbb-sb-kind="token"]');
+
+    // Seed track & monitor caches with positive buy / inflow
+    bh.saveCache('elysium', 'track', [{ kind: 'track', id: 'tr60', chain: 'elysium', addr: blobAddr, symbol: 'BLOB', href: `/token/elysium/${blobAddr}`, side: 'buy', down: false, amount: '1 HYPE', mc: '$581.7K', tsMs: Date.now() }]);
+    bh.saveCache('elysium', 'monitor', [{ kind: 'monitor', id: `elysium:${blobAddr}`, chain: 'elysium', addr: blobAddr, title: 'BLOB', href: `/token/elysium/${blobAddr}`, value: '+$5K', pct: '+$5K', down: false, mc: '$581.7K', wallets: [{ address: '0xW1', remark: 'W1', action: 'Buy' }] }]);
+
+    // WS tick with raw.ca and negative 24h pct + frameFeed='trending' (must resolve chain to elysium, NOT 'trending')
+    assert.equal(bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', frameFeed: 'trending',
+      body: { ca: blobAddr, market_cap_usd: 612400, price_change_24h: -15 }
+    }, ctx.window, 'https://basedbot.app'), true);
+
+    assert.equal(bh.getCache('trending', 'trending'), null, 'frameFeed="trending" must NEVER pollute chain="trending"');
+    const favRowAfterWs = aside.querySelector('a[data-xxbb-sb-kind="token"]');
+    assert.equal(favRowAfterWs, firstRowBefore, 'BasedBot live WS update must patch token row DOM node in-place');
+    assert.ok((favRowAfterWs.querySelector('[data-xxbb-sb-part="sub"]')?.textContent || '').includes('$612.4K'));
+    assert.equal(bh.getCache('elysium', 'track')?.[0]?.down, false, 'WS negative token pct must NOT flip track buy down=false');
+    assert.equal(bh.getCache('elysium', 'monitor')?.[0]?.down, false, 'WS negative token pct must NOT flip monitor positive inflow down=false');
+
+    // Unrelated DOM mutation where header still shows unchanged $581.7K must NOT overwrite fresher WS $612.4K
+    const rootObs = mos.find(o => o.target === nextRoot || o.target === bodyEl);
+    rootObs.cb([{ type: 'childList', target: hdrWrap }]);
+    await tick(60);
+    assert.ok((aside.querySelector('a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="sub"]')?.textContent || '').includes('$612.4K'), 'Unchanged DOM header must NOT clobber fresher WS $612.4K');
+
+    // Real DOM header change to $635K DOES update sidebar
+    mcSpan.textContent = '$635K';
+    rootObs.cb([{ type: 'characterData', target: mcSpan }]);
+    await tick(60);
+    assert.ok((aside.querySelector('a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="sub"]')?.textContent || '').includes('$635K'), 'Genuine DOM header change updates sidebar to $635K');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (2) Ave.ai: subdomain WS host allowed, WS token array must NOT pollute track/monitor/twitter, DOM ping-pong prevented, 5m/1h header parsed, row DOM reused
+  {
+    const avPosted = [];
+    class MockAvWS {
+      constructor(url) { this.url = url; this._l = {}; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      emitMessage(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    const avTapWin = {
+      location: { origin: 'https://ave.ai', href: 'https://ave.ai/token/SoAve60-solana', hostname: 'ave.ai' },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, text: async () => '{}' }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      WebSocket: MockAvWS,
+      postMessage: (msg, origin) => avPosted.push({ msg, origin })
+    };
+    avTapWin.top = avTapWin;
+    const avTapCtx = { window: avTapWin, fetch: avTapWin.fetch, XMLHttpRequest: avTapWin.XMLHttpRequest, WebSocket: MockAvWS, URL, URLSearchParams, Response, globalThis: null };
+    avTapCtx.globalThis = avTapCtx;
+    vm.runInNewContext(readText('ave-tap.js'), avTapCtx);
+
+    const subWs = new avTapCtx.window.WebSocket('wss://wss.ccwlsc.com/ws');
+    subWs.emitMessage('{"token":"SoAve60","market_cap":450000}');
+    assert.equal(avPosted.length, 1, 'ave-tap.js allows subdomain of AVE_API_ORIGINS');
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve60-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    const avMos = [];
+    ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; this.target = null; }
+      observe(target) { this.target = target; avMos.push(this); }
+      disconnect() {}
+    };
+    ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['recent', 'track', 'monitor'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const avMcSpan = makeEl('span', { text: '$400K' });
+    const avHdr = makeEl('div', { className: 'token-header' },
+      makeEl('h1', { text: 'AV60' }),
+      makeEl('span', { text: 'Market Cap' }), avMcSpan,
+      makeEl('span', { text: '5m' }), makeEl('span', { text: '+3.2%' }),
+      makeEl('span', { text: '1h' }), makeEl('span', { text: '+9.5%' }),
+      makeEl('span', { text: '24h' }), makeEl('span', { text: '+18%' })
+    );
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }, avHdr));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await ctx.xxAvePrefs.watch((m, l, p, opts) => ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const ah = ctx.xxAveSidebarHelpers;
+    const rowBefore = avHost.querySelector('a[data-xxav-sb-kind="token"]');
+    const recent0 = ah.getCache('all', 'recent')?.[0];
+    assert.equal(recent0?.pct5m, '+3.2%', 'Ave header parses 5m %');
+    assert.equal(recent0?.pct1h, '+9.5%', 'Ave header parses 1h %');
+
+    // Batch WS token list must update token meta WITHOUT creating fake track/monitor/twitter entries
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: {
+        __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+        body: { data: [{ token: 'SoAve60', chain: 'solana', symbol: 'AV60', title: 'AV60', market_cap: 510000, price_change: 21 }] }
+      }
+    });
+    assert.equal(ah.getCache('all', 'track'), null, 'Batch token WS list must NOT fabricate track rows');
+    assert.equal(ah.getCache('all', 'monitor'), null, 'Batch token WS list must NOT fabricate monitor rows');
+    assert.equal(ah.getCache('all', 'twitter'), null, 'Batch token WS list must NOT fabricate twitter rows');
+    const rowAfter = avHost.querySelector('a[data-xxav-sb-kind="token"]');
+    assert.equal(rowAfter, rowBefore, 'Ave live WS update must patch token row DOM node in-place');
+    assert.ok((rowAfter.querySelector('[data-xxav-sb-part="sub"]')?.textContent || '').includes('$510K'));
+
+    // Unrelated DOM mutation where header still shows $400K must NOT clobber WS $510K
+    avMos[0].cb([{ type: 'childList', target: avHdr }]);
+    await tick(60);
+    assert.ok((avHost.querySelector('[data-xxav-sb-part="sub"]')?.textContent || '').includes('$510K'), 'Unchanged Ave DOM header must NOT overwrite fresher WS $510K');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // (3) GMGN: WS ticks update value/down & survive pollAll(recent), mainDocObserver watches data-xx-metrics, pollAll(canUseMainDocTrack) not blocked 20s
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/sol/token/SoGmgn60',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    let moInitOpts = null;
+    ctx.MutationObserver = class {
+      constructor(cb) { this.cb = cb; }
+      observe(_t, opts) { moInitOpts = opts; }
+      disconnect() {}
+    };
+    ctx.localStorage.setItem('KEY_RECENT_VIEW_TOKENS', JSON.stringify([{ chain: 'sol', address: 'SoGmgn60', symbol: 'GM60', mcp: 500000, price_change_percent24h: 10 }]));
+    ctx.chrome = makeChromeStore({
+      sidebarColsVer: 1,
+      sidebarCols: [{ id: 'c1', tabs: ['recent'], active: 'recent', collapsed: false, width: 296, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, makeEl('div', {})));
+
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    await ctx.xxPrefs.watch((m, l, p, o) => ctx.xxSidebarSync(true, l, o));
+    const gh = ctx.xxSidebarHelpers;
+
+    assert.equal(Boolean(moInitOpts?.attributes && moInitOpts?.attributeFilter?.includes('data-xx-metrics')), true, 'GMGN mainDocObserver must observe data-xx-metrics attributes');
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws',
+      path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+      body: { chain: 'sol', address: 'SoGmgn60', mc: 880000, price_change_percent24h: -12 }
+    }, ctx.window, 'https://gmgn.ai');
+    const recItem = gh.getCache('sol', 'recent')?.[0];
+    assert.equal(recItem?.mc, '$880K');
+    assert.equal(recItem?.value, '-12%', 'GMGN WS tick updates value alongside pct24h');
+    assert.equal(recItem?.down, true, 'GMGN WS tick updates down flag');
+
+    // pollAll() on recent must preserve fresher WS $880K over stale KEY_RECENT_VIEW_TOKENS ($500K)
+    gh.pollAll();
+    assert.equal(gh.getCache('sol', 'recent')?.[0]?.mc, '$880K', 'pollAll(recent) must retain live WS MC');
+    ctx.xxSidebarSync(false);
+  }
+
+  // (4) DeBot: SharedWorker tap + WS track/monitor/twitter handling + DOM ping-pong guard
+  {
+    const swPosted = [];
+    class MockPort {
+      constructor() { this._l = {}; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    class MockSharedWorker {
+      constructor(url) { this.url = url; this.port = new MockPort(); }
+    }
+    class MockDbWS {
+      constructor(url) { this.url = url; this._l = {}; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+    }
+    const dbChartEnv = createTestDomEnv({ pathname: '/token/solana/SoDb60', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    dbChartEnv.ctx.window.WebSocket = MockDbWS;
+    dbChartEnv.ctx.window.SharedWorker = MockSharedWorker;
+    dbChartEnv.ctx.window.postMessage = (msg, origin) => swPosted.push({ msg, origin });
+    dbChartEnv.ctx.WebSocket = MockDbWS;
+    dbChartEnv.ctx.SharedWorker = MockSharedWorker;
+    vm.runInNewContext(readText('debot-chart.js'), dbChartEnv.ctx);
+
+    const sw = new dbChartEnv.ctx.window.SharedWorker('/portal-ws');
+    sw.port.emit(JSON.stringify({ address: 'SoDb60', mkt_cap: 420000 }));
+    assert.equal(swPosted.length, 1, 'debot-chart.js must passively tap same-origin SharedWorker port messages');
+    assert.equal(swPosted[0].msg.__xxdbTap, 1);
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoDb60',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['recent', 'track'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.localStorage.setItem('history_bar', JSON.stringify([{ chain: 'solana', address: 'SoDb60', symbol: 'DB60' }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const dbMcSpan = makeEl('span', { text: '$310K' });
+    const dbRowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, makeEl('div', { className: 'flex-1' }, makeEl('div', {}, makeEl('span', { text: '市值' }), dbMcSpan)));
+    bodyEl.append(makeEl('div', { className: 'page-wrapper' }, dbRowHost));
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await ctx.xxDebotPrefs.watch((m, l, p, opts) => ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const dh = ctx.xxDebotSidebarHelpers;
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      data: { __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', body: { chain: 'solana', address: 'SoDb60', mkt_cap: 365000, percent_24h: 0.25 } }
+    });
+    // pollAll() seeing unchanged $310K DOM must NOT clobber fresher WS $365K
+    dh.pollAll();
+    const dbSub = dbRowHost.querySelector('[data-xxdb-sb-part="sub"]')?.textContent || '';
+    assert.ok(dbSub.includes('$365K'), `DeBot pollAll() with unchanged DOM must retain WS $365K, got "${dbSub}"`);
+
+    // WS track payload must NOT synthesize rows directly into track cache
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+        body: { transactions: [{ chain: 'solana', token: 'SoDb60', token_symbol: 'DB60', trader: 'SolWallet60', op: 'buy', amount_sol: 2.5, timestamp: Math.floor(Date.now() / 1000) }] }
+      }
+    });
+    assert.equal(dh.getCache('solana', 'track'), null, 'DeBot WS track trade must NOT synthesize bare rows directly in track cache');
+    ctx.xxDebotSidebarSync(false);
+  }
+});
+
+// 61. Live Chrome bundle transport parity: BasedBot Worker batch & pool map, Ave Comlink MessageChannel/pricev2/tx, DeBot document_start tap & JS Object SharedWorker.port
+await checkAsync('Live Worker/Comlink/SharedWorker JS-object streams across BasedBot, Ave.ai, and DeBot', async () => {
+  const tick = (ms = 25) => new Promise(r => setTimeout(r, ms));
+
+  // (1) BasedBot dedicated Worker ({ t: "init", url } + { t: "messages", batch }) + pool->token map + tracked from_address + untracked SWAP_INSERT + SOCIAL_POST
+  {
+    const bbPosted = [];
+    class MockWorker {
+      constructor(url) {
+        this.url = url;
+        this._l = {};
+        MockWorker.instances.push(this);
+      }
+      postMessage(msg) { this._lastOut = msg; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    MockWorker.instances = [];
+    const bbWin = {
+      location: { origin: 'https://basedbot.app', href: 'https://basedbot.app/token/elysium/0xTok61', hostname: 'basedbot.app' },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, text: async () => '{}' }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      Worker: MockWorker,
+      postMessage: (msg, origin) => bbPosted.push({ msg, origin })
+    };
+    bbWin.top = bbWin;
+    const bbTapCtx = { window: bbWin, fetch: bbWin.fetch, XMLHttpRequest: bbWin.XMLHttpRequest, Worker: MockWorker, URL, URLSearchParams, Response, globalThis: null };
+    bbTapCtx.globalThis = bbTapCtx;
+    vm.runInNewContext(readText('basedbot-tap.js'), bbTapCtx);
+
+    const wOk = new bbTapCtx.window.Worker('/_next/static/chunks/ws-worker.js');
+    assert.equal(wOk instanceof MockWorker, true, 'Wrapped BasedBot Worker preserves instanceof');
+    wOk.postMessage({ t: 'init', url: 'wss://ws.basedbot.app?token=secret61', binaryV3: true });
+
+    const wBad = new bbTapCtx.window.Worker('/_next/static/chunks/ws-worker.js');
+    wBad.postMessage({ t: 'init', url: 'wss://evil.example/ws' });
+    wBad.emit({ t: 'messages', batch: [{ type: 'POOL_UPDATE', data: { address: '0xTok61', market_cap_usd: 999999 } }] });
+    assert.equal(bbPosted.length, 0, 'Worker initialized with foreign WS URL must be blocked');
+
+    wOk.emit({
+      t: 'messages',
+      batch: [
+        { type: 'PING' },
+        { type: 'POOL_INSERT', data: { pool_address: '0xPool61', token_address: '0xTok61', chain_id: 99901, symbol: 'B61', market_cap_usd: 400000, price_usd: 0.0004 } },
+        { type: 'POOL_UPDATE', data: { address: '0xPool61', market_cap_usd: 485000, price_change_24h: 22.5 } },
+        { type: 'SWAP_INSERT', data: { pool_address: '0xPool61', token_address: '0xTok61', from_address: '0xTracked61', side: 'buy', valueUsd: 950, market_cap_usd: 490000 } },
+        { type: 'SWAP_INSERT', data: { pool_address: '0xPool61', token_address: '0xTok61', from_address: '0xRandomTrader61', maker: '0xRandomMaker61', side: 'sell', valueUsd: 100, price_usd: 0.00051 } },
+        { type: 'SWAP_INSERT', data: { pool_address: '0xPool61', token_address: '0xTok61', from_address: '0xOther61', recipient: '0xTracked61', side: 'buy', valueUsd: 420, transactionHash: '0xTxRecip61', price_usd: 0.00051 } },
+        { type: 'TOKEN_METADATA_UPDATE', data: { token_address: '0xTok61', symbol: 'BLOB61' } },
+        { type: 'SOCIAL_POST', data: { author: { displayName: 'AlphaX', handle: 'alphax' }, text: 'Watching $BLOB61', postedAt: Date.now() } }
+      ]
+    });
+    assert.equal(bbPosted.length, 1, 'basedbot-tap.js must forward Worker { t: "messages", batch }');
+    assert.equal(bbPosted[0].msg.transport, 'ws');
+    assert.equal(bbPosted[0].msg.search.includes('token='), false, 'BasedBot Worker WS URL strips secret query keys');
+    assert.equal(bbPosted[0].msg.body.batch.some(x => x.type === 'PING'), false, 'PING items stripped from Worker batch');
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/elysium/0xTok61',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['fav', 'track', 'twitter'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    const lsStore = new Map();
+    ctx.localStorage = {
+      get length() { return lsStore.size; },
+      key: i => Array.from(lsStore.keys())[i] ?? null,
+      getItem: k => (lsStore.has(k) ? lsStore.get(k) : null),
+      setItem: (k, v) => { lsStore.set(k, String(v)); },
+      removeItem: k => { lsStore.delete(k); }
+    };
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{ address: '0xTracked61', label: 'AlphaWallet61' }]));
+    ctx.localStorage.setItem('axiom_watchlist', JSON.stringify([{ address: '0xTok61', chain: 99901, symbol: 'B61', addedAt: 1 }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    assert.equal(bh.handleBasedbotTapMessage(bbPosted[0].msg, ctx.window, 'https://basedbot.app'), true);
+    const favSub = rowHost.querySelector('a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="sub"]')?.textContent || '';
+    const favPct = rowHost.querySelector('a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="pct"]')?.textContent || '';
+    assert.ok(favSub.includes('$510K'), `Expected pool->token & price_usd*supply MC $510K, got "${favSub}"`);
+    assert.equal(favPct, '+22.5%', 'POOL_UPDATE price_change_24h updates pct24h');
+    const trCache = bh.getCache('all', 'track') || [];
+    assert.equal(trCache.length, 0, 'BasedBot WS SWAP_INSERT must NOT synthesize track rows into Track cache');
+    assert.equal((bh.getCache('all', 'twitter_all') || []).length, 1, 'Worker SOCIAL_POST populates twitter_all');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (2) Ave.ai Comlink Worker (MessageChannel/MessagePort) + pricev2/tx/simple_tx/gold_signal + React MessageChannel isolation
+  {
+    const avTapSrc = readText('ave-tap.js');
+    assert.equal(/postMessage\([^)]*,\s*['"]\*['"]\s*\)/.test(avTapSrc), false, 'ave-tap.js must NEVER use wildcard "*"');
+    assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(avTapSrc), false, 'ave-tap.js must never access headers, cookies, or localStorage');
+
+    const avPosted = [];
+    class MockPort {
+      constructor() { this._l = {}; this.started = false; }
+      postMessage() {}
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      start() { this.started = true; }
+      emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    class MockMC {
+      constructor() { this.port1 = new MockPort(); this.port2 = new MockPort(); }
+    }
+    class MockAvWorker {
+      constructor(url) { this.url = url; this._l = {}; }
+      postMessage() {}
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+    }
+    const avTapWin = {
+      location: { origin: 'https://ave.ai', href: 'https://ave.ai/token/SoAve61-solana', hostname: 'ave.ai' },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, text: async () => '{}' }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      MessageChannel: MockMC,
+      Worker: MockAvWorker,
+      postMessage: (msg, origin) => avPosted.push({ msg, origin })
+    };
+    avTapWin.top = avTapWin;
+    const avTapCtx = { window: avTapWin, fetch: avTapWin.fetch, XMLHttpRequest: avTapWin.XMLHttpRequest, MessageChannel: MockMC, Worker: MockAvWorker, URL, URLSearchParams, Response, globalThis: null };
+    avTapCtx.globalThis = avTapCtx;
+    vm.runInNewContext(avTapSrc, avTapCtx);
+
+    // Unrelated React scheduler MessageChannel must NOT be tapped
+    const reactMc = new avTapCtx.window.MessageChannel();
+    reactMc.port1.emit({ type: 'APPLY', argumentList: [{ event: 'pricev2', data: { prices: [{ token: 'SoReact', price_change: 99 }] } }] });
+    assert.equal(avPosted.length, 0, 'Non-Worker MessageChannel ports must never be tapped');
+
+    // Comlink Worker channel
+    const wsMc = new avTapCtx.window.MessageChannel();
+    const avWorker = new avTapCtx.window.Worker('/assets/ws.worker-C4rGGbZb.js');
+    avWorker.postMessage({ id: 1, type: 'APPLY', argumentList: [{ type: 'HANDLER', value: wsMc.port2 }] }, [wsMc.port2]);
+    assert.equal(wsMc.port1.started, false, 'ave-tap.js must NOT call port.start()');
+
+    // Skips Comlink RETURN, auth, and error 10001 envelopes
+    wsMc.port1.emit({ id: 1, type: 'RETURN', value: { type: 'RAW', value: true } });
+    wsMc.port1.emit({ type: 'APPLY', argumentList: [{ event: 'auth', data: { ave_token: 'secret' } }] });
+    wsMc.port1.emit({ type: 'APPLY', argumentList: [{ event: 'pricev2', status: 10001, data: '10001' }] });
+    assert.equal(avPosted.length, 0, 'Comlink RETURN, auth, and 10001 error frames must be ignored');
+
+    // Emits pricev2, tx, simple_tx, gold_signal
+    wsMc.port1.emit({
+      type: 'APPLY',
+      argumentList: [{
+        event: 'pricev2',
+        data: {
+          prices: [
+            { token: 'SoAve61', chain: 'solana', pair: 'Pair61', uprice: 0.0006, price_change: 40, is_main_pair: true },
+            { token: 'SoAve61', chain: 'solana', pair: 'PairLow61', uprice: 0.0001, price_change: -90, is_main_pair: false }
+          ]
+        }
+      }]
+    });
+    wsMc.port1.emit({ type: 'APPLY', argumentList: [{ event: 'tx', data: { tx: { token: 'SoAve61', chain: 'solana', mcap: 625000, side: 'buy', maker: 'Random61', amount_usd: 400 } } }] });
+    wsMc.port1.emit({ type: 'APPLY', argumentList: [{ event: 'simple_tx', data: { msg: { token: 'SoAve61', chain: 'solana', symbol: 'AV61', wallet_address: 'FavWallet61', address_remark: 'Fav61', side: 'buy', native_amount: 4.5, tx_hash: 'tx61' } } }] });
+    wsMc.port1.emit({ type: 'APPLY', argumentList: [{ event: 'gold_signal', data: { token: 'SoAve61', chain: 'solana', symbol: 'AV61', signal_type: 'Gold', inflow_usd: 12000 } }] });
+
+    // Multi-arg Comlink APPLY + RAW JSON string + chained sub-proxy MessagePort transfer
+    const subMc = new avTapCtx.window.MessageChannel();
+    const cbMc = new avTapCtx.window.MessageChannel();
+    avWorker.postMessage({ id: 2, type: 'GET', path: ['socket'] }, [subMc.port2]);
+    subMc.port1.postMessage({ id: 3, type: 'APPLY', argumentList: [{ type: 'HANDLER', value: cbMc.port2 }] }, [cbMc.port2]);
+    cbMc.port1.emit({
+      type: 'APPLY',
+      argumentList: [
+        { type: 'RAW', value: 'mcap_notify' },
+        { type: 'RAW', value: { data: { token: 'SoAve61', chain: 'solana', market_cap: 650000 } } }
+      ]
+    });
+    cbMc.port1.emit({
+      type: 'APPLY',
+      argumentList: [{
+        type: 'RAW',
+        value: JSON.stringify({ event: 'monitor_unified', data: { msg: JSON.stringify({ token: 'SoAve61', chain: 'solana', symbol: 'AV61', wallet_address: 'FavWallet61', side: 'sell', native_amount: 1.5, tx_hash: 'txMon61' }) } })
+      }]
+    });
+    assert.equal(avPosted.length, 6, 'ave-tap.js must unwrap Comlink APPLY, multi-arg, RAW string, and chained MessagePort');
+    assert.equal(avPosted[0].msg.event, 'pricev2');
+    assert.equal(avPosted[4].msg.event, 'mcap_notify');
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve61-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['recent', 'track', 'monitor'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await ctx.xxAvePrefs.watch((m, l, p, opts) => ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const ah = ctx.xxAveSidebarHelpers;
+    // Seed initial recent token with market_cap & current_price_usd (supply = 1e9)
+    const seeded = ah.normalizeAveTokenRecord({ token: 'SoAve61', chain: 'solana', symbol: 'AV61', market_cap: 500000, current_price_usd: 0.0005, price_change: 10 }, 'solana');
+    ah.saveCache('all', 'recent', [seeded]);
+    ah.pollAll();
+
+    // 1. pricev2 updates MC via uprice*supply ($600K) and pct24h (+40%) while ignoring is_main_pair: false (-90%)
+    ah.handleTapMessage({ origin: 'https://ave.ai', source: ctx.window, data: avPosted[0].msg });
+    const recAfterPrice = ah.getCache('all', 'recent')?.[0];
+    assert.equal(recAfterPrice?.mc, '$600K', 'Ave pricev2 updates MC via uprice * implied supply');
+    assert.equal(recAfterPrice?.pct24h, '+40%', 'Ave pricev2 updates pct24h and ignores is_main_pair:false');
+    assert.ok((avHost.querySelector('[data-xxav-sb-part="sub"]')?.textContent || '').includes('$600K'), 'Ave rendered DOM row updates to $600K');
+    assert.equal(ah.getCache('all', 'track'), null, 'pricev2 must never fabricate Track rows');
+
+    // 2. untracked tx updates MC ($625K) without polluting Track
+    ah.handleTapMessage({ origin: 'https://ave.ai', source: ctx.window, data: avPosted[1].msg });
+    assert.equal(ah.getCache('all', 'recent')?.[0]?.mc, '$625K', 'Ave tx data.tx updates MC via tx traversal');
+    assert.equal(ah.getCache('all', 'track'), null, 'Untracked pair tx must NOT pollute favorite-wallet Track');
+
+    // 3. simple_tx, gold_signal, monitor_unified, and tracked tx must NOT fabricate WS Track/Monitor rows while mcap_notify still updates token meta/recent
+    ah.handleTapMessage({ origin: 'https://ave.ai', source: ctx.window, data: avPosted[2].msg });
+    assert.equal(ah.getCache('all', 'track'), null, 'simple_tx must NOT fabricate synthetic Track rows');
+    ah.handleTapMessage({ origin: 'https://ave.ai', source: ctx.window, data: avPosted[3].msg });
+    assert.equal(ah.getCache('all', 'monitor'), null, 'gold_signal must NOT fabricate synthetic Monitor rows');
+    ah.handleTapMessage({ origin: 'https://ave.ai', source: ctx.window, data: avPosted[4].msg });
+    assert.equal(ah.getCache('all', 'recent')?.[0]?.mc, '$650K', 'Multi-arg Comlink mcap_notify updates MC to $650K');
+    assert.equal(ah.getCache('all', 'recent')?.[0]?.mcNum, 650000, 'applyRememberedTokenMeta updates mcNum consistently');
+    ah.handleTapMessage({ origin: 'https://ave.ai', source: ctx.window, data: avPosted[5].msg });
+    assert.equal(ah.getCache('all', 'track'), null, 'Stringified monitor_unified must NOT fabricate synthetic Track rows');
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'tx', body: { event: 'tx', data: { tx: { pair: 'Pair61', chain: 'solana', wallet_address: 'FavWallet61', side: 'buy', native_amount: 2.0, tx_hash: 'txPair61' } } } }
+    });
+    assert.equal(ah.getCache('all', 'track'), null, 'Pair-only WS tx must NOT fabricate synthetic Track rows');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // (3) DeBot debot-tap.js (document_start) + JS Object SharedWorker.port + debot-chart.js no double-wrap + debot-sidebar.js args traversal & price ratio MC
+  {
+    const dbTapSrc = readText('debot-tap.js');
+    assert.equal(/postMessage\([^)]*,\s*['"]\*['"]\s*\)/.test(dbTapSrc), false, 'debot-tap.js must NEVER use wildcard "*"');
+    assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(dbTapSrc), false, 'debot-tap.js must never access headers, cookies, or localStorage');
+
+    const dbPosted = [];
+    class MockDbPort {
+      constructor() { this._l = {}; this.started = false; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      start() { this.started = true; }
+      emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    class MockDbSW {
+      constructor(url) { this.url = url; this.port = new MockDbPort(); }
+    }
+    class MockDbWS {
+      constructor(url) { this.url = url; this._l = {}; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+    }
+    const dbEnv = createTestDomEnv({ pathname: '/token/solana/SoDb61', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    dbEnv.ctx.window.top = dbEnv.ctx.window;
+    dbEnv.ctx.window.WebSocket = MockDbWS;
+    dbEnv.ctx.window.SharedWorker = MockDbSW;
+    dbEnv.ctx.window.postMessage = (msg, origin) => dbPosted.push({ msg, origin });
+    dbEnv.ctx.WebSocket = MockDbWS;
+    dbEnv.ctx.SharedWorker = MockDbSW;
+
+    // Load debot-tap.js at document_start, then debot-chart.js at document_idle
+    vm.runInNewContext(dbTapSrc, dbEnv.ctx);
+    vm.runInNewContext(readText('debot-chart.js'), dbEnv.ctx);
+
+    const sw = new dbEnv.ctx.window.SharedWorker('/assets/sharedSocketWorker-D21-8GFi.js', { name: 'portal-ws-shared-v2', type: 'module' });
+    assert.equal(sw.port.started, false, 'debot-tap.js must NOT call port.start() on SharedWorker.port');
+    sw.port.emit({ type: 'socket-event', kind: 'main', event: 'ping', args: [1] });
+    assert.equal(dbPosted.length, 0, 'Heartbeat socket-event must be ignored');
+
+    sw.port.emit({
+      type: 'socket-event',
+      kind: 'main',
+      event: 'price-update',
+      args: [[{ address: '501_SoDb61', mkt_cap: 450000, price: 0.0045, percent_24h: 0.15 }]]
+    });
+    assert.equal(dbPosted.length, 1, 'JS object socket-event emitted ONCE (no double-wrap between debot-tap.js and debot-chart.js)');
+    assert.equal(dbPosted[0].msg.event, 'price-update');
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoDb61',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['recent', 'track'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.localStorage.setItem('history_bar', JSON.stringify([{ chain: 'solana', address: 'SoDb61', symbol: 'DB61' }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const dbRowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { className: 'page-wrapper' }, dbRowHost));
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await ctx.xxDebotPrefs.watch((m, l, p, opts) => ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    // 1. Dispatch price-update JS object envelope with args & 501_ chain prefix
+    ctx.window.dispatchEvent({ type: 'message', origin: 'https://debot.ai', source: ctx.window, data: dbPosted[0].msg });
+    const dbSub1 = dbRowHost.querySelector('[data-xxdb-sb-part="sub"]')?.textContent || '';
+    const dbPct1 = dbRowHost.querySelector('[data-xxdb-sb-part="pct"]')?.textContent || '';
+    assert.ok(dbSub1.includes('$450K'), `DeBot args traversal updates MC to $450K, got "${dbSub1}"`);
+    assert.equal(dbPct1, '+15%', 'DeBot args traversal updates pct24h to +15%');
+
+    // 2. Dispatch price-only update (0.0045 -> 0.0054 = +20% -> $540K) and verify pct24h (+15%) is preserved!
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'price-update',
+        body: { type: 'socket-event', kind: 'main', event: 'price-update', args: [[{ address: '501_SoDb61', price: 0.0054 }]] }
+      }
+    });
+    const dbSub2 = dbRowHost.querySelector('[data-xxdb-sb-part="sub"]')?.textContent || '';
+    const dbPct2 = dbRowHost.querySelector('[data-xxdb-sb-part="pct"]')?.textContent || '';
+    assert.ok(dbSub2.includes('$540K'), `DeBot price-only update derives MC $540K, got "${dbSub2}"`);
+    assert.equal(dbPct2, '+15%', 'DeBot partial price update preserves existing +15% pct24h');
+
+    // 3. Dispatch JSON-stringified price-update inside args with node.percent5m & uprice
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'price-update',
+        body: { type: 'socket-event', kind: 'main', event: 'price-update', args: [JSON.stringify([{ address: '501_SoDb61', market_info: { uprice: 0.0063 }, percent5m: 0.08 }])] }
+      }
+    });
+    const dbSub3 = dbRowHost.querySelector('[data-xxdb-sb-part="sub"]')?.textContent || '';
+    assert.ok(dbSub3.includes('$630K'), `DeBot stringified args + uprice derives MC $630K, got "${dbSub3}"`);
+
+    // 4. Dispatch portal wallet-tx inside args (must NOT fabricate synthetic Track rows)
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'wallet-tx',
+        body: { type: 'socket-event', kind: 'portal', event: 'wallet-tx', args: [[{ chain: 'solana', token: 'SoDb61', token_symbol: 'DB61', trader: 'SolWallet61', op: 'buy', amount_sol: 3.2, timestamp: Math.floor(Date.now() / 1000) }]] }
+      }
+    });
+    assert.equal(ctx.xxDebotSidebarHelpers.getCache('solana', 'track'), null, 'DeBot portal args wallet-tx must NOT synthesize Track rows from WS');
+    ctx.xxDebotSidebarSync(false);
+  }
+});
+
+// 62. GMGN TAP_FRESH_TTL_MS=2000, 300-item WS batch (newest wins), 1500ms storage memo, and touched-row rAF coalescing
+await checkAsync('GMGN TAP_FRESH_TTL_MS=2000, WS/DOM ping-pong guard, 300-item WS batch, 1500ms storage memo & rAF row-patch coalescing', async () => {
+  const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+    pathname: '/sol/token/SoGmgn62x0',
+    origin: 'https://gmgn.ai',
+    hostname: 'gmgn.ai'
+  });
+  doc.createElementNS = (_ns, tag) => makeEl(tag);
+  ctx.navigator = { language: 'zh-CN' };
+  ctx.setInterval = () => 1;
+  ctx.clearInterval = () => {};
+
+  const rafQueue = [];
+  ctx.requestAnimationFrame = cb => { rafQueue.push(cb); return rafQueue.length; };
+  ctx.cancelAnimationFrame = id => {
+    const idx = id - 1;
+    if (idx >= 0 && idx < rafQueue.length) rafQueue[idx] = null;
+  };
+
+  let warmGetCalls = 0;
+  const origGetItem = ctx.localStorage.getItem;
+  ctx.localStorage.getItem = k => {
+    if (k === 'xxsb_warm_v2') warmGetCalls++;
+    return origGetItem.call(ctx.localStorage, k);
+  };
+
+  const tokens62 = Array.from({ length: 10 }, (_, i) => ({
+    chain: 'sol',
+    address: `SoGmgn62x${i}`,
+    symbol: `G62x${i}`,
+    market_cap: 100000 + i * 1000,
+    price_change_percent24h: 5 + i
+  }));
+  ctx.sessionStorage.setItem('xxsb_cache_v7', JSON.stringify({
+    'sol:fav': tokens62.map((t, i) => ({
+      kind: 'token', chain: 'sol', title: t.symbol, avatar: '', age: '1m',
+      mc: `$${100 + i}K`, mcNum: 100000 + i * 1000,
+      pct24h: `+${5 + i}%`, pct24hNum: 5 + i,
+      pcts: { '24h': `+${5 + i}%` }, pctNums: { '24h': 5 + i },
+      value: `+${5 + i}%`, pct: '', down: false, pctDown: false,
+      href: `/sol/token/${t.address}`
+    }))
+  }));
+
+  ctx.chrome = makeChromeStore({
+    sidebarColsVer: 1,
+    sidebarCols: [{
+      id: 'c1', tabs: ['fav', 'track'], active: 'fav', collapsed: false, width: 296, xSub: 'all', cfg: false,
+      chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      tokSort: { period: '24h', dir: 'none' }
+    }]
+  });
+  ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+  let watchDomReads = 0;
+  const watchDoc = {
+    location: { pathname: '/watchlists', search: '?chain=sol' },
+    readyState: 'complete',
+    body: makeEl('body', {}, makeEl('main', {},
+      makeEl('a', { attrs: { href: '/sol/token/SoGmgn62x0' } }, 'G62x0 $50K -9%')
+    )),
+    querySelector: s => watchDoc.body.querySelector(s),
+    querySelectorAll: s => { watchDomReads++; return watchDoc.body.querySelectorAll(s); }
+  };
+  watchDoc.defaultView = ctx.window;
+
+  const mainEl = makeEl('main', { clientWidth: 1400 }, makeEl('div', {}));
+  bodyEl.append(mainEl);
+
+  vm.runInNewContext(readText('prefs.js'), ctx);
+  vm.runInNewContext(readText('sidebar.js'), ctx);
+  await ctx.xxPrefs.watch((m, l, p, o) => ctx.xxSidebarSync(true, l, o));
+
+  const gh = ctx.xxSidebarHelpers;
+  assert.equal(gh.TAP_FRESH_TTL_MS, 2000, 'TAP_FRESH_TTL_MS must be 2000');
+
+  // Verify frame DOM fallback at >2s vs skip at <2s, and WS/DOM ping-pong guard
+  gh.frames.set('https://gmgn.ai/watchlists?chain=sol', {
+    dataset: { xxsbFrame: 'fav', xxsbChain: 'sol', xxsbUrl: 'https://gmgn.ai/watchlists?chain=sol' },
+    contentDocument: watchDoc,
+    isConnected: true,
+    remove() {}
+  });
+  gh.tapFreshAt.set('sol:fav', Date.now() - 1500);
+  watchDomReads = 0;
+  gh.pollAll();
+  assert.equal(watchDomReads, 0, 'pollAll skips DOM read when tap age is 1.5s (< 2s)');
+
+  // Send fresher WS tick for SoGmgn62x0 before tap expires
+  assert.equal(gh.handleGmgnTapMessage({
+    __xxsbTap: 1, v: 1, status: 200, transport: 'ws',
+    path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+    body: { chain: 'sol', address: 'SoGmgn62x0', market_cap: 777000, price_change_percent24h: 44 }
+  }, ctx.window, 'https://gmgn.ai'), true);
+
+  // Expire tap (> 2s): DOM read runs, but older DOM $50K must NOT overwrite newer WS $777K
+  gh.tapFreshAt.set('sol:fav', Date.now() - 2500);
+  watchDomReads = 0;
+  gh.pollAll();
+  assert.ok(watchDomReads > 0, 'pollAll resumes DOM read after 2s TTL');
+  const afterDomPoll = gh.getCache('sol', 'fav')?.find(it => it.href === '/sol/token/SoGmgn62x0');
+  assert.equal(afterDomPoll?.mc, '$777K', 'WS/DOM ping-pong guard keeps newer WS $777K over stale DOM $50K');
+
+  // Drain pending rAF before testing coalesced row-only patch
+  while (rafQueue.length) {
+    const fn = rafQueue.shift();
+    if (typeof fn === 'function') fn();
+  }
+
+  const aside = mainEl.querySelector('aside[data-xxsb]');
+  const rowsBefore = aside.querySelectorAll('a[data-xxsb-kind="token"]');
+  assert.equal(rowsBefore.length, 10);
+  const untouchedRow = rowsBefore[5];
+  const untouchedSub = untouchedRow.querySelector('[data-xxsb-part="sub"]');
+  let untouchedSubWrites = 0;
+  let untouchedSubVal = untouchedSub.textContent;
+  Object.defineProperty(untouchedSub, 'textContent', {
+    configurable: true,
+    get: () => untouchedSubVal,
+    set: v => { untouchedSubWrites++; untouchedSubVal = v; }
+  });
+
+  // Send 2 WS ticks in same frame for rows 0 and 1 -> must coalesce into 1 rAF & leave untouched rows untouched
+  gh.handleGmgnTapMessage({
+    __xxsbTap: 1, v: 1, status: 200, transport: 'ws',
+    path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+    body: { chain: 'sol', address: 'SoGmgn62x0', market_cap: 810000 }
+  }, ctx.window, 'https://gmgn.ai');
+  gh.handleGmgnTapMessage({
+    __xxsbTap: 1, v: 1, status: 200, transport: 'ws',
+    path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+    body: { chain: 'sol', address: 'SoGmgn62x1', market_cap: 820000 }
+  }, ctx.window, 'https://gmgn.ai');
+  assert.equal(rafQueue.length, 1, 'Multiple WS ticks in one frame schedule a single rAF flush');
+  rafQueue.shift()();
+  const rowsAfter = aside.querySelectorAll('a[data-xxsb-kind="token"]');
+  assert.equal(rowsAfter[0], rowsBefore[0], 'Touched row 0 DOM node is preserved');
+  assert.equal(rowsAfter[5], untouchedRow, 'Untouched row 5 DOM node is preserved');
+  assert.equal(untouchedSubWrites, 0, 'Untouched row 5 is not re-rendered during touched-row flush');
+  assert.ok((rowsAfter[0].querySelector('[data-xxsb-part="sub"]')?.textContent || '').includes('$810K'));
+  assert.ok((rowsAfter[1].querySelector('[data-xxsb-part="sub"]')?.textContent || '').includes('$820K'));
+
+  // 300-item WS batch: all 300 processed oldest->newest, duplicate -> newest wins
+  const batch300 = Array.from({ length: 300 }, (_, i) => ({
+    chain: 'sol',
+    address: i === 299 ? 'SoGmgn62x2' : `SoBatch62x${i}`,
+    market_cap: 200000 + i * 1000,
+    price_change_percent24h: i
+  }));
+  batch300[0] = { chain: 'sol', address: 'SoGmgn62x2', market_cap: 111000, price_change_percent24h: 1 };
+  // Inject cached entry for SoBatch62x298 so applyGmgnLiveTokenTicks checks end of 300-element batch too
+  const curFav = gh.getCache('sol', 'fav') || [];
+  gh.saveCache('sol', 'fav', [...curFav, {
+    kind: 'token', chain: 'sol', title: 'B298', avatar: '', age: '', mc: '$10K', mcNum: 10000,
+    pct24h: '+1%', pct24hNum: 1, pcts: { '24h': '+1%' }, pctNums: { '24h': 1 },
+    value: '+1%', pct: '', down: false, pctDown: false, href: '/sol/token/SoBatch62x298'
+  }]);
+  assert.equal(gh.handleGmgnTapMessage({
+    __xxsbTap: 1, v: 1, status: 200, transport: 'ws',
+    path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+    body: { data: batch300 }
+  }, ctx.window, 'https://gmgn.ai'), true);
+  while (rafQueue.length) {
+    const fn = rafQueue.shift();
+    if (typeof fn === 'function') fn();
+  }
+  const favAfterBatch = gh.getCache('sol', 'fav') || [];
+  const item2 = favAfterBatch.find(it => it.href === '/sol/token/SoGmgn62x2');
+  const item298 = favAfterBatch.find(it => it.href === '/sol/token/SoBatch62x298');
+  assert.equal(item2?.mc, '$499K', 'Duplicate in 300-item batch keeps newest (index 299) over oldest (index 0)');
+  assert.equal(item298?.mc, '$498K', 'Element 298 of 300-item WS batch is not truncated');
+
+  // Per-message localStorage scan memoisation: 20 stream messages for uncached chain must NOT call localStorage.getItem(WARM_CACHE_KEY) 20 times
+  warmGetCalls = 0;
+  for (let i = 0; i < 20; i++) {
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200,
+      path: '/vas/api/v1/follow/follow_wallet_trade_list',
+      search: '?chain=arb', frameFeed: 'track', xTab: '', ts: Date.now(),
+      body: { code: 0, data: [{ chain: 'arb', maker: '0xMaker62', base_address: `0xTok62x${i}`, side: 'buy', quote_amount: 1, quote_symbol: 'ETH', timestamp: Math.floor(Date.now() / 1000), base_token: { symbol: `T62x${i}` } }] }
+    }, ctx.window, 'https://gmgn.ai');
+  }
+  assert.ok(warmGetCalls <= 1, `Expected <= 1 WARM_CACHE_KEY localStorage.getItem across 20 stream msgs, got ${warmGetCalls}`);
+
+  ctx.xxSidebarSync(false);
+});
+
+function runStandaloneScript(relPath) {
+  const scriptPath = path.join(ROOT, relPath);
+  const res = spawnSync(process.execPath, [scriptPath], { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+  if (res.status !== 0) {
+    if (res.stderr) console.error(res.stderr);
+    else if (res.error) console.error(res.error);
+  }
+  assert.equal(res.status, 0, `${relPath} exited with ${res.status}${res.stderr ? `: ${res.stderr.trim()}` : ''}`);
+}
+
+// 63. Standalone BasedBot real-time Worker/stream suite
+check('Standalone BasedBot real-time stream suite (tests/rt_basedbot.mjs)', () => {
+  runStandaloneScript('tests/rt_basedbot.mjs');
+});
+
+// 64. Standalone Ave.ai & DeBot real-time Comlink/SharedWorker/stream suite
+check('Standalone Ave.ai & DeBot real-time stream suite (tests/rt_ave_debot.mjs)', () => {
+  runStandaloneScript('tests/rt_ave_debot.mjs');
+});
+
+// 65. Native Track/Monitor refresh (no WS row synthesis), DeBot synthetic cache purge, 1200ms leading+trailing debounce & WS Twitter author filter across 4 platforms
+await checkAsync('Native track/monitor refresh without WS row synthesis, DeBot cache purge, 1200ms debounce & WS Twitter author filter', async () => {
+  const tick = (ms = 25) => new Promise(r => setTimeout(r, ms));
+
+  // (1) DeBot: token-position-update triggers 1 leading + <=1 trailing /api/wallet/track/transactions, renders native meta, purges bare cached rows
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/robinhood/214612_0x39dbed3a2bd333467115de45665cc57f813c4571',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'twitter'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    const bareSynRow = { kind: 'track', chain: 'robinhood', maker: '0x1042...16d3', walletAddress: '0x1042abcdef1234567890abcdef123456789016d3', mc: '—' };
+    const domRowWithTime = { kind: 'track', chain: 'robinhood', maker: 'DomKol', walletAddress: '0x9999abcdef', mc: '$50K', time: '23:10:00' };
+    ctx.sessionStorage.setItem('xxdb_sb_cache_v2', JSON.stringify({ 'all:track': [bareSynRow, domRowWithTime] }));
+    ctx.localStorage.setItem('wallet_remarks_cache', JSON.stringify({
+      '0x1042abcdef1234567890abcdef123456789016d3': { remark: 'AlphaTracked', color: '#25ad75' }
+    }));
+
+    let trackApiCalls = 0;
+    let mockNativeEnabled = false;
+    ctx.fetch = async (url, init) => {
+      const u = String(url || '');
+      if (u.includes('/api/wallet/group/list') || u.includes('/api/wallet/remark/list')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+      }
+      if (u.includes('/api/wallet/track/transactions')) {
+        let reqBody = null;
+        try { reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body; } catch {}
+        if (Array.isArray(reqBody?.chains) && reqBody.chains.length > 1) {
+          trackApiCalls++;
+        }
+        if (!mockNativeEnabled) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              code: 0,
+              data: {
+                transactions: [{
+                  uuid: 'tx_boot_65',
+                  chain: 'robinhood',
+                  token: '0x9999',
+                  trader: '0x9999abcdef',
+                  op: 'buy',
+                  base_token_amount: 1,
+                  price: 0.01,
+                  mc: 50000,
+                  time: Math.floor(Date.now() / 1000) - 60
+                }],
+                meta: {
+                  token: { '0x9999': { chain: 'robinhood', symbol: 'BOOT' } },
+                  wallet: {}
+                }
+              }
+            })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 0,
+            data: {
+              transactions: [{
+                uuid: 'tx_pons_65',
+                chain: 'robinhood',
+                token: '0x39dbed3a2bd333467115de45665cc57f813c4571',
+                trader: '0x1042abcdef1234567890abcdef123456789016d3',
+                position_action: 'reduce',
+                base_token_amount: 1.5,
+                price: 0.065,
+                mc: 65000000,
+                time: Math.floor(Date.now() / 1000)
+              }],
+              meta: {
+                token: {
+                  '0x39dbed3a2bd333467115de45665cc57f813c4571': { chain: 'robinhood', symbol: 'PONS', logo: 'https://sgrs.debot.ai/pons.png' }
+                },
+                wallet: {
+                  '0x1042abcdef1234567890abcdef123456789016d3': { kol_smart_wallet: { alias: 'AlphaTracked' } }
+                }
+              }
+            }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const dbRowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { className: 'page-wrapper' }, dbRowHost));
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+
+    const dh = ctx.xxDebotSidebarHelpers;
+    const sanitized = dh.getCache('all', 'track') || [];
+    assert.equal(sanitized.some(x => x.maker === '0x1042...16d3'), false, 'DeBot sanitizeCachedFeedItems purges cached bare synthetic row');
+    assert.equal(sanitized.some(x => x.maker === 'DomKol'), true, 'DeBot sanitizeCachedFeedItems preserves DOM/API track rows with time');
+
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await ctx.xxDebotPrefs.watch((m, l, p, opts) => ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(50);
+
+    trackApiCalls = 0;
+    mockNativeEnabled = true;
+    for (let i = 0; i < 5; i++) {
+      ctx.window.dispatchEvent({
+        type: 'message',
+        origin: 'https://debot.ai',
+        source: ctx.window,
+        data: {
+          __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'token-position-update',
+          body: {
+            type: 'socket-event', kind: 'main', event: 'token-position-update',
+            args: [{ chain: 'robinhood', token: '214612_0x39dbed3a2bd333467115de45665cc57f813c4571', wallet: '0x1042abcdef1234567890abcdef123456789016d3', block: 100 + i, position: 10, position_action: 'reduce' }]
+          }
+        }
+      });
+      await tick(15);
+    }
+    const listTextSync = dh.getCache('all', 'track') || [];
+    assert.equal(listTextSync.some(x => x.maker === '0x1042...16d3'), false, 'DeBot WS push never creates bare synthetic row');
+    assert.equal(trackApiCalls, 1, 'DeBot 5 bursts within 100ms fire exactly 1 immediate leading /api/wallet/track/transactions call');
+
+    await tick(1280);
+    assert.equal(trackApiCalls, 2, 'DeBot 5 bursts within 100ms trigger at most 1 trailing API refresh after 1200ms window');
+    const finalText = dbRowHost.textContent || '';
+    assert.ok(finalText.includes('PONS') && finalText.includes('AlphaTracked'), `Rendered DeBot track row must show native PONS & AlphaTracked, got "${finalText}"`);
+    assert.equal(finalText.includes('0x1042...16d3') || finalText.includes('0x1042…16d3'), false, 'Rendered track row must not fall back to bare short wallet address');
+
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'tweet',
+        body: {
+          type: 'socket-event', kind: 'portal', event: 'tweet',
+          args: [
+            { event_type: 'tweet', doc_id: 'db_bad_0x', user: { name: '0x1042...16d3' }, tweet: { text: 'Spam addr', tweet_id: '1' } },
+            { event_type: 'tweet', doc_id: 'db_bad_b58', user: { name: 'DfeN5vFzXsSam7EqKr8X87Ddi6eVSMo3aWjGuRpqJj15' }, tweet: { text: 'Spam sol', tweet_id: '2' } },
+            { event_type: 'tweet', doc_id: 'db_ok', user: { name: '0xSun' }, tweet: { text: 'Valid alpha note', tweet_id: '3' } }
+          ]
+        }
+      }
+    });
+    const dbTw = dh.getCache('all', 'twitter_all') || [];
+    assert.equal(dbTw.some(x => x.author === '0x1042...16d3'), false, 'DeBot drops 0x-address WS tweet author');
+    assert.equal(dbTw.some(x => x.author === 'DfeN5vFzXsSam7EqKr8X87Ddi6eVSMo3aWjGuRpqJj15'), false, 'DeBot drops long base58 WS tweet author');
+    assert.equal(dbTw.some(x => x.author === '0xSun'), true, 'DeBot keeps normal short crypto handle 0xSun');
+
+    ctx.xxDebotSidebarSync(false);
+  }
+
+  // (2) GMGN: WS track/monitor bursts create 0 synthetic rows, debounce poll <= once per 1200ms, keep MC ticks, filter address WS tweets
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/sol/token/SoGmgn65',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      sidebarColsVer: 1,
+      sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'track', collapsed: false, width: 296, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let gmgnPollDomReads = 0;
+    const trackDoc = {
+      location: { pathname: '/follow', search: '?chain=sol' },
+      readyState: 'complete',
+      body: makeEl('body'),
+      querySelector: s => trackDoc.body.querySelector(s),
+      querySelectorAll: s => {
+        gmgnPollDomReads++;
+        return trackDoc.body.querySelectorAll(s);
+      }
+    };
+    trackDoc.defaultView = ctx.window;
+    const mainEl = makeEl('main', { clientWidth: 1400 }, makeEl('div', {}));
+    bodyEl.append(mainEl);
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    await ctx.xxPrefs.watch((m, l, p, o) => ctx.xxSidebarSync(true, l, o));
+    const gh = ctx.xxSidebarHelpers;
+    gh.frames.set('https://gmgn.ai/follow?chain=sol', {
+      dataset: { xxsbFrame: 'track', xxsbChain: 'sol', xxsbUrl: 'https://gmgn.ai/follow?chain=sol' },
+      contentDocument: trackDoc,
+      isConnected: true,
+      remove() {}
+    });
+    gh.saveCache('sol', 'fav', [{ kind: 'token', chain: 'sol', title: 'GM65', avatar: '', age: '', mc: '$100K', mcNum: 100000, pct24h: '+1%', pct24hNum: 1, pcts: { '24h': '+1%' }, pctNums: { '24h': 1 }, value: '+1%', pct: '', down: false, pctDown: false, href: '/sol/token/SoGmgn65' }]);
+
+    gmgnPollDomReads = 0;
+    for (let i = 0; i < 4; i++) {
+      gh.handleGmgnTapMessage({
+        __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+        body: { chain: 'sol', maker: `0xMaker65_${i}`, base_address: 'SoGmgn65', side: 'buy', quote_amount: 1 }
+      }, ctx.window, 'https://gmgn.ai');
+    }
+    assert.equal(gh.getCache('', 'track'), null, 'GMGN WS track msg creates 0 synthetic track rows');
+    assert.equal(gh.getCache('sol', 'track'), null, 'GMGN WS track msg creates 0 synthetic sol track rows');
+    assert.ok(gmgnPollDomReads >= 1, 'GMGN WS track signal triggers leading pollAll');
+    const afterLead = gmgnPollDomReads;
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+      body: { chain: 'sol', address: 'SoGmgn65', wallets: [{ wallet_address: 'W1' }] }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal(gmgnPollDomReads, afterLead, 'GMGN monitor WS burst inside 1200ms window does not double-poll immediately');
+    assert.equal(gh.getCache('sol', 'monitor'), null, 'GMGN WS monitor signal creates 0 synthetic monitor rows');
+
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+      body: { chain: 'sol', address: 'SoGmgn65', market_cap: 250000 }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal(gh.getCache('sol', 'fav')?.[0]?.mc, '$250K', 'GMGN WS token MC tick still updates fav row');
+
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+      body: {
+        data: [
+          { tw_type: 'tweet', tweet_id: 'g1', user: { name: '0x47761324d1de07c9cd3ac3f3a686957212ee9b48' }, content: { text: 'Drop 0x' } },
+          { tw_type: 'tweet', tweet_id: 'g2', user: { name: 'NormalKol' }, content: { text: 'Keep kol' } }
+        ]
+      }
+    }, ctx.window, 'https://gmgn.ai');
+    const gTw = gh.getCache('', 'twitter_all') || [];
+    assert.equal(gTw.some(x => x.author === '0x47761324d1de07c9cd3ac3f3a686957212ee9b48'), false, 'GMGN drops address-like WS tweet author');
+    assert.equal(gTw.some(x => x.author === 'NormalKol'), true, 'GMGN keeps normal WS tweet author');
+    ctx.xxSidebarSync(false);
+  }
+
+  // (3) BasedBot: WS SWAP_INSERT creates 0 synthetic Track rows, debounce poll, keeps token MC ticks, filters address WS social author
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/elysium/0xTok65',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    const bbLs = new Map();
+    ctx.localStorage = {
+      get length() { return bbLs.size; },
+      key: i => Array.from(bbLs.keys())[i] ?? null,
+      getItem: k => (bbLs.has(k) ? bbLs.get(k) : null),
+      setItem: (k, v) => { bbLs.set(k, String(v)); },
+      removeItem: k => { bbLs.delete(k); }
+    };
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify([{ address: '0xTracked65', label: 'BBAlpha65' }]));
+    ctx.localStorage.setItem('axiom_watchlist', JSON.stringify([{ address: '0xTok65', chain: 99901, symbol: 'BB65', addedAt: 1 }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let bbDomPollReads = 0;
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    const trFrame = doc.querySelector('iframe[data-xxbb-sb-frame="track"]');
+    assert.ok(trFrame, 'BasedBot mounts track feeder iframe');
+    const trBody = makeEl('body');
+    const origTrQsa = trBody.querySelectorAll.bind(trBody);
+    trBody.querySelectorAll = s => {
+      bbDomPollReads++;
+      return origTrQsa(s);
+    };
+    trFrame.contentDocument = {
+      location: { pathname: '/trackers', search: '' },
+      body: trBody
+    };
+    bbDomPollReads = 0;
+    for (let i = 0; i < 4; i++) {
+      bh.handleBasedbotTapMessage({
+        __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'worker_batch',
+        body: { t: 'messages', batch: [{ type: 'SWAP_INSERT', data: { pool_address: '0xPool65', token_address: '0xTok65', from_address: '0xTracked65', side: 'buy', valueUsd: 500 + i, market_cap_usd: 333000 + i * 1000 } }] }
+      }, ctx.window, 'https://basedbot.app');
+    }
+    assert.equal(bh.getCache('all', 'track'), null, 'BasedBot WS SWAP_INSERT creates 0 synthetic Track rows');
+    assert.ok(bbDomPollReads >= 1, 'BasedBot WS track signal triggers leading pollAll');
+    const bbAfterLead = bbDomPollReads;
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'worker_batch',
+      body: { t: 'messages', batch: [{ type: 'SWAP_INSERT', data: { pool_address: '0xPool65', token_address: '0xTok65', from_address: '0xTracked65', side: 'buy', valueUsd: 900 } }] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(bbDomPollReads, bbAfterLead, 'BasedBot bursts within 1200ms debounce do not re-poll immediately');
+    assert.equal(bh.basedbotTokenMeta.get('elysium:0xtok65')?.mc, '$336K', 'BasedBot WS token MC tick still updates metadata');
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: {
+        t: 'messages',
+        batch: [
+          { type: 'SOCIAL_POST', data: { author: { displayName: '0x1042...16d3', handle: 'addr1' }, text: 'Bad addr tweet', postedAt: Date.now() } },
+          { type: 'SOCIAL_POST', data: { author: { displayName: 'CleanAuthor65', handle: 'clean65' }, text: 'Valid post', postedAt: Date.now() } }
+        ]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    const bbTw = bh.getCache('all', 'twitter_all') || [];
+    assert.equal(bbTw.some(x => x.author === '0x1042...16d3'), false, 'BasedBot drops address WS social author');
+    assert.equal(bbTw.some(x => x.author === 'CleanAuthor65'), true, 'BasedBot keeps normal WS social author');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (4) Ave.ai: WS track/monitor create 0 synthetic rows, debounce poll, filter base58 WS social author
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve65-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'monitor', 'recent'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    let aveFetchCalls = 0;
+    ctx.fetch = async () => {
+      aveFetchCalls++;
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await ctx.xxAvePrefs.watch((m, l, p, opts) => ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const ah = ctx.xxAveSidebarHelpers;
+    aveFetchCalls = 0;
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'simple_tx', body: { event: 'simple_tx', data: { msg: { token: 'SoAve65', chain: 'solana', wallet_address: 'FavW65', side: 'buy', native_amount: 2, tx_hash: 't65' } } } }
+    });
+    assert.equal(ah.getCache('all', 'track'), null, 'Ave WS simple_tx creates 0 synthetic Track rows');
+    assert.ok(aveFetchCalls >= 1, 'Ave WS track signal triggers leading pollAll');
+    const avAfterLead = aveFetchCalls;
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'simple_tx', body: { event: 'simple_tx', data: { msg: { token: 'SoAve65b', chain: 'solana', wallet_address: 'FavW65', side: 'sell', native_amount: 1, tx_hash: 't65b' } } } }
+    });
+    assert.equal(aveFetchCalls, avAfterLead, 'Ave WS track burst inside 1200ms window does not re-poll immediately');
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'gold_signal', body: { event: 'gold_signal', data: { token: 'SoAve65', chain: 'solana', signal_type: 'Gold', inflow_usd: 9000 } } }
+    });
+    assert.equal(ah.getCache('all', 'monitor'), null, 'Ave WS gold_signal creates 0 synthetic Monitor rows');
+
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: {
+        __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'public_twitter',
+        body: {
+          event: 'public_twitter',
+          data: {
+            posts: [
+              { tweet_id: 'av_bad', author: { name: 'DfeN5vFzXsSam7EqKr8X87Ddi6eVSMo3aWjGuRpqJj15', username: 'soladdr' }, content: 'Drop base58' },
+              { tweet_id: 'av_ok', author: { name: 'AveAlpha', username: 'avealpha' }, content: 'Keep normal' }
+            ]
+          }
+        }
+      }
+    });
+    const avTw = ah.getCache('all', 'twitter') || [];
+    assert.equal(avTw.some(x => x.author === 'DfeN5vFzXsSam7EqKr8X87Ddi6eVSMo3aWjGuRpqJj15'), false, 'Ave drops long base58 WS twitter author');
+    assert.equal(avTw.some(x => x.author === 'AveAlpha'), true, 'Ave keeps normal WS twitter author');
+    ctx.xxAveSidebarSync(false);
+  }
+});
+
+// 66. Real-time parity audit: BasedBot fake-DOM track guard, DeBot/Ave 450ms post-WS DB-lag catchup, object-token WS & GMGN price*supply MC ticks
+await checkAsync('Real-time parity audit: BasedBot fake-DOM track guard, DeBot/Ave 450ms post-WS DB-lag catchup, object-token WS & GMGN price*supply MC ticks', async () => {
+  const tick = (ms = 25) => new Promise(r => setTimeout(r, ms));
+
+  // (1) BasedBot: sanitizeCachedItems strips cached dom: + Tracker rows on boot & readBasedbotTrackDom skips token-only /trackers links
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/trackers',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.sessionStorage.setItem('xxyy_basedbot_sb_cache_v1', JSON.stringify({
+      'all:track': [
+        { kind: 'track', id: 'dom:solana:SoFake66', chain: 'solana', addr: 'SoFake66', symbol: 'FAKE66', maker: 'Tracker', side: 'buy', amount: '$99K', age: '1s' },
+        { kind: 'track', id: 'api:tx66', chain: 'solana', addr: 'SoReal66', symbol: 'REAL66', maker: 'Whale66', side: 'buy', amount: '2 SOL', mc: '$99K', age: '5s', tsMs: Date.now() - 5000 }
+      ]
+    }));
+    const tokenOnlyLink = makeEl('a', { attrs: { href: '/token/solana/SoNoTrade66' }, text: 'NOTRD' });
+    const rowEl = makeEl('tr', {}, makeEl('td', {}, tokenOnlyLink), makeEl('td', {}, makeEl('span', { text: '$120K' })));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowEl));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    const trBootCache = bh.getCache('all', 'track') || [];
+    assert.equal(trBootCache.some(x => x.id === 'dom:solana:SoFake66'), false, 'BasedBot boot cache purges fake dom: + Tracker rows');
+    assert.equal(trBootCache.some(x => x.id === 'api:tx66'), true, 'BasedBot boot cache keeps real API track rows');
+    const domRead = bh.FEEDS.track.read(doc, 'solana');
+    assert.equal(Array.isArray(domRead) && domRead.length === 0, true, 'readBasedbotTrackDom must return [] when /trackers row lacks wallet & trade action');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (2) DeBot: object-shaped node.token triggers track signal & single +450ms catchup catches lagging REST API without 2nd WS push
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/robinhood/214612_0xLagTok66',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'twitter'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    let lagApiCalls = 0;
+    let commitAt = Infinity;
+    ctx.fetch = async (url, init) => {
+      const u = String(url || '');
+      if (u.includes('/api/wallet/group/list') || u.includes('/api/wallet/remark/list')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+      }
+      if (u.includes('/api/wallet/track/transactions')) {
+        let reqBody = null;
+        try { reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body; } catch {}
+        if (Array.isArray(reqBody?.chains) && reqBody.chains.length > 1) {
+          lagApiCalls++;
+          if (Date.now() < commitAt) {
+            return { ok: true, status: 200, json: async () => ({ code: 0, data: { transactions: [], meta: { token: {}, wallet: {} } } }) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              code: 0,
+              data: {
+                transactions: [{
+                  uuid: 'tx_lag_66',
+                  chain: 'robinhood',
+                  token: '0xlagtok66',
+                  trader: '0xwallet66',
+                  op: 'buy',
+                  base_token_amount: 2,
+                  price: 0.05,
+                  mc: 500000,
+                  time: Math.floor(Date.now() / 1000)
+                }],
+                meta: {
+                  token: { '0xlagtok66': { chain: 'robinhood', symbol: 'LAG66' } },
+                  wallet: { '0xwallet66': { kol_smart_wallet: { alias: 'LagWallet66' } } }
+                }
+              }
+            })
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { transactions: [], meta: { token: {}, wallet: {} } } }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const hostEl = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { className: 'page-wrapper' }, hostEl));
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await ctx.xxDebotPrefs.watch((m, l, p, opts) => ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(45);
+
+    const dh = ctx.xxDebotSidebarHelpers;
+    lagApiCalls = 0;
+    commitAt = Date.now() + 120;
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'token-position-update',
+        body: {
+          type: 'socket-event',
+          kind: 'main',
+          event: 'token-position-update',
+          args: [{ chain: 'robinhood', token: { address: '0xLagTok66' }, wallet: '0xWallet66', position_action: 'add' }]
+        }
+      }
+    });
+    await tick(30);
+    assert.equal(lagApiCalls, 1, 'DeBot object-token WS trade triggers leading native track fetch');
+    assert.equal((dh.getCache('all', 'track') || []).length, 0, 'DeBot track still empty before REST commits');
+    await tick(600);
+    assert.equal(lagApiCalls, 2, 'DeBot schedules one +450ms catchup retry when leading fetch returns unchanged');
+    assert.equal((dh.getCache('all', 'track') || []).some(x => x.symbol === 'LAG66' && x.maker === 'LagWallet66'), true, 'DeBot +450ms catchup loads committed LAG66 track row');
+    await tick(550);
+    assert.equal(lagApiCalls, 2, 'DeBot catchup retry does not chain additional polls');
+    ctx.xxDebotSidebarSync(false);
+  }
+
+  // (3) Ave.ai: single +450ms catchup catches lagging REST API & pagehide cancels pending native poll timers
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve66-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'recent'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    let aveTrackApiCalls = 0;
+    let aveCommitAt = Infinity;
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/v2api/fav_users/v1/user/historyMonitorv2')) {
+        aveTrackApiCalls++;
+        if (Date.now() < aveCommitAt) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              status: 1,
+              data: {
+                list: [{
+                  wallet_address: 'FavW66',
+                  token_address: 'SoAveOld66',
+                  token_symbol: 'AVEOLD66',
+                  chain: 'solana',
+                  action: 'buy',
+                  amount_usd: 100,
+                  created_at: Math.floor(Date.now() / 1000) - 60
+                }]
+              }
+            })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 1,
+            data: {
+              list: [
+                {
+                  wallet_address: 'FavW66',
+                  wallet_name: 'AveWhale66',
+                  token_address: 'SoAveLag66',
+                  token_symbol: 'AVELAG66',
+                  chain: 'solana',
+                  action: 'buy',
+                  amount_usd: 3500,
+                  tx_hash: 'av_lag_66',
+                  created_at: Math.floor(Date.now() / 1000)
+                },
+                {
+                  wallet_address: 'FavW66',
+                  token_address: 'SoAveOld66',
+                  token_symbol: 'AVEOLD66',
+                  chain: 'solana',
+                  action: 'buy',
+                  amount_usd: 100,
+                  created_at: Math.floor(Date.now() / 1000) - 60
+                }
+              ]
+            }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await ctx.xxAvePrefs.watch((m, l, p, opts) => ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(45);
+
+    const ah = ctx.xxAveSidebarHelpers;
+    aveTrackApiCalls = 0;
+    aveCommitAt = Date.now() + 120;
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'simple_tx', body: { event: 'simple_tx', data: { msg: { token: 'SoAveLag66', chain: 'solana', wallet_address: 'FavW66', side: 'buy', native_amount: 3.5, tx_hash: 'av_lag_66' } } } }
+    });
+    await tick(30);
+    assert.equal(aveTrackApiCalls, 1, 'Ave simple_tx triggers leading historyMonitorv2 fetch');
+    await tick(600);
+    assert.equal(aveTrackApiCalls, 2, 'Ave schedules one +450ms catchup retry when leading fetch sees stale response');
+    assert.equal((ah.getCache('all', 'track') || []).some(x => x.symbol === 'AVELAG66'), true, 'Ave +450ms catchup loads committed AVELAG66 row');
+
+    // Verify pagehide cancels queued 1200ms trailing poll timer
+    await tick(1150);
+    aveTrackApiCalls = 0;
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'simple_tx', body: { event: 'simple_tx', data: { msg: { token: 'SoAve66b', chain: 'solana', wallet_address: 'FavW66', side: 'buy', native_amount: 1, tx_hash: 'av_ph_1' } } } }
+    });
+    await tick(20);
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'simple_tx', body: { event: 'simple_tx', data: { msg: { token: 'SoAve66c', chain: 'solana', wallet_address: 'FavW66', side: 'sell', native_amount: 1, tx_hash: 'av_ph_2' } } } }
+    });
+    const afterBurst = aveTrackApiCalls;
+    assert.equal(afterBurst, 1, 'Leading burst fires before pagehide');
+    ctx.window.dispatchEvent({ type: 'pagehide' });
+    await tick(1300);
+    assert.equal(aveTrackApiCalls, afterBurst, 'Ave pagehide must cancel pending trailing native poll timer');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // (4) GMGN: applyGmgnLiveTokenTicks computes price*total_supply MC and reuses remembered supply on price-only ticks
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/sol/token/SoSupply66' });
+    ctx.fetch = undefined;
+    ctx.chrome = makeChromeStore({
+      sidebarColsVer: 2,
+      sidebarCols: [{ id: 'c1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false }]
+    });
+    bodyEl.append(makeEl('main', {}, makeEl('div', {}, makeEl('div', {}))));
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-sidebar', 'xxyy');
+    await ctx.xxPrefs.watch((m, l, p, opts) => ctx.xxSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(25);
+
+    const gh = ctx.xxSidebarHelpers;
+    gh.saveCache('sol', 'trending', [{
+      kind: 'token', title: 'SUP66', href: '/sol/token/SoSupply66', mc: '$100K', value: '+1%', pct24h: '+1%', down: false
+    }]);
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { chain: 'sol', address: 'SoSupply66', price: 0.0004, total_supply: 1000000000 }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal(gh.getCache('sol', 'trending')?.[0]?.mc, '$400K', 'GMGN computes MC from price * total_supply');
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { chain: 'sol', address: 'SoSupply66', price: 0.00065 }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal(gh.getCache('sol', 'trending')?.[0]?.mc, '$650K', 'GMGN reuses remembered supply on subsequent price-only WS tick');
+    ctx.xxSidebarSync(false);
+  }
+});
+
+// 67. Claude Opus cross-audit fixes: H1 BasedBot track MC, H2 Ave trending category guard, H3/L4/M1 GMGN WS tick isolation & REST overlay, M2 forced in-flight chain, L1-L3 recency/observer/mcNum
+await checkAsync('Claude Opus cross-audit fixes: H1 BasedBot track MC, H2 Ave trending category guard, H3/L4/M1 GMGN WS tick isolation & REST overlay, M2 forced in-flight chain, L1-L3 recency/observer/mcNum', async () => {
+  const tick = (ms = 25) => new Promise(r => setTimeout(r, ms));
+
+  // (1) H1: BasedBot track rows preserve execution-time mc when /api/tokens?tab=gainers updates live token meta
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/elysium/0xH1Tok67',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+        { id: 'c2', tabs: ['fav'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await ctx.xxBasedbotPrefs.watch((m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    bh.saveCache('elysium', 'track', [{
+      kind: 'track', id: 'tx_h1_67', chain: 'elysium', addr: '0xH1Tok67', symbol: 'H1T', href: '/token/elysium/0xH1Tok67',
+      maker: 'ExecWallet', side: 'buy', sideText: '买入', amount: '1.5 ETH', mc: '$50K', tsMs: Date.now() - 3000, age: '3s'
+    }]);
+    bh.saveCache('elysium', 'fav', [{
+      kind: 'token', id: 'elysium:0xh1tok67', chain: 'elysium', addr: '0xH1Tok67', title: 'H1T', href: '/token/elysium/0xH1Tok67',
+      mc: '$50K', mcAt: 1, pct24h: '+5%', pct: '+5%'
+    }]);
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, path: '/api/tokens', search: '?tab=gainers&chain=elysium&timeframe=24h',
+      body: [{ address: '0xH1Tok67', chain: 'elysium', symbol: 'H1T', market_cap_usd: 900000, price_change_24h: 120 }]
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(bh.getCache('elysium', 'track')?.[0]?.mc, '$50K', 'H1: BasedBot track row must keep execution-time MC ($50K), not live $900K');
+    assert.equal(bh.getCache('elysium', 'fav')?.[0]?.mc, '$900K', 'H1: BasedBot fav token row must update to live $900K');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (2) H2 + M2: Ave ignores /v2api/pump/v1/list & non-hot treasure/list for trending, and chains forced fetch after in-flight request
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve67-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['trending', 'track'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    let slowResolve = null;
+    let trackFetchNum = 0;
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/v2api/fav_users/v1/user/historyMonitorv2')) {
+        const myCall = ++trackFetchNum;
+        if (myCall === 1) {
+          await new Promise(r => { slowResolve = r; });
+          return {
+            ok: true, status: 200,
+            json: async () => ({ status: 1, data: { list: [{ wallet_address: 'W67', token_address: 'SoOld67', token_symbol: 'OLD67', chain: 'solana', action: 'buy', amount_usd: 100, created_at: Math.floor(Date.now() / 1000) - 20 }] } })
+          };
+        }
+        return {
+          ok: true, status: 200,
+          json: async () => ({ status: 1, data: { list: [{ wallet_address: 'W67', token_address: 'SoNew67', token_symbol: 'NEW67', chain: 'solana', action: 'buy', amount_usd: 999, created_at: Math.floor(Date.now() / 1000) }] } })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const avHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, avHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await ctx.xxAvePrefs.watch((m, l, p, opts) => ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(25);
+
+    const ah = ctx.xxAveSidebarHelpers;
+    ah.saveCache('solana', 'trending', [{ kind: 'token', chain: 'solana', title: 'HOT67', href: '/token/SoHot67-solana', mc: '$500K', pct24h: '+20%' }]);
+    ah.handleTapMessage({
+      origin: 'https://ave.ai', source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, path: '/v2api/pump/v1/list', search: '?chain=solana', body: { status: 1, data: { list: [{ symbol: 'PUMP67', token: 'SoPump67', chain: 'solana', market_cap: 111000 }] } } }
+    });
+    ah.handleTapMessage({
+      origin: 'https://ave.ai', source: ctx.window,
+      data: { __xxavTap: 1, v: 1, status: 200, path: '/v1api/v4/tokens/treasure/list', search: '?category=gainers&chain=solana', body: { status: 1, data: { list: [{ symbol: 'GAIN67', token: 'SoGain67', chain: 'solana', market_cap: 222000 }] } } }
+    });
+    const trendAfter = ah.getCache('solana', 'trending') || [];
+    assert.equal(trendAfter.some(x => x.title === 'HOT67'), true, 'H2: Ave keeps original trending list');
+    assert.equal(trendAfter.some(x => x.title === 'PUMP67' || x.title === 'GAIN67'), false, 'H2: pump/list and category=gainers must NOT overwrite Ave trending column');
+
+    const p1 = ah.fetchAveFeedApi('track', 'solana', 1, { force: false });
+    await tick(10);
+    assert.equal(trackFetchNum, 1, 'First Ave track fetch in flight');
+    const p2 = ah.fetchAveFeedApi('track', 'solana', 1, { force: true });
+    slowResolve();
+    await Promise.all([p1, p2]);
+    assert.equal(trackFetchNum, 2, 'M2: forced fetchAveFeedApi during in-flight request chains a fresh follow-up fetch');
+    assert.equal((ah.getCache('all', 'track') || []).some(x => x.symbol === 'NEW67'), true, 'M2: chained forced fetch populates NEW67');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // (3) H3 + M1 + L4: gmgn-tap skips querySelector on WS, GMGN isolates explicit chain ticks, preserves WS over older REST, skips storage writes when hidden
+  {
+    let tapQsaCount = 0;
+    class TapMockWS {
+      constructor() { this._l = {}; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      emit(raw) { for (const fn of this._l.message || []) fn({ data: raw }); }
+    }
+    const gPosted = [];
+    const gWin = {
+      location: { origin: 'https://gmgn.ai', href: 'https://gmgn.ai/sol/token/SoTap67', hostname: 'gmgn.ai' },
+      document: {
+        querySelector: () => { tapQsaCount++; return null; }
+      },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; }, text: async () => '{"code":0}' }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      WebSocket: TapMockWS,
+      postMessage: (m, o) => gPosted.push({ m, o })
+    };
+    gWin.top = gWin;
+    const gTapCtx = { window: gWin, document: gWin.document, fetch: gWin.fetch, XMLHttpRequest: gWin.XMLHttpRequest, WebSocket: TapMockWS, URL, URLSearchParams, Response, globalThis: null };
+    gTapCtx.globalThis = gTapCtx;
+    vm.runInNewContext(readText('gmgn-tap.js'), gTapCtx);
+    const ws67 = new gTapCtx.window.WebSocket('wss://ws.gmgn.ai/ws');
+    ws67.emit('{"address":"SoTap67","market_cap":123000}');
+    assert.equal(tapQsaCount, 0, 'H3: gmgn-tap must NOT call querySelector (detectActiveXTab) on WS frames');
+    assert.equal(gPosted.length, 1);
+
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/sol/token/SoFav67' });
+    ctx.fetch = undefined;
+    let warmSetCount = 0;
+    const gmLs = new Map();
+    ctx.localStorage = {
+      get length() { return gmLs.size; },
+      key: i => Array.from(gmLs.keys())[i] ?? null,
+      getItem: k => (gmLs.has(k) ? gmLs.get(k) : null),
+      setItem: (k, v) => { if (k === 'xxsb_warm_v2') warmSetCount++; gmLs.set(k, String(v)); },
+      removeItem: k => { gmLs.delete(k); }
+    };
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.chrome = makeChromeStore({
+      sidebarColsVer: 2,
+      sidebarCols: [{ id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false }]
+    });
+    bodyEl.append(makeEl('main', {}, makeEl('div', {}, makeEl('div', {}))));
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-sidebar', 'xxyy');
+    await ctx.xxPrefs.watch((m, l, p, opts) => ctx.xxSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(25);
+
+    const gh = ctx.xxSidebarHelpers;
+    gh.saveCache('eth', 'fav', [{ kind: 'token', chain: 'eth', title: 'SAMEETH', href: '/eth/token/0xsameaddr67', mc: '$100K', value: '+1%', pct24h: '+1%', down: false }]);
+    gh.saveCache('bsc', 'fav', [{ kind: 'token', chain: 'bsc', title: 'SAMEBSC', href: '/bsc/token/0xsameaddr67', mc: '$100K', value: '+1%', pct24h: '+1%', down: false }]);
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { chain: 'bsc', address: '0xSameAddr67', market_cap: 555000 }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal(gh.getCache('bsc', 'fav')?.[0]?.mc, '$555K', 'L4: explicit bsc tick updates bsc fav row');
+    assert.equal(gh.getCache('eth', 'fav')?.[0]?.mc, '$100K', 'L4: explicit bsc tick must NOT leak onto eth row with same address');
+
+    gh.saveCache('sol', 'fav', [{ kind: 'token', chain: 'sol', title: 'OVL67', href: '/sol/token/SoOvl67', mc: '$200K', value: '+2%', pct24h: '+2%', down: false }]);
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { chain: 'sol', address: 'SoOvl67', market_cap: 777000, price_change_percent24h: 45 }
+    }, ctx.window, 'https://gmgn.ai');
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, path: '/api/v1/follow_token/following_group_tokens/sol',
+      body: { code: 0, data: [{ chain: 'sol', address: 'SoOvl67', symbol: 'OVL67', market_cap: 300000, price_change_percent24h: 5 }] }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal(gh.getCache('sol', 'fav')?.[0]?.mc, '$777K', 'M1: REST fav snapshot must NOT roll back fresher <60s WS tick');
+    assert.equal(gh.getCache('sol', 'fav')?.[0]?.pct24h, '+45%', 'M1: REST fav snapshot must preserve fresher WS pct24h');
+
+    const warmBeforeHidden = warmSetCount;
+    doc.hidden = true;
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: { chain: 'sol', address: 'SoOvl67', market_cap: 888000 }
+    }, ctx.window, 'https://gmgn.ai');
+    await tick(30);
+    assert.equal(warmSetCount, warmBeforeHidden, 'H3: WS tick while document.hidden must NOT write localStorage immediately');
+    doc.hidden = false;
+    doc.dispatchEvent?.({ type: 'visibilitychange' });
+    // Also trigger listeners registered on doc.addEventListener if present
+    ctx.xxSidebarSync(false);
+  }
+
+  // (4) L1 + L3: DeBot warm cache trims by warmCacheTs recency & readCurrentDeBotTokenDomMeta updates mcNum on mcChanged
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoDb67',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['recent'], active: 'recent', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.localStorage.setItem('history_bar', JSON.stringify([{ chain: 'solana', address: 'SoDb67', symbol: 'DB67' }]));
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const mcSpan = makeEl('span', { text: '$200K' });
+    const hdr = makeEl('div', {}, makeEl('span', { text: '市值' }), mcSpan);
+    const dbRowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, makeEl('div', { className: 'flex-1' }, hdr));
+    bodyEl.append(makeEl('div', { className: 'page-wrapper' }, dbRowHost));
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    doc.documentElement.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await ctx.xxDebotPrefs.watch((m, l, p, opts) => ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const dh = ctx.xxDebotSidebarHelpers;
+    assert.equal(dh.getCache('solana', 'recent')?.[0]?.mcNum, 200000, 'Initial header MC populates mcNum = 200000');
+    mcSpan.textContent = '$850K';
+    dh.pollAll();
+    assert.equal(dh.getCache('solana', 'recent')?.[0]?.mc, '$850K', 'L3: pollAll updates header MC to $850K');
+    assert.equal(dh.getCache('solana', 'recent')?.[0]?.mcNum, 850000, 'L3: readCurrentDeBotTokenDomMeta must update mcNum when header DOM MC changes');
+
+    // L1: Insert an early key ('all:track'), then 25 newer keys, then re-touch 'all:track' so it stays newest by warmCacheTs
+    dh.saveCache('all', 'track', [{ kind: 'track', chain: 'solana', maker: 'KeepMe', symbol: 'KEEP67', href: '/token/solana/SoKeep67' }]);
+    const chains7 = ['solana', 'bsc', 'eth', 'base', 'arbitrum', 'optimism', 'polygon'];
+    const feeds5 = ['trending', 'monitor', 'fav', 'recent'];
+    for (const c of chains7) {
+      for (const f of feeds5) {
+        dh.saveCache(c, f, [{ kind: 'token', chain: c, title: 'T', href: `/token/${c}/Tok_${c}_${f}`, mc: '$10K' }], { immediate: false });
+      }
+    }
+    await tick(5);
+    dh.saveCache('all', 'track', [{ kind: 'track', chain: 'solana', maker: 'KeepMe', symbol: 'KEEP67', href: '/token/solana/SoKeep67' }], { immediate: true });
+    const warmObj = JSON.parse(ctx.localStorage.getItem('xxdb_warm_v2') || '{}');
+    assert.ok(warmObj['all:track'], 'L1: warmCacheTs recency trimming preserves actively updated early-inserted key all:track');
+    assert.ok(Object.keys(warmObj).length <= 24, 'L1: warm cache remains bounded at <= 24 entries');
+    ctx.xxDebotSidebarSync(false);
+  }
+});
+
+// 68. Track cards hide empty wallet avatar black circle across all 4 sidebars while preserving real avatars
+await checkAsync('68. Track cards hide empty wallet avatar black circle across all 4 sidebars while preserving real avatars', async () => {
+  for (const [file, cls] of [
+    ['debot-sidebar.css', '.xxdb-sb-av-wallet'],
+    ['basedbot-sidebar.css', '.xxbb-sb-av-wallet'],
+    ['ave-sidebar.css', '.xxav-sb-av-wallet'],
+    ['sidebar.css', '.sb-av-wallet']
+  ]) {
+    const css = readText(file);
+    const escaped = cls.replace('.', '\\.');
+    const re = new RegExp(`${escaped}\\[data-empty="true"\\]\\s*\\{\\s*display\\s*:\\s*none\\s*;\\s*\\}`);
+    assert.ok(re.test(css), `${file} must hide ${cls}[data-empty="true"] with display: none`);
+  }
+
+  // DeBot: empty walletAvatar sets data-empty="true" without img/i; updating in place with real avatar restores <img>
+  {
+    const { ctx, doc, makeEl } = createTestDomEnv({
+      pathname: '/token/eth/0xreact68',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const trItem = {
+      id: 'tx68-db',
+      kind: 'track',
+      chain: 'eth',
+      maker: '砸盘波段rootai地址',
+      side: 'buy',
+      dir: 'buy',
+      sideText: '买入',
+      amount: '0.01755 ETH',
+      symbol: 'REACT',
+      mc: '$256.1K',
+      walletAvatar: '',
+      href: '/token/eth/0xreact68'
+    };
+    ctx.sessionStorage.setItem('xxdb_sb_cache_v2', JSON.stringify({ 'all:track': [trItem] }));
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    const mainPane = makeEl('div', { style: { flex: '1 1 0%' } });
+    const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1280 }, mainPane);
+    doc.body.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxDebotSidebarHelpers.renderDeBotSidebar(true, 'zh', { sidebarCols: cols });
+    const avBox = rowHost.querySelector('[data-xxdb-sb-kind="track"] .xxdb-sb-av-wallet');
+    assert.ok(avBox, 'DeBot track card still builds .xxdb-sb-av-wallet container');
+    assert.equal(avBox.dataset.empty, 'true', 'DeBot empty walletAvatar sets data-empty="true" so CSS hides it');
+    assert.equal(avBox.querySelector('img'), null, 'DeBot empty walletAvatar has no <img>');
+    assert.equal(avBox.querySelector('i'), null, 'DeBot empty walletAvatar has no fallback <i>');
+
+    const realUrl = 'https://cdn.debot.ai/ava/wallet68.png';
+    ctx.xxDebotSidebarHelpers.saveCache('all', 'track', [{ ...trItem, walletAvatar: realUrl }]);
+    ctx.xxDebotSidebarHelpers.renderDeBotSidebar(true, 'zh', { sidebarCols: cols });
+    const updatedBox = rowHost.querySelector('[data-xxdb-sb-kind="track"] .xxdb-sb-av-wallet');
+    assert.notEqual(updatedBox?.dataset?.empty, 'true', 'DeBot real walletAvatar clears data-empty on in-place update');
+    assert.equal(updatedBox?.querySelector('img')?.getAttribute('src'), realUrl, 'DeBot real walletAvatar renders <img> on in-place update');
+  }
+
+  // GMGN: empty walletAvatar sets data-empty="true" with zero <img>/<i> (no black initial circle); real avatar renders <img>
+  {
+    const { ctx, doc, makeEl } = createTestDomEnv({
+      pathname: '/eth/token/0xreact68',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    doc.body.append(makeEl('main', { clientWidth: 1440 }));
+    doc.documentElement.setAttribute('data-xxyy-sidebar', 'xxyy');
+    const gh = ctx.xxSidebarHelpers;
+    const gmgnTrItem = {
+      id: 'tx68-gm',
+      kind: 'track',
+      chain: 'eth',
+      maker: '砸盘波段rootai地址',
+      dir: 'buy',
+      sideText: '买入',
+      amount: '0.01755 ETH',
+      symbol: 'REACT',
+      mc: '$256.1K',
+      walletAvatar: '',
+      href: '/eth/token/0xreact68'
+    };
+    gh.saveCache('eth', 'track', [gmgnTrItem]);
+    const cols = [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'eth', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: cols });
+    const avBox = doc.querySelector('aside[data-xxsb] [data-xxsb-kind="track"] .sb-av-wallet');
+    assert.ok(avBox, 'GMGN track card builds .sb-av-wallet container');
+    assert.equal(avBox.dataset.empty, 'true', 'GMGN empty walletAvatar sets data-empty="true" so CSS hides it');
+    assert.equal(avBox.querySelector('img'), null, 'GMGN empty walletAvatar has no <img>');
+    assert.equal(avBox.querySelector('i'), null, 'GMGN empty walletAvatar has no initial-letter circle <i>');
+
+    const realGmUrl = 'https://cdn.gmgn.ai/ava/wallet68.png';
+    gh.saveCache('eth', 'track', [{ ...gmgnTrItem, walletAvatar: realGmUrl }]);
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: cols });
+    const updatedGmBox = doc.querySelector('aside[data-xxsb] [data-xxsb-kind="track"] .sb-av-wallet');
+    assert.notEqual(updatedGmBox?.dataset?.empty, 'true', 'GMGN real walletAvatar clears data-empty on in-place update');
+    assert.equal(updatedGmBox?.querySelector('img')?.getAttribute('src'), realGmUrl, 'GMGN real walletAvatar renders <img> on in-place update');
+    ctx.xxSidebarSync(false);
+  }
+});
+
+// 69. 4-DEX per-column width controls (*prefs.js, popup.js, Alt+X popovers, and live --xx*-sb-w sidebar sync)
+await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Alt+X popovers & live --xx*-sb-w sidebars', async () => {
+  const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+  // (1) Uniform *prefs.js API, clamping, collapsed preservation, chrome-extension: localStorage skip, and onChanged ts ordering
+  const prefsSpecs = [
+    {
+      name: 'gmgn', file: 'prefs.js', globalKey: 'xxPrefs', lsColsKey: 'xxyy_gmgn_sidebar_cols_v1',
+      colsKey: 'sidebarCols', tsKey: 'sidebarColsTs', verKey: 'sidebarColsVer'
+    },
+    {
+      name: 'debot', file: 'debot-prefs.js', globalKey: 'xxDebotPrefs', lsColsKey: 'xxyy_debot_sidebar_cols_v1',
+      colsKey: 'debot_sidebarCols', tsKey: 'debot_sidebarColsTs', verKey: 'debot_sidebarColsVer'
+    },
+    {
+      name: 'basedbot', file: 'basedbot-prefs.js', globalKey: 'xxBasedbotPrefs', lsColsKey: 'xxyy_basedbot_sidebar_cols_v1',
+      colsKey: 'basedbot_sidebarCols', tsKey: 'basedbot_sidebarColsTs', verKey: 'basedbot_sidebarColsVer'
+    },
+    {
+      name: 'ave', file: 'ave-prefs.js', globalKey: 'xxAvePrefs', lsColsKey: 'xxyy_ave_sidebar_cols_v1',
+      colsKey: 'ave_sidebarCols', tsKey: 'ave_sidebarColsTs', verKey: 'ave_sidebarColsVer'
+    }
+  ];
+
+  for (const spec of prefsSpecs) {
+    // (a) Page context: updateCol/setColWidth/removeCol + clamping + collapsed preservation + onChanged ts ordering
+    const store = {
+      [spec.colsKey]: [
+        { id: 'c1', tabs: ['monitor', 'track'], active: 'monitor', collapsed: true, width: 288, xSub: 'all', cfg: false },
+        { id: 'c2', tabs: ['twitter', 'trending'], active: 'twitter', collapsed: false, width: 320, xSub: 'mine', cfg: false }
+      ],
+      [spec.tsKey]: 1000,
+      [spec.verKey]: 3
+    };
+    const listeners = [];
+    const lsMap = new Map();
+    const ctx = {
+      navigator: { language: 'zh-CN' },
+      location: { protocol: 'https:', hostname: 'example.com' },
+      localStorage: {
+        getItem: k => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: k => { lsMap.delete(String(k)); }
+      },
+      chrome: {
+        storage: {
+          local: {
+            async get(ks) {
+              const out = {};
+              for (const k of ks) if (k in store) out[k] = structuredClone(store[k]);
+              return out;
+            },
+            async set(obj) {
+              const ch = {};
+              for (const [k, v] of Object.entries(obj)) {
+                ch[k] = { oldValue: store[k], newValue: structuredClone(v) };
+                store[k] = structuredClone(v);
+              }
+              for (const fn of listeners) fn(ch, 'local');
+            }
+          },
+          onChanged: {
+            addListener: fn => listeners.push(fn),
+            removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+          }
+        }
+      },
+      globalThis: null
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText(spec.file), ctx);
+    const p = ctx[spec.globalKey];
+    assert.equal(p.MIN_COL_WIDTH, 200, `${spec.file}: MIN_COL_WIDTH === 200`);
+    assert.equal(p.MAX_COL_WIDTH, 620, `${spec.file}: MAX_COL_WIDTH === 620`);
+    assert.equal(p.DEFAULT_COL_WIDTH, 288, `${spec.file}: DEFAULT_COL_WIDTH === 288`);
+    assert.equal(typeof p.updateCol, 'function', `${spec.file}: updateCol exported`);
+    assert.equal(typeof p.setColWidth, 'function', `${spec.file}: setColWidth exported`);
+    assert.equal(typeof p.removeCol, 'function', `${spec.file}: removeCol exported`);
+
+    let latestOpts = null;
+    await p.watch((_m, _l, _parts, opts) => { latestOpts = opts; });
+    assert.equal(latestOpts.sidebarCols.length, 2);
+
+    await p.setColWidth('c1', 120); // clamp low -> 200, keep collapsed: true
+    assert.equal(latestOpts.sidebarCols[0].width, 200, `${spec.file}: low clamp -> 200`);
+    assert.equal(latestOpts.sidebarCols[0].collapsed, true, `${spec.file}: setColWidth preserves collapsed=true`);
+    assert.equal(latestOpts.sidebarCols[0].id, 'c1');
+
+    await p.setColWidth(1, 999); // numeric index + high clamp -> 620
+    assert.equal(latestOpts.sidebarCols[1].width, 620, `${spec.file}: numeric index + high clamp -> 620`);
+    assert.equal(latestOpts.sidebarCols[1].xSub, 'mine', `${spec.file}: preserves unrelated col fields`);
+
+    await p.setColWidth('c1', 'not-a-number'); // fallback -> 288
+    assert.equal(latestOpts.sidebarCols[0].width, 288, `${spec.file}: invalid width fallback -> 288`);
+
+    // Simulate external popup update where *sidebarCols precedes *sidebarColsTs in object key order
+    const incomingTs = 88888888;
+    const chOrdered = {
+      [spec.colsKey]: { newValue: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 416 }, { id: 'c2', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320 }] },
+      [spec.tsKey]: { newValue: incomingTs }
+    };
+    for (const fn of listeners) fn(chOrdered, 'local');
+    const lsColsSaved = JSON.parse(lsMap.get(spec.lsColsKey) || '{}');
+    assert.equal(lsColsSaved.t, incomingTs, `${spec.file}: onChanged must write incoming ${spec.tsKey} even when ${spec.colsKey} precedes it`);
+    assert.equal(lsColsSaved.cols?.[0]?.width, 416, `${spec.file}: onChanged updates localStorage col width`);
+
+    await p.removeCol('c2');
+    assert.equal(latestOpts.sidebarCols.length, 1, `${spec.file}: removeCol removes c2`);
+
+    // (b) chrome-extension: protocol skips stale localStorage in getLs()
+    const extLs = new Map([[spec.lsColsKey, JSON.stringify({ v: 1, t: 999999999999, cols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 612 }] })]]);
+    const extCtx = {
+      navigator: { language: 'en-US' },
+      location: { protocol: 'chrome-extension:', hostname: 'ext-id' },
+      localStorage: {
+        getItem: k => (extLs.has(k) ? extLs.get(k) : null),
+        setItem: (k, v) => { extLs.set(String(k), String(v)); }
+      },
+      chrome: {
+        storage: {
+          local: {
+            async get() {
+              return {
+                [spec.colsKey]: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 344 }],
+                [spec.tsKey]: 5000
+              };
+            },
+            async set() {}
+          },
+          onChanged: { addListener: () => {} }
+        }
+      },
+      globalThis: null
+    };
+    extCtx.globalThis = extCtx;
+    vm.runInNewContext(readText(spec.file), extCtx);
+    const extCols = await extCtx[spec.globalKey].getCols();
+    assert.equal(extCols[0].width, 344, `${spec.file}: chrome-extension: protocol must ignore stale localStorage and read chrome.storage.local`);
+  }
+
+  // (2) popup.css + popup.js 4-site per-column width controls, focus/DOM preservation, and reset
+  const popupCss = readText('popup.css');
+  for (const cls of ['.col-widths', '.col-width-row', '.col-width-range', '.col-width-num', '.col-width-reset']) {
+    assert.ok(popupCss.includes(cls), `popup.css must define ${cls}`);
+  }
+  const popEnv = createTestDomEnv({ pathname: '/popup.html', origin: 'chrome-extension://ext', hostname: 'ext' });
+  popEnv.ctx.navigator = { language: 'zh-CN', platform: 'MacIntel' };
+  popEnv.ctx.location.protocol = 'chrome-extension:';
+  const popById = new Map();
+  const regTreeId = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.id) popById.set(node.id, node);
+    for (const ch of node.children || []) regTreeId(ch);
+  };
+  const origPopCreate = popEnv.doc.createElement;
+  popEnv.doc.createElement = tag => {
+    const el = origPopCreate(tag);
+    const origSetAttr = el.setAttribute;
+    el.setAttribute = (k, v) => { origSetAttr(k, v); if (k === 'id') popById.set(String(v), el); };
+    const origAppend = el.append;
+    el.append = (...ns) => { origAppend(...ns); for (const n of ns) regTreeId(n); };
+    return el;
+  };
+  popEnv.doc.getElementById = id => popById.get(id) || null;
+  for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+    const tag = id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div';
+    const el = popEnv.doc.createElement(tag);
+    el.id = id;
+    popById.set(id, el);
+    popEnv.bodyEl.append(el);
+  }
+  const popStore = {
+    popup_site: 'gmgn',
+    popup_site_ts: 1000,
+    sidebarCols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 312 }],
+    sidebarColsTs: 1000,
+    debot_sidebarCols: [{ id: 'd1', tabs: ['track'], active: 'track', collapsed: false, width: 336 }],
+    debot_sidebarColsTs: 1000,
+    basedbot_sidebarCols: [{ id: 'b1', tabs: ['fav'], active: 'fav', collapsed: false, width: 352 }],
+    basedbot_sidebarColsTs: 1000,
+    ave_sidebarCols: [{ id: 'a1', tabs: ['trending'], active: 'trending', collapsed: false, width: 376 }],
+    ave_sidebarColsTs: 1000
+  };
+  popEnv.ctx.chrome = makeChromeStore(popStore);
+  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.1' }) };
+  vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+  vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+  vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+  vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+  vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+  await tick(25);
+
+  const modulesEl = popById.get('modules');
+  for (const [site, colId, initW, nextW, labelNeed] of [
+    ['gmgn', 'c1', 312, 424, '监控'],
+    ['debot', 'd1', 336, 448, '追踪'],
+    ['basedbot', 'b1', 352, 468, '收藏'],
+    ['ave', 'a1', 376, 492, '热门']
+  ]) {
+    popById.get('site-' + site).onclick();
+    const wrap = modulesEl.querySelector('[data-part="col-widths"]');
+    assert.ok(wrap, `popup.js (${site}) must render [data-part="col-widths"]`);
+    const rangeEl = wrap.querySelector(`[data-col-width-range="${colId}"]`);
+    const numEl = wrap.querySelector(`[data-col-width-num="${colId}"]`);
+    const resetEl = wrap.querySelector(`[data-col-width-reset="${colId}"]`);
+    const labelEl = wrap.querySelector('.col-width-label');
+    assert.ok(rangeEl && numEl && resetEl && labelEl, `popup.js (${site}) must render range, num, reset, and label`);
+    assert.ok(labelEl.textContent.includes(labelNeed), `popup.js (${site}) label should include ${labelNeed}, got ${labelEl.textContent}`);
+    assert.equal(rangeEl.getAttribute('min'), '200');
+    assert.equal(rangeEl.getAttribute('max'), '620');
+    assert.equal(rangeEl.getAttribute('step'), '4');
+    assert.equal(rangeEl.value, String(initW));
+    assert.equal(numEl.value, String(initW));
+
+    rangeEl.value = String(nextW);
+    await rangeEl.oninput();
+    await tick(15);
+    assert.equal(numEl.value, String(nextW), `popup.js (${site}) range input syncs number input`);
+    assert.equal(wrap.querySelector(`[data-col-width-range="${colId}"]`), rangeEl, `popup.js (${site}) updates width rows in place without replacing range node`);
+
+    numEl.value = '999';
+    await numEl.onkeydown({ key: 'Enter', preventDefault() {} });
+    await tick(15);
+    assert.equal(numEl.value, '620', `popup.js (${site}) Enter clamps number input to 620`);
+
+    await resetEl.onclick();
+    await tick(15);
+    assert.equal(numEl.value, '288', `popup.js (${site}) reset button restores 288`);
+    assert.equal(rangeEl.value, '288', `popup.js (${site}) reset button updates range to 288`);
+  }
+
+  // Disabled state when sidebar !== 'xxyy'
+  await popEnv.ctx.xxPrefs.part('sidebar', 'gmgn');
+  popById.get('site-gmgn').onclick();
+  await tick(15);
+  assert.equal(modulesEl.querySelector('[data-part="col-widths"]')?.getAttribute('data-disabled'), 'true', 'popup.js disables col-widths when sidebar is native');
+  assert.equal(modulesEl.querySelector('[data-col-width-range="c1"]')?.disabled, true);
+
+  // (3) Alt+X popovers in ui.js, debot.js, basedbot.js, ave.js
+  for (const spec of [
+    {
+      file: 'ui.js', origin: 'https://gmgn.ai', hostname: 'gmgn.ai', pathname: '/sol/token/So111',
+      prefsName: 'xxPrefs', colId: 'c1', partNames: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar']
+    },
+    {
+      file: 'debot.js', origin: 'https://debot.ai', hostname: 'debot.ai', pathname: '/token/solana/So111',
+      prefsName: 'xxDebotPrefs', colId: 'd1', partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar']
+    },
+    {
+      file: 'basedbot.js', origin: 'https://basedbot.app', hostname: 'basedbot.app', pathname: '/token/solana/So111',
+      prefsName: 'xxBasedbotPrefs', colId: 'b1', partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar']
+    },
+    {
+      file: 'ave.js', origin: 'https://ave.ai', hostname: 'ave.ai', pathname: '/token/So111-solana',
+      prefsName: 'xxAvePrefs', colId: 'a1', partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar']
+    }
+  ]) {
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.1' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (!n) continue;
+            if (n.tagName === 'SECTION') {
+              let _html = '';
+              let _sets = 0;
+              Object.defineProperty(n, 'innerHTML', {
+                configurable: true,
+                get: () => _html,
+                set: v => {
+                  _html = String(v);
+                  _sets++;
+                  n._innerHtmlSetCount = _sets;
+                }
+              });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    let cols = [{ id: spec.colId, tabs: ['monitor'], active: 'monitor', collapsed: false, width: 312 }];
+    const widthCalls = [];
+    const watchCbs = [];
+    const modesObj = Object.fromEntries(spec.partNames.map(p => [p, 'xxyy']));
+    const optsObj = { forceDark: true, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false, sidebarCols: cols };
+    env.ctx[spec.prefsName] = {
+      parts: spec.partNames,
+      defaults: { forceDark: true, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false },
+      MIN_COL_WIDTH: 200,
+      MAX_COL_WIDTH: 620,
+      DEFAULT_COL_WIDTH: 288,
+      mode: () => {},
+      part: () => {},
+      opt: () => {},
+      lang: () => {},
+      reset: () => {},
+      addCol: () => {},
+      setColWidth: (id, w) => {
+        widthCalls.push({ id, w });
+        cols = cols.map(c => (c.id === id ? { ...c, width: w } : c));
+        optsObj.sidebarCols = cols;
+        for (const cb of watchCbs) cb('xxyy', 'zh', modesObj, optsObj);
+      },
+      watch: cb => {
+        watchCbs.push(cb);
+        cb('xxyy', 'zh', modesObj, optsObj);
+      }
+    };
+    vm.runInNewContext(readText(spec.file), env.ctx);
+    if (spec.file === 'ui.js') {
+      env.ctx.xxUiSync({ allowed: true, mode: 'xxyy', language: 'zh', parts: modesObj, opts: optsObj });
+    }
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popoverBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popoverBox && popoverBox.innerHTML.includes('data-part="col-widths"'), `${spec.file} Alt+X popover must render [data-part="col-widths"]`);
+    assert.ok(popoverBox.innerHTML.includes(`data-col-width-range="${spec.colId}"`), `${spec.file} Alt+X popover must render range input for ${spec.colId}`);
+    assert.ok(popoverBox.innerHTML.includes('data-action="colWidthReset"'), `${spec.file} Alt+X popover must render colWidthReset button`);
+
+    const fakeRange = env.makeEl('input', { value: '460', dataset: { action: 'colWidth', colWidthRange: spec.colId, colId: spec.colId } });
+    fakeRange.closest = sel => (sel === '[data-col-width-range]' ? fakeRange : null);
+    popoverBox.dispatchEvent({ type: 'input', target: fakeRange, isTrusted: false });
+    assert.equal(widthCalls.length, 0, `${spec.file} popover must ignore untrusted input events`);
+
+    popoverBox.dispatchEvent({ type: 'input', target: fakeRange, isTrusted: true });
+    assert.deepEqual(widthCalls[0], { id: spec.colId, w: 460 }, `${spec.file} trusted range input calls setColWidth(${spec.colId}, 460)`);
+
+    // Active-input guard: while an <input> inside popoverBox is active, innerHTML must NOT be wiped on prefs re-render
+    popoverBox.append(fakeRange);
+    shadowRef.activeElement = fakeRange;
+    const setCountBefore = popoverBox._innerHtmlSetCount;
+    env.ctx[spec.prefsName].setColWidth(spec.colId, 500);
+    assert.equal(popoverBox._innerHtmlSetCount, setCountBefore, `${spec.file} must not wipe popoverBox.innerHTML while an input inside popoverBox is focused`);
+    shadowRef.activeElement = null;
+
+    const fakeReset = env.makeEl('button', { dataset: { action: 'colWidthReset', colWidthReset: spec.colId, colId: spec.colId } });
+    fakeReset.closest = sel => (sel === 'button' ? fakeReset : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeReset, isTrusted: true });
+    assert.deepEqual(widthCalls[widthCalls.length - 1], { id: spec.colId, w: 288 }, `${spec.file} colWidthReset restores 288`);
+  }
+
+  // (4) Live --xx*-sb-w width propagation across all 4 sidebars
+  {
+    // GMGN
+    const gmEnv = createTestDomEnv({ pathname: '/sol/token/SoW69', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    gmEnv.doc.createElementNS = (_ns, tag) => gmEnv.makeEl(tag);
+    gmEnv.ctx.navigator = { language: 'zh-CN' };
+    gmEnv.ctx.setInterval = () => 1;
+    gmEnv.ctx.clearInterval = () => {};
+    gmEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    gmEnv.ctx.chrome = makeChromeStore({
+      sidebar: 'xxyy',
+      sidebarColsVer: 3,
+      sidebarCols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 356, xSub: 'all', cfg: false }]
+    });
+    gmEnv.bodyEl.append(gmEnv.makeEl('main', { clientWidth: 1400 }));
+    vm.runInNewContext(readText('prefs.js'), gmEnv.ctx);
+    vm.runInNewContext(readText('sidebar.js'), gmEnv.ctx);
+    await gmEnv.ctx.xxPrefs.watch((_m, l, p, o) => gmEnv.ctx.xxSidebarSync(p.sidebar === 'xxyy', l, o));
+    assert.equal(gmEnv.doc.querySelector('aside[data-xxsb]')?.style.getPropertyValue('--xxsb-w'), '356px');
+    await gmEnv.ctx.xxPrefs.setColWidth('c1', 444);
+    assert.equal(gmEnv.doc.querySelector('aside[data-xxsb]')?.style.getPropertyValue('--xxsb-w'), '444px');
+    gmEnv.ctx.xxSidebarSync(false);
+
+    // DeBot
+    const dbEnv = createTestDomEnv({ pathname: '/token/solana/SoW69', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    dbEnv.doc.createElementNS = (_ns, tag) => dbEnv.makeEl(tag);
+    dbEnv.ctx.navigator = { language: 'zh-CN' };
+    dbEnv.ctx.setInterval = () => 1;
+    dbEnv.ctx.clearInterval = () => {};
+    dbEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    dbEnv.ctx.chrome = makeChromeStore({
+      debot_sidebar: 'xxyy',
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 356 }]
+    });
+    dbEnv.bodyEl.append(dbEnv.makeEl('div', { className: 'page-wrapper' }, dbEnv.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, dbEnv.makeEl('div', { className: 'flex-1' }))));
+    vm.runInNewContext(readText('debot-prefs.js'), dbEnv.ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), dbEnv.ctx);
+    await dbEnv.ctx.xxDebotPrefs.watch((_m, l, p, o) => dbEnv.ctx.xxDebotSidebarSync(p.sidebar === 'xxyy', l, o));
+    assert.equal(dbEnv.doc.querySelector('aside[data-xxdb-sb]')?.style.getPropertyValue('--xxdb-sb-w'), '356px');
+    await dbEnv.ctx.xxDebotPrefs.setColWidth('c1', 444);
+    assert.equal(dbEnv.doc.querySelector('aside[data-xxdb-sb]')?.style.getPropertyValue('--xxdb-sb-w'), '444px');
+    dbEnv.ctx.xxDebotSidebarSync(false);
+
+    // BasedBot
+    const bbEnv = createTestDomEnv({ pathname: '/token/solana/SoW69', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    bbEnv.doc.createElementNS = (_ns, tag) => bbEnv.makeEl(tag);
+    bbEnv.ctx.navigator = { language: 'zh-CN' };
+    bbEnv.ctx.setInterval = () => 1;
+    bbEnv.ctx.clearInterval = () => {};
+    bbEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    bbEnv.ctx.chrome = makeChromeStore({
+      basedbot_sidebar: 'xxyy',
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 356 }]
+    });
+    bbEnv.bodyEl.append(bbEnv.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, bbEnv.makeEl('div', { className: 'flex-1' })));
+    vm.runInNewContext(readText('basedbot-prefs.js'), bbEnv.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), bbEnv.ctx);
+    await bbEnv.ctx.xxBasedbotPrefs.watch((_m, l, p, o) => bbEnv.ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, o));
+    assert.equal(bbEnv.doc.querySelector('aside[data-xxbb-sb]')?.style.getPropertyValue('--xxbb-sb-w'), '356px');
+    await bbEnv.ctx.xxBasedbotPrefs.setColWidth('c1', 444);
+    assert.equal(bbEnv.doc.querySelector('aside[data-xxbb-sb]')?.style.getPropertyValue('--xxbb-sb-w'), '444px');
+    bbEnv.ctx.xxBasedbotSidebarSync(false);
+
+    // Ave
+    const avEnv = createTestDomEnv({ pathname: '/token/SoW69-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    avEnv.doc.createElementNS = (_ns, tag) => avEnv.makeEl(tag);
+    avEnv.ctx.navigator = { language: 'zh-CN' };
+    avEnv.ctx.setInterval = () => 1;
+    avEnv.ctx.clearInterval = () => {};
+    avEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    avEnv.ctx.chrome = makeChromeStore({
+      ave_sidebar: 'xxyy',
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 356 }]
+    });
+    avEnv.bodyEl.append(avEnv.makeEl('main', { clientWidth: 1400 }, avEnv.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, avEnv.makeEl('div', { className: 'flex-1 min-w-0' }))));
+    vm.runInNewContext(readText('ave-prefs.js'), avEnv.ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), avEnv.ctx);
+    await avEnv.ctx.xxAvePrefs.watch((_m, l, p, o) => avEnv.ctx.xxAveSidebarSync(p.sidebar === 'xxyy', l, o));
+    assert.equal(avEnv.doc.querySelector('aside[data-xxav-sb]')?.style.getPropertyValue('--xxav-sb-w'), '356px');
+    await avEnv.ctx.xxAvePrefs.setColWidth('c1', 444);
+    assert.equal(avEnv.doc.querySelector('aside[data-xxav-sb]')?.style.getPropertyValue('--xxav-sb-w'), '444px');
+    avEnv.ctx.xxAveSidebarSync(false);
+  }
+});
+
+// 70. BasedBot /trackers right-pane native content visibility, multi-child grid/flex docking, and SPA nav
+await checkAsync('70. BasedBot /trackers multi-child grid docking, native visibility CSS, feeder exclusion & SPA nav', async () => {
+  const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+  // (1) CSS rules in basedbot-sidebar.css prevent row-2 clipping/collapsing on multi-child grid hosts
+  const bbSbCss = readText('basedbot-sidebar.css');
+  assert.match(bbSbCss, /\[data-xxbb-grid-host="true"\]\s*\{[^}]*grid-template-columns\s*:\s*auto\s+minmax\(0,\s*1fr\)/, 'basedbot-sidebar.css must define 2-col grid template on grid-host');
+  assert.match(bbSbCss, /\[data-xxbb-grid-host="true"\]\s*\{[^}]*grid-template-rows\s*:\s*minmax\(0,\s*1fr\)/, 'basedbot-sidebar.css must define minmax(0, 1fr) row height on grid-host');
+  assert.match(bbSbCss, /\[data-xxbb-grid-host="true"\]\s*>\s*\[data-xxbb-sb-dock\]\s*\{[^}]*grid-column\s*:\s*1\s*!important[^}]*grid-row\s*:\s*1\s*!important/s, 'dock must pin to grid-column:1 grid-row:1');
+  assert.match(bbSbCss, /\[data-xxbb-grid-host="true"\]\s*>\s*:not\(\[data-xxbb-sb-dock\]\)\s*\{[^}]*grid-column\s*:\s*2\s*!important[^}]*grid-row\s*:\s*1\s*!important/s, 'all native non-dock children must pin to grid-column:2 grid-row:1');
+
+  // (2) Unauthenticated /trackers with multi-child grid + inner flex-row child + Chinese label (no /token/ links)
+  {
+    const env = createTestDomEnv({ pathname: '/trackers', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const innerFlexRow = env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1' }, env.makeEl('div', {}, '钱包追踪器'));
+    const absOverlay = env.makeEl('div', { className: 'absolute inset-0 pointer-events-none' }, env.makeEl('div', {}, 'X Tracker'));
+    const gridHost = env.makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1440 }, innerFlexRow, absOverlay);
+    const appShell = env.makeEl('div', { className: 'flex flex-col md:h-screen md:overflow-hidden' }, env.makeEl('header', {}), gridHost);
+    const nextRoot = env.makeEl('div', { id: '__next' }, appShell);
+    env.bodyEl.append(nextRoot);
+
+    let cols = [{ id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'track', collapsed: false, width: 412, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }];
+    env.ctx.xxBasedbotPrefs = {
+      parts: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      feeds: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+      defaults: { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false },
+      getCols: () => cols,
+      cleanCols: c => c,
+      cleanChainFilter: v => v || 'auto',
+      cleanTrFilter: v => v || { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      cleanTokSort: v => v || { period: '24h', dir: 'none' },
+      clampWidth: w => Math.max(200, Math.min(620, Number(w) || 288)),
+      setCols: next => { cols = next; },
+      addCol: () => {},
+      part: () => {}
+    };
+    vm.runInNewContext(readText('basedbot-sidebar.js'), env.ctx);
+    const bh = env.ctx.xxBasedbotSidebarHelpers;
+    assert.equal(bh.isBasedbotDockableRoute('/trackers'), true, '/trackers must be dockable');
+    assert.equal(bh.findDockHost(env.doc), gridHost, '/trackers must dock on div.relative.grid.flex-1.min-h-0, NOT inner flex-row child');
+
+    env.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: cols, sidebarNewTab: false });
+    await tick(20);
+
+    const dock = env.doc.querySelector('[data-xxbb-sb-dock]');
+    assert.ok(dock && dock.parentElement === gridHost && gridHost.firstElementChild === dock, 'dock must be first child of gridHost');
+    assert.equal(gridHost.getAttribute('data-xxbb-grid-host'), 'true');
+    assert.equal(gridHost.getAttribute('data-xxbb-row-host'), null);
+    assert.equal(innerFlexRow.parentElement, gridHost, 'native tracker wrapper remains child of gridHost');
+    assert.equal(absOverlay.parentElement, gridHost, 'native tracker overlay layer remains child of gridHost');
+    assert.equal(env.doc.querySelector('aside[data-xxbb-sb]')?.style.getPropertyValue('--xxbb-sb-w'), '412px');
+    assert.equal(env.doc.querySelectorAll('[data-xxbb-sb-frame]').length, 0, '/trackers must not spawn redundant /trackers feeder iframes for track/monitor/twitter');
+    const multiTrackCols = [
+      { ...cols[0], id: 'c1', active: 'track' },
+      { ...cols[0], id: 'c2', active: 'monitor' },
+      { ...cols[0], id: 'c3', active: 'twitter' }
+    ];
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: multiTrackCols, sidebarNewTab: false });
+    await tick(15);
+    assert.equal(env.doc.querySelectorAll('[data-xxbb-sb-frame]').length, 0, '/trackers covers track, monitor, and twitter with zero feeder frames');
+    const feeder = bh.ensureBasedbotFeederFrame('trending', 'solana', false);
+    assert.equal(feeder?.style?.zIndex, '-1', 'feeder iframe must stay at z-index: -1');
+
+    env.ctx.xxBasedbotSidebarSync(false);
+    assert.equal(gridHost.getAttribute('data-xxbb-grid-host'), null, 'unmount clears data-xxbb-grid-host');
+  }
+
+  // (3) SPA nav to /trackers across basedbot-chart.js (upward .return walk + async link safety), basedbot.js QuickNav, and basedbot-sidebar.js
+  {
+    const chartEnv = createTestDomEnv({ pathname: '/base', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    const pushCalls = [];
+    const assignCalls = [];
+    const pushStateCalls = [];
+    const routerObj = { push: href => { pushCalls.push(href); return Promise.resolve(true); }, replace: () => {}, prefetch: () => {}, pathname: '/base', events: {} };
+    const routerFiber = { memoizedProps: { value: routerObj }, return: null };
+    const trackersLink = chartEnv.makeEl('a', { attrs: { href: '/trackers' } }, '追踪器');
+    trackersLink.__reactFiber$test = { return: { memoizedProps: {}, return: routerFiber } };
+    chartEnv.bodyEl.append(chartEnv.makeEl('div', { id: '__next' }, chartEnv.makeEl('header', {}, trackersLink)));
+    chartEnv.ctx.location.assign = href => assignCalls.push(href);
+    chartEnv.ctx.history = { pushState: (_s, _t, u) => pushStateCalls.push(u) };
+    vm.runInNewContext(readText('basedbot-chart.js'), chartEnv.ctx);
+
+    const navigated = chartEnv.ctx.xxBasedbotChartHelpers.spaNavigateBasedbot('/trackers');
+    assert.equal(navigated, true);
+    assert.deepEqual(pushCalls, ['/trackers'], 'basedbot-chart.js upward .return fiber walk must invoke Next.js router.push("/trackers")');
+    assert.equal(pushStateCalls.length, 0, 'router.push must not fall back to bare history.pushState');
+    assert.equal(assignCalls.length, 0, 'router.push must not trigger location.assign');
+
+    // When no fiber router is present on #__next, clicking existing <a href="/trackers"> must NOT immediately overwrite with history.pushState
+    const linkEnv = createTestDomEnv({ pathname: '/base', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    let linkClicks = 0;
+    const linkPushStates = [];
+    const linkAssigns = [];
+    const linkEl = linkEnv.makeEl('a', { attrs: { href: '/trackers' } }, '追踪器');
+    linkEl.click = () => { linkClicks++; };
+    linkEnv.bodyEl.append(linkEnv.makeEl('div', { id: '__next' }, linkEnv.makeEl('header', {}, linkEl)));
+    linkEnv.ctx.history = { pushState: (_s, _t, u) => linkPushStates.push(u) };
+    linkEnv.ctx.location.assign = href => linkAssigns.push(href);
+    vm.runInNewContext(readText('basedbot-chart.js'), linkEnv.ctx);
+    linkEnv.ctx.xxBasedbotChartHelpers.spaNavigateBasedbot('/trackers');
+    assert.equal(linkClicks, 1, 'basedbot-chart.js falls back to clicking existing a[href="/trackers"]');
+    assert.equal(linkPushStates.length, 0, 'async <Link> click must not synchronously invoke bare history.pushState');
+  }
+
+  {
+    const navEnv = createTestDomEnv({ pathname: '/base', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    navEnv.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+    navEnv.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    navEnv.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    navEnv.ctx.setInterval = () => 1;
+    navEnv.ctx.clearInterval = () => {};
+    navEnv.ctx.chrome = makeChromeStore({ basedbot_sidebar: 'native', basedbot_quickNav: true });
+    const nativeTrackerLink = navEnv.makeEl('a', { attrs: { href: '/trackers' } }, '追踪器');
+    const footerStrip = navEnv.makeEl('div', { className: 'footer-prices-strip' }, 'ETH $3000');
+    const footerBar = navEnv.makeEl('div', { className: 'footer-bar' }, navEnv.makeEl('button', {}, 'Discover'), nativeTrackerLink, footerStrip);
+    navEnv.bodyEl.append(navEnv.makeEl('header', {}, navEnv.makeEl('a', { attrs: { href: '/trackers' } }, '追踪器')), footerBar);
+    let spaEvents = [];
+    navEnv.htmlEl.addEventListener('xxbb:spa-nav', ev => spaEvents.push(ev.detail?.href || navEnv.htmlEl.getAttribute('data-xxbb-spa-nav')));
+    vm.runInNewContext(readText('basedbot-prefs.js'), navEnv.ctx);
+    vm.runInNewContext(readText('basedbot.js'), navEnv.ctx);
+    await tick(20);
+    const qnHost = navEnv.doc.querySelector('[data-xxbb-quicknav]');
+    assert.ok(qnHost && qnHost.innerHTML.includes('data-qn-key="track"'), 'basedbot.js QuickNav renders track button');
+    const fakeTrackBtn = navEnv.makeEl('button', { dataset: { qnKey: 'track' } });
+    fakeTrackBtn.closest = sel => (sel === 'button' ? fakeTrackBtn : null);
+    qnHost.dispatchEvent({ type: 'click', target: fakeTrackBtn, isTrusted: true, stopPropagation() {} });
+    assert.equal(navEnv.htmlEl.getAttribute('data-xxbb-spa-nav'), '/trackers', 'QuickNav track button dispatches SPA nav to /trackers');
+    assert.ok(spaEvents.includes('/trackers'), 'QuickNav track button emits xxbb:spa-nav for /trackers');
+
+    // Also test direct spec.href fallback when footer has no matching label
+    nativeTrackerLink.remove();
+    navEnv.htmlEl.removeAttribute('data-xxbb-spa-nav');
+    spaEvents = [];
+    qnHost.dispatchEvent({ type: 'click', target: fakeTrackBtn, isTrusted: true, stopPropagation() {} });
+    assert.equal(navEnv.htmlEl.getAttribute('data-xxbb-spa-nav'), '/trackers', 'QuickNav track button falls back to spec.href=/trackers');
+    assert.ok(spaEvents.includes('/trackers'), 'QuickNav fallback emits xxbb:spa-nav for /trackers');
   }
 });
 

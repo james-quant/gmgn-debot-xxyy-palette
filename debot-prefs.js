@@ -23,11 +23,15 @@ globalThis.xxDebotPrefs = (() => {
   const cleanOpt = (k, v) => (typeof v === 'boolean' ? v : defaults[k]);
   const watchers = new Set();
 
-  function clampWidth(w, fallback = 288) {
+  const MIN_COL_WIDTH = 200;
+  const MAX_COL_WIDTH = 620;
+  const DEFAULT_COL_WIDTH = 288;
+
+  function clampWidth(w, fallback = DEFAULT_COL_WIDTH) {
     if (w === undefined || w === null || w === '' || typeof w === 'boolean') return fallback;
     const n = Math.round(Number(w));
     if (!Number.isFinite(n)) return fallback;
-    return Math.max(200, Math.min(620, n));
+    return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, n));
   }
 
   const SORT_PERIODS = ['5m', '1h', '24h'];
@@ -128,6 +132,7 @@ globalThis.xxDebotPrefs = (() => {
 
   function getLs() {
     try {
+      if (typeof location !== 'undefined' && location?.protocol === 'chrome-extension:') return null;
       const ls = globalThis.localStorage;
       if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function') return ls;
     } catch {}
@@ -169,8 +174,8 @@ globalThis.xxDebotPrefs = (() => {
       const cur = readLsJson(LS_PREFS_KEY);
       const next = { ...(cur && typeof cur === 'object' ? cur : {}), ...patch };
       ls.setItem(LS_PREFS_KEY, JSON.stringify(next));
-      if (Object.hasOwn(patch, 'debot_sidebarCols')) {
-        writeLsCols(patch.debot_sidebarCols, Number(patch.debot_sidebarColsTs) || Date.now());
+      if (Object.hasOwn(patch, 'debot_sidebarCols') && Array.isArray(patch.debot_sidebarCols)) {
+        writeLsCols(cleanCols(patch.debot_sidebarCols), Number(patch.debot_sidebarColsTs) || Date.now());
       }
     } catch {}
   }
@@ -248,14 +253,24 @@ globalThis.xxDebotPrefs = (() => {
     function applyChanges(ch) {
       let hit = false;
       const patchForLs = {};
+      if ('debot_sidebarColsVer' in ch) {
+        const verVal = ch.debot_sidebarColsVer && typeof ch.debot_sidebarColsVer === 'object' && 'newValue' in ch.debot_sidebarColsVer
+          ? ch.debot_sidebarColsVer.newValue
+          : ch.debot_sidebarColsVer;
+        state.debot_sidebarColsVer = verVal;
+        patchForLs.debot_sidebarColsVer = verVal;
+      }
+      if ('debot_sidebarColsTs' in ch) {
+        const tsVal = ch.debot_sidebarColsTs && typeof ch.debot_sidebarColsTs === 'object' && 'newValue' in ch.debot_sidebarColsTs
+          ? ch.debot_sidebarColsTs.newValue
+          : ch.debot_sidebarColsTs;
+        state.debot_sidebarColsTs = tsVal;
+        patchForLs.debot_sidebarColsTs = tsVal;
+      }
       for (const key of keys) {
         if (key in ch) {
           const val = ch[key] && typeof ch[key] === 'object' && 'newValue' in ch[key] ? ch[key].newValue : ch[key];
-          if (key === 'debot_sidebarColsVer' || key === 'debot_sidebarColsTs') {
-            state[key] = val;
-            patchForLs[key] = val;
-            continue;
-          }
+          if (key === 'debot_sidebarColsVer' || key === 'debot_sidebarColsTs') continue;
           if (key === 'debot_sidebarCols' && Array.isArray(val)) {
             writeLsCols(cleanCols(val), Number(state.debot_sidebarColsTs) || Date.now());
           }
@@ -340,6 +355,11 @@ globalThis.xxDebotPrefs = (() => {
     return storageSet({ ['debot_' + k]: val });
   }
 
+  async function getCols() {
+    const s = await storageGet(['debot_sidebarCols', 'debot_sidebarCollapsed', 'debot_sidebarColsTs']);
+    return cleanCols(s.debot_sidebarCols, s.debot_sidebarCollapsed);
+  }
+
   async function setCols(cols) {
     const cleaned = cleanCols(cols);
     const ts = Date.now();
@@ -375,6 +395,36 @@ globalThis.xxDebotPrefs = (() => {
     return setCols(cols);
   }
 
+  async function removeCol(colIdOrIndex) {
+    const cols = await getCols();
+    if (cols.length <= 1) return;
+    const next = typeof colIdOrIndex === 'number'
+      ? cols.filter((_, idx) => idx !== colIdOrIndex)
+      : cols.filter(c => c.id !== colIdOrIndex);
+    if (next.length === cols.length || !next.length) return;
+    return setCols(next);
+  }
+
+  async function updateCol(colIdOrIndex, patch) {
+    if (!patch || (typeof patch !== 'object' && typeof patch !== 'function')) return;
+    const cols = await getCols();
+    let changed = false;
+    const next = cols.map((c, idx) => {
+      const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
+      if (!hit) return c;
+      const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
+      if (!upd || typeof upd !== 'object') return c;
+      changed = true;
+      return { ...c, ...upd, id: c.id };
+    });
+    if (!changed) return;
+    return setCols(next);
+  }
+
+  function setColWidth(colIdOrIndex, width) {
+    return updateCol(colIdOrIndex, { width: clampWidth(width, DEFAULT_COL_WIDTH) });
+  }
+
   return {
     watch,
     parts,
@@ -382,6 +432,9 @@ globalThis.xxDebotPrefs = (() => {
     navPool,
     defaultNavItems,
     defaults,
+    MIN_COL_WIDTH,
+    MAX_COL_WIDTH,
+    DEFAULT_COL_WIDTH,
     cleanNavItems,
     cleanCols,
     CHAIN_FILTERS,
@@ -389,12 +442,17 @@ globalThis.xxDebotPrefs = (() => {
     TR_SIDES,
     cleanTrFilter,
     cleanTokSort,
+    cleanWidth: clampWidth,
     clampWidth,
     part: (k, v) => parts.includes(k) && storageSet({ ['debot_' + k]: cleanMode(v) }),
     mode: v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['debot_' + k, cleanMode(v)]))),
     opt: setOpt,
+    getCols,
     setCols,
     addCol,
+    removeCol,
+    updateCol,
+    setColWidth,
     setNavItems: arr => storageSet({ debot_navItems: cleanNavItems(arr) }),
     lang: v => storageSet({ language: v === 'zh' ? 'zh' : 'en' }),
     reset: () => {

@@ -1,6 +1,10 @@
 /* All rules are local to the under-chart tab component, and opt out with GMGN mode. */
 @scope (html[data-xxyy-dashboard="xxyy"] [data-xx-dashboard]) {
-  :scope {min-width:0;color:var(--xx-ink);background:var(--xx-surface);font-family:var(--xx-font);}
+  :scope {
+    --xx-font: "XXYY Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    --xx-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+    min-width:0;color:var(--xx-ink);background:var(--xx-surface);font-family:var(--xx-font);
+  }
   :scope > .pi-tabs-nav {display:none!important;}
   :scope > [data-xx-part=nav] {display:flex;align-items:center;flex:0 0 33px!important;height:33px!important;min-height:33px!important;min-width:0;border-bottom:1px solid var(--xx-edge);background:var(--xx-surface);}
   [data-xx-part=nav-scroll]{min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-inline:contain;}
@@ -13,7 +17,12 @@
   :scope > .pi-tabs-content-holder{min-height:0;}
   :scope > [data-xx-part=local]{display:none;}
   :scope[data-xx-local=yes] > .pi-tabs-content-holder{display:none!important;}
-  :scope[data-xx-local=yes] > [data-xx-part=local]{display:block;flex:1;min-height:0;overflow:auto;}
+  :scope[data-xx-local=yes] > [data-xx-part=local]{display:block;flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,0.16) transparent;}
+  :is([data-sentry-component=TableNew][data-xx-grid], [data-xx-grid].g-table-wrapper, [data-xx-grid] .g-table-wrapper:has(> .scroll-content), .g-table-recycler-scroll){scrollbar-width:thin;scrollbar-color:rgba(255,255,255,0.16) transparent;}
+  :is([data-xx-part=local], [data-sentry-component=TableNew][data-xx-grid], [data-xx-grid].g-table-wrapper, [data-xx-grid] .g-table-wrapper:has(> .scroll-content), .g-table-recycler-scroll)::-webkit-scrollbar{width:5px;height:5px;}
+  :is([data-xx-part=local], [data-sentry-component=TableNew][data-xx-grid], [data-xx-grid].g-table-wrapper, [data-xx-grid] .g-table-wrapper:has(> .scroll-content), .g-table-recycler-scroll)::-webkit-scrollbar-track{background:transparent;}
+  :is([data-xx-part=local], [data-sentry-component=TableNew][data-xx-grid], [data-xx-grid].g-table-wrapper, [data-xx-grid] .g-table-wrapper:has(> .scroll-content), .g-table-recycler-scroll)::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.16);border-radius:999px;}
+  :is([data-xx-part=local], [data-sentry-component=TableNew][data-xx-grid], [data-xx-grid].g-table-wrapper, [data-xx-grid] .g-table-wrapper:has(> .scroll-content), .g-table-recycler-scroll)::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,0.28);}
   [data-xx-part=summary]{display:flex;align-items:center;height:40px;padding-inline:20px;color:var(--xx-muted);font-size:12px;white-space:nowrap;}
   [data-xx-part=empty]{text-align:center;padding:36px 12px;font-size:12px;color:var(--xx-muted);}
   [data-xx-part=local-head]{min-width:860px;}

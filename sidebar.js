@@ -990,10 +990,15 @@
   const SORT_PERIODS = ['5m', '1h', '24h'];
   const TOKEN_FEEDS = new Set(['monitor', 'fav', 'trending', 'recent']);
   const TOK_METRICS_KEY = 'xxsb_tok_metrics_v1';
+  const STORAGE_MEMO_TTL_MS = 1500;
   let cachedSessionMetricsRaw = '';
   let cachedSessionMetricsObj = {};
   let cachedAtomRaw = '';
   let cachedAtomMaps = { byKey: new Map(), byAddr: new Map() };
+  let cachedRecentRaw = '';
+  let cachedRecentArr = [];
+  let warmCacheMemoAt = 0;
+  let warmCacheMemoEntries = null;
 
   function formatCompactUsd(val) {
     if (typeof val === 'string' && /^\$/.test(val.trim())) return val.trim();
@@ -1032,7 +1037,7 @@
 
   function formatSignedPct(pctNum) {
     if (!Number.isFinite(pctNum)) return '';
-    if (Math.abs(pctNum) < 0.005) return '0.0%';
+    if (Math.abs(pctNum) < 0.005) return '0%';
     const abs = Math.abs(pctNum);
     const digits = abs >= 100 ? 1 : 2;
     const formatted = abs.toFixed(digits).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
@@ -1277,6 +1282,18 @@
 
     const { key, normAddr } = parseTokenHrefInfo(href, chainHint);
     if (key || normAddr) {
+      const wsTick = (key && liveWsMetricsMap.get(key)) || (normAddr && liveWsMetricsMap.get('*:' + normAddr)) || null;
+      if (wsTick && (!wsTick.ts || (Date.now() - wsTick.ts) < 60000)) {
+        for (const p of SORT_PERIODS) {
+          const pKey = 'pct' + p;
+          const nKey = 'pct' + p + 'Num';
+          if (wsTick[pKey] && Number.isFinite(wsTick[nKey])) {
+            pcts[p] = wsTick[pKey];
+            pctNums[p] = wsTick[nKey];
+          }
+        }
+        if (wsTick.mc) mc = wsTick.mc;
+      }
       const ssMap = readSessionMetricsMap(doc);
       const ssHit = (key && ssMap[key]) || (normAddr
         ? Object.entries(ssMap).find(([k]) => k.endsWith(':' + normAddr))?.[1]
@@ -1288,7 +1305,7 @@
       if (atomHit) mergeFrom(extractMultiWindowFromMeta(atomHit));
     }
 
-    return { pcts, pctNums, mc, hasMulti: Object.keys(pcts).length > 0 };
+    return { pcts, pctNums, mc, hasMulti: Object.keys(pcts).length > 0, hasWsMc: Boolean(key && liveWsMetricsMap.get(key)?.mc || normAddr && liveWsMetricsMap.get('*:' + normAddr)?.mc) };
   }
 
   function detectMonitorActivePeriod(doc) {
@@ -1310,8 +1327,9 @@
 
   function attachItemMultiMetrics(item, multi, fallbackDomPct = '', fallbackPeriod = '24h') {
     if (!item || !multi?.hasMulti) return item;
-    const pcts = { ...multi.pcts };
-    const pctNums = { ...multi.pctNums };
+    const pcts = { ...multi.pcts, ...(item.pcts || {}) };
+    const pctNums = { ...multi.pctNums, ...(item.pctNums || {}) };
+    if (multi.mc && (!item.mc || multi.hasWsMc)) item.mc = multi.mc;
     const fp = SORT_PERIODS.includes(fallbackPeriod) ? fallbackPeriod : '24h';
     if (fallbackDomPct && !(fp in pcts)) {
       const n = parsePctCandidate(fallbackDomPct);
@@ -1850,13 +1868,22 @@
     if (ls && typeof ls.getItem === 'function') {
       const readJsonArr = key => {
         try {
-          const raw = ls.getItem(key);
+          const raw = ls.getItem(key) || '';
+          if (key === 'KEY_RECENT_VIEW_TOKENS') {
+            if (raw === cachedRecentRaw) return cachedRecentArr;
+            cachedRecentRaw = raw;
+            if (!raw) { cachedRecentArr = []; return cachedRecentArr; }
+            const parsed = JSON.parse(raw);
+            cachedRecentArr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.value) ? parsed.value : []);
+            return cachedRecentArr;
+          }
           if (!raw) return [];
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) return parsed;
           if (Array.isArray(parsed?.value)) return parsed.value;
           return [];
         } catch {
+          if (key === 'KEY_RECENT_VIEW_TOKENS') cachedRecentArr = [];
           return [];
         }
       };
@@ -1910,12 +1937,14 @@
         const ssHit = ssMap[k] || Object.entries(ssMap).find(([sk]) => sk.endsWith(':' + ak))?.[1] || null;
         const href = '/' + ch + '/token/' + addr;
         const multi = readTokenMultiMetrics(doc, null, null, href, ch);
-        if (!multi.hasMulti && rec && typeof rec === 'object') {
+        if (rec && typeof rec === 'object') {
           const recMeta = extractMultiWindowFromMeta(rec);
-          if (Object.keys(recMeta.pcts).length > 0) {
-            Object.assign(multi.pcts, recMeta.pcts);
-            Object.assign(multi.pctNums, recMeta.pctNums);
-            multi.hasMulti = true;
+          for (const p of SORT_PERIODS) {
+            if (!(p in multi.pcts) && recMeta.pcts[p] && Number.isFinite(recMeta.pctNums[p])) {
+              multi.pcts[p] = recMeta.pcts[p];
+              multi.pctNums[p] = recMeta.pctNums[p];
+              multi.hasMulti = true;
+            }
           }
           if (!multi.mc && recMeta.mc) multi.mc = recMeta.mc;
         }
@@ -2695,11 +2724,16 @@
   const feedTries = new Map();
   const feedMoreState = new Map();
   const colViews = new Map();
-  const TAP_FRESH_TTL_MS = 20000;
+  const TAP_FRESH_TTL_MS = 2000;
   const tapFreshAt = new Map();
+  const liveWsMetricsMap = new Map();
   const isTapFresh = (tKey, now = Date.now()) => {
     const at = tapFreshAt.get(tKey);
     return Boolean(at && (now - at) < TAP_FRESH_TTL_MS);
+  };
+  const isTapJustReceived = (tKey, now = Date.now()) => {
+    const at = tapFreshAt.get(tKey);
+    return Boolean(at && (now - at) < 450);
   };
 
   function getFeedMoreState(tKey) {
@@ -2824,6 +2858,8 @@
   }
 
   function hydrateMemCacheFromStorage() {
+    warmCacheMemoAt = 0;
+    warmCacheMemoEntries = null;
     purgeLegacyStorageCachesOnce();
     try {
       const rawWarm = typeof localStorage !== 'undefined' ? localStorage.getItem(WARM_CACHE_KEY) : '';
@@ -2865,6 +2901,30 @@
   }
   hydrateMemCacheFromStorage();
 
+  function readWarmEntriesMemo() {
+    const now = Date.now();
+    if (warmCacheMemoAt && (now - warmCacheMemoAt) < STORAGE_MEMO_TTL_MS) {
+      return warmCacheMemoEntries;
+    }
+    try {
+      const rawWarm = typeof localStorage !== 'undefined' ? localStorage.getItem(WARM_CACHE_KEY) : '';
+      if (rawWarm) {
+        const parsed = JSON.parse(rawWarm);
+        const entries = (parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object')
+          ? parsed.entries
+          : parsed;
+        warmCacheMemoEntries = (entries && typeof entries === 'object') ? entries : null;
+      } else {
+        warmCacheMemoEntries = null;
+      }
+      warmCacheMemoAt = now;
+    } catch {
+      warmCacheMemoEntries = null;
+      warmCacheMemoAt = now;
+    }
+    return warmCacheMemoEntries;
+  }
+
   function getCache(chain, feedKey) {
     const id = cacheId(chain, feedKey);
     const hit = memCache.get(id);
@@ -2883,29 +2943,32 @@
       return filtered;
     }
     try {
-      const rawWarm = typeof localStorage !== 'undefined' ? localStorage.getItem(WARM_CACHE_KEY) : '';
-      if (rawWarm) {
-        const parsed = JSON.parse(rawWarm);
-        const entries = (parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object')
-          ? parsed.entries
-          : parsed;
-        const entry = entries?.[id];
-        const rawItems = Array.isArray(entry) ? entry : (Array.isArray(entry?.items) ? entry.items : null);
-        if (rawItems && rawItems.length) {
-          const items = filterCacheScopeItems(rawItems, chain, feedKey);
-          if (items.length) {
-            applyWalletRemarksToItems(items);
-            memCache.set(id, items);
-            memCacheTs.set(id, Number(entry?.t) || Date.now());
-            return items;
-          }
+      const entries = readWarmEntriesMemo();
+      const entry = entries?.[id];
+      const rawItems = Array.isArray(entry) ? entry : (Array.isArray(entry?.items) ? entry.items : null);
+      if (rawItems && rawItems.length) {
+        const items = filterCacheScopeItems(rawItems, chain, feedKey);
+        if (items.length) {
+          applyWalletRemarksToItems(items);
+          memCache.set(id, items);
+          memCacheTs.set(id, Number(entry?.t) || Date.now());
+          return items;
         }
       }
     } catch {}
     return null;
   }
 
+  let wsTickPersistTimer = 0;
+  let wsTicksWhileHidden = false;
+
   function flushMemCacheNow() {
+    warmCacheMemoAt = 0;
+    warmCacheMemoEntries = null;
+    if (wsTickPersistTimer) {
+      clearTimeout(wsTickPersistTimer);
+      wsTickPersistTimer = 0;
+    }
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = 0;
@@ -2981,7 +3044,7 @@
 
   const GMGN_COMMON_QS_KEYS = ['device_id', 'fp_did', 'client_id', 'from_app', 'app_ver', 'tz_name', 'tz_offset', 'app_lang', 'os'];
   const GMGN_API_FEEDS = new Set(['trending', 'twitter_all']);
-  const GMGN_API_REFRESH_MS = { trending: 8000, twitter_all: 5000 };
+  const GMGN_API_REFRESH_MS = { trending: 4000, twitter_all: 3000 };
   const GMGN_TWITTER_ALL_PARAMS = 'has_token=false&user_tags=kol&user_tags=trader&user_tags=master&user_tags=politics&user_tags=media&user_tags=companies&user_tags=founder&user_tags=exchange&user_tags=celebrity&user_tags=binance_square&user_tags=instagram&user_tags=exchange_listing&user_tags=other&tw_types=tweet&tw_types=repost&tw_types=quote&tw_types=reply&tw_types=delete_post&tw_types=pin&tw_types=unpin&tw_types=follow&tw_types=unfollow&tw_types=banner&tw_types=photo&tw_types=name&tw_types=handle&tw_types=description';
   const gmgnApiInFlight = new Map();
   const gmgnApiLastFetchAt = new Map();
@@ -3938,6 +4001,355 @@
     return filterItemsByChain(out, chainHint).slice(0, 60);
   }
 
+  function extractGmgnWsRecords(body) {
+    const tokenTicks = [];
+    const trackRows = [];
+    const monitorCards = [];
+    const twitterMsgs = [];
+    if (!body || typeof body !== 'object') return { tokenTicks, trackRows, monitorCards, twitterMsgs };
+    const seen = new Set();
+    const WS_ARRAY_CAP = 5000;
+    const PER_ELEM_BUDGET = 32;
+    const MAX_DEPTH = 8;
+    const WRAPPER_KEYS = ['data', 'payload', 'token', 'tokens', 'rank', 'list', 'items', 'hits', 'trades', 'messages', 'msg'];
+    let totalVisited = 0;
+
+    const visitElement = (root, depth) => {
+      if (!root || typeof root !== 'object' || depth > MAX_DEPTH || totalVisited >= 160000) return;
+      if (Array.isArray(root)) {
+        if (seen.has(root)) return;
+        seen.add(root);
+        const cap = Math.min(root.length, WS_ARRAY_CAP);
+        for (let i = 0; i < cap; i++) {
+          visitElement(root[i], depth + 1);
+        }
+        return;
+      }
+      const queue = [{ node: root, depth }];
+      let head = 0;
+      let elemNodes = 0;
+      while (head < queue.length && elemNodes < PER_ELEM_BUDGET && totalVisited < 160000) {
+        const { node, depth: d } = queue[head++];
+        if (!node || typeof node !== 'object' || d > MAX_DEPTH) continue;
+        if (Array.isArray(node)) {
+          if (seen.has(node)) continue;
+          seen.add(node);
+          const cap = Math.min(node.length, WS_ARRAY_CAP);
+          for (let i = 0; i < cap; i++) {
+            visitElement(node[i], d + 1);
+          }
+          continue;
+        }
+        if (seen.has(node)) continue;
+        seen.add(node);
+        elemNodes++;
+        totalVisited++;
+
+        const addr = String(node.address || node.token_address || node.base_address || '').trim();
+        const hasMetrics = node.market_cap != null || node.mcp != null || node.usd_market_cap != null || node.mkt_cap != null || node.mc != null
+          || node.price != null || node.usd_price != null || node.uprice != null
+          || node.total_supply != null || node.supply != null || node.circulating_supply != null
+          || node.price_change_percent != null || node.price_change_percent24h != null || node.price_change_percent1h != null || node.price_change_percent5m != null
+          || node.pct_5m != null || node.pct_1h != null || node.pct_24h != null || node.change_5m != null || node.change_1h != null || node.change_24h != null;
+        if (node.maker && (node.base_address || node.token_address) && node.side) {
+          trackRows.push(node);
+        }
+        if (addr && Array.isArray(node.wallets) && node.wallets.length) {
+          monitorCards.push(node);
+        }
+        if (addr && hasMetrics) {
+          tokenTicks.push(node);
+        }
+        if ((node.tw_type || node.tweet_id) && (node.content?.text || node.text)) {
+          twitterMsgs.push(node);
+        }
+        for (let k = 0; k < WRAPPER_KEYS.length; k++) {
+          const child = node[WRAPPER_KEYS[k]];
+          if (child && typeof child === 'object') {
+            if (Array.isArray(child)) {
+              if (!seen.has(child)) {
+                seen.add(child);
+                const cap = Math.min(child.length, WS_ARRAY_CAP);
+                for (let i = 0; i < cap; i++) {
+                  visitElement(child[i], d + 1);
+                }
+              }
+            } else {
+              queue.push({ node: child, depth: d + 1 });
+            }
+          }
+        }
+      }
+    };
+
+    visitElement(body, 0);
+    return { tokenTicks, trackRows, monitorCards, twitterMsgs };
+  }
+
+  function overlayGmgnLiveWsTicks(items, chainFallback = '') {
+    if (!Array.isArray(items) || !items.length || !liveWsMetricsMap.size) return items;
+    const now = Date.now();
+    const fallbackChain = normChainSlug(chainFallback || '') || '';
+    let anyChanged = false;
+    const mapped = items.map(it => {
+      if (!it || typeof it !== 'object' || it.kind === 'track') return it;
+      const { key, normAddr } = parseTokenHrefInfo(it.href || '', it.chain || fallbackChain);
+      if (!normAddr) return it;
+      const ch = normChainSlug(it.chain || fallbackChain || '') || '';
+      const wsTick = (key && liveWsMetricsMap.get(key))
+        || (ch && liveWsMetricsMap.get(ch + ':' + normAddr))
+        || liveWsMetricsMap.get('*:' + normAddr)
+        || null;
+      if (!wsTick || !wsTick.ts || (now - wsTick.ts) >= 60000) return it;
+      let itemChanged = false;
+      const next = { ...it };
+      if (wsTick.mc && next.mc !== wsTick.mc) {
+        next.mc = wsTick.mc;
+        next.mcNum = wsTick.mcNum;
+        itemChanged = true;
+      }
+      const pcts = { ...(next.pcts || {}) };
+      const pctNums = { ...(next.pctNums || {}) };
+      if (wsTick.pct5m && next.pct5m !== wsTick.pct5m) { next.pct5m = wsTick.pct5m; next.pct5mNum = wsTick.pct5mNum; pcts['5m'] = wsTick.pct5m; pctNums['5m'] = wsTick.pct5mNum; itemChanged = true; }
+      if (wsTick.pct1h && next.pct1h !== wsTick.pct1h) { next.pct1h = wsTick.pct1h; next.pct1hNum = wsTick.pct1hNum; pcts['1h'] = wsTick.pct1h; pctNums['1h'] = wsTick.pct1hNum; itemChanged = true; }
+      if (wsTick.pct24h && next.pct24h !== wsTick.pct24h) {
+        next.pct24h = wsTick.pct24h;
+        next.pct24hNum = wsTick.pct24hNum;
+        pcts['24h'] = wsTick.pct24h;
+        pctNums['24h'] = wsTick.pct24hNum;
+        if (next.kind !== 'monitor') {
+          next.value = wsTick.pct24h;
+          next.down = wsTick.pct24h.startsWith('-');
+        }
+        itemChanged = true;
+      }
+      if (!itemChanged) return it;
+      next.pcts = pcts;
+      next.pctNums = pctNums;
+      anyChanged = true;
+      return next;
+    });
+    return anyChanged ? mapped : items;
+  }
+
+  function applyGmgnLiveTokenTicks(tokenTicks, chainHint = '') {
+    if (!Array.isArray(tokenTicks) || !tokenTicks.length) return false;
+    const byNorm = new Map();
+    const now = Date.now();
+    for (const raw of tokenTicks) {
+      const addr = String(raw.address || raw.token_address || raw.base_address || '').trim();
+      if (!addr) continue;
+      const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+      const rawChainSlug = normChainSlug(raw.chain || '') || '';
+      const ch = rawChainSlug || normChainSlug(chainHint || '') || '';
+      const mcRaw = parseFiniteNum(raw.market_cap ?? raw.mcp ?? raw.usd_market_cap ?? raw.mkt_cap ?? raw.mc);
+      const priceRaw = parseFiniteNum(raw.price ?? raw.usd_price ?? raw.uprice);
+      const supplyRaw = parseFiniteNum(raw.total_supply ?? raw.supply ?? raw.circulating_supply);
+      const prevSupply = (ch && liveWsMetricsMap.get(ch + ':' + normAddr)?.supply) || (!rawChainSlug && liveWsMetricsMap.get('*:' + normAddr)?.supply) || NaN;
+      const effSupply = (Number.isFinite(supplyRaw) && supplyRaw > 0) ? supplyRaw : prevSupply;
+      const effMc = (Number.isFinite(mcRaw) && mcRaw > 0)
+        ? mcRaw
+        : ((Number.isFinite(priceRaw) && priceRaw > 0 && Number.isFinite(effSupply) && effSupply > 0) ? (priceRaw * effSupply) : NaN);
+      const p5Raw = parseFiniteNum(raw.price_change_percent5m ?? raw.price_change_5m_percent ?? raw.pct_5m ?? raw.change_5m ?? raw.price_5m_change);
+      const p1Raw = parseFiniteNum(raw.price_change_percent1h ?? raw.price_change_1h_percent ?? raw.pct_1h ?? raw.change_1h ?? raw.price_1h_change);
+      const p24Raw = parseFiniteNum(raw.price_change_percent24h ?? raw.price_change_24h_percent ?? raw.price_change_percent ?? raw.pct_24h ?? raw.change_24h ?? raw.price_24h_change);
+      const entry = { ts: now };
+      if (Number.isFinite(effSupply) && effSupply > 0) entry.supply = effSupply;
+      if (Number.isFinite(effMc) && effMc > 0) {
+        entry.mcNum = effMc;
+        entry.mc = formatCompactUsd(effMc);
+      }
+      if (Number.isFinite(p5Raw)) { entry.pct5mNum = p5Raw; entry.pct5m = formatSignedPct(p5Raw); }
+      if (Number.isFinite(p1Raw)) { entry.pct1hNum = p1Raw; entry.pct1h = formatSignedPct(p1Raw); }
+      if (Number.isFinite(p24Raw)) { entry.pct24hNum = p24Raw; entry.pct24h = formatSignedPct(p24Raw); }
+      const hasDisplayTick = Boolean(entry.mc || entry.pct5m || entry.pct1h || entry.pct24h);
+      if (!hasDisplayTick && !entry.supply) continue;
+      if (ch) {
+        const ck = ch + ':' + normAddr;
+        const prevCk = liveWsMetricsMap.get(ck) || {};
+        liveWsMetricsMap.set(ck, { ...prevCk, ...entry });
+        if (hasDisplayTick) byNorm.set(ck, { ...(byNorm.get(ck) || {}), ...entry });
+      }
+      if (!rawChainSlug) {
+        const wk = '*:' + normAddr;
+        const prevWk = liveWsMetricsMap.get(wk) || {};
+        liveWsMetricsMap.set(wk, { ...prevWk, ...entry });
+        if (hasDisplayTick) byNorm.set(wk, { ...(byNorm.get(wk) || {}), ...entry });
+      }
+    }
+    if (!byNorm.size) return false;
+    if (typeof document !== 'undefined' && document.hidden) {
+      wsTicksWhileHidden = true;
+      return true;
+    }
+    let updatedAny = false;
+    const touchedScopes = [];
+    for (const [k, list] of memCache.entries()) {
+      if (!Array.isArray(list) || !list.length) continue;
+      const { chain, feedKey, isGlobal } = parseCacheScope(k);
+      if (isGlobal || feedKey === 'track') continue;
+      let listChanged = false;
+      const touchedKeys = new Set();
+      const nextList = list.map(it => {
+        const m = matchTokenPath(it?.href || '') ? it.href.match(/\/token\/([^/?#]+)/i) : null;
+        const addr = m ? m[1] : '';
+        if (!addr) return it;
+        const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+        const ch = normChainSlug(it.chain || chain || '') || '';
+        const tick = (ch && byNorm.get(ch + ':' + normAddr)) || byNorm.get('*:' + normAddr);
+        if (!tick) return it;
+        let itemChanged = false;
+        const next = { ...it };
+        if (tick.mc && next.mc !== tick.mc) { next.mc = tick.mc; next.mcNum = tick.mcNum; itemChanged = true; }
+        const pcts = { ...(next.pcts || {}) };
+        const pctNums = { ...(next.pctNums || {}) };
+        if (tick.pct5m && next.pct5m !== tick.pct5m) { next.pct5m = tick.pct5m; next.pct5mNum = tick.pct5mNum; pcts['5m'] = tick.pct5m; pctNums['5m'] = tick.pct5mNum; itemChanged = true; }
+        if (tick.pct1h && next.pct1h !== tick.pct1h) { next.pct1h = tick.pct1h; next.pct1hNum = tick.pct1hNum; pcts['1h'] = tick.pct1h; pctNums['1h'] = tick.pct1hNum; itemChanged = true; }
+        if (tick.pct24h && next.pct24h !== tick.pct24h) {
+          next.pct24h = tick.pct24h; next.pct24hNum = tick.pct24hNum; pcts['24h'] = tick.pct24h; pctNums['24h'] = tick.pct24hNum;
+          if (feedKey !== 'monitor' && next.kind !== 'monitor') {
+            next.value = tick.pct24h;
+            next.down = tick.pct24h.startsWith('-');
+          }
+          itemChanged = true;
+        }
+        if (!itemChanged) return it;
+        next.pcts = pcts;
+        next.pctNums = pctNums;
+        listChanged = true;
+        if (ch) touchedKeys.add(ch + ':' + normAddr);
+        touchedKeys.add('*:' + normAddr);
+        return next;
+      });
+      if (listChanged) {
+        memCache.set(k, nextList);
+        memCacheTs.set(k, now);
+        touchedScopes.push({ chain, feedKey, items: nextList, touchedKeys });
+        updatedAny = true;
+      }
+    }
+    if (updatedAny) {
+      cacheDirty = true;
+      if (!wsTickPersistTimer && typeof setTimeout === 'function') {
+        wsTickPersistTimer = setTimeout(() => {
+          wsTickPersistTimer = 0;
+          if (cacheDirty) flushMemCacheNow();
+        }, 5000);
+        if (typeof wsTickPersistTimer?.unref === 'function') wsTickPersistTimer.unref();
+      }
+      if (dock?.isConnected) {
+        for (const sc of touchedScopes) syncTouchedRowsForFeed(sc.chain, sc.feedKey, sc.items, sc.touchedKeys);
+      }
+    }
+    return updatedAny;
+  }
+
+  function isValidWsTwitterItem(item) {
+    if (!item || typeof item !== 'object') return false;
+    const author = compact(item.author || '');
+    const text = compact(item.body || item.text || item.translation || '');
+    if (!author || !text) return false;
+    if (/^0x[0-9a-f]{3,}(?:[0-9a-f]{5,}|(?:\.\.\.|…)[0-9a-f]*)$/i.test(author)) return false;
+    if (/^[1-9A-HJ-NP-Za-km-z]{31,}$/.test(author)) return false;
+    return true;
+  }
+
+  const NATIVE_POLL_DEBOUNCE_MS = 1200;
+  const WS_DOM_LAG_RETRY_MS = 220;
+  const gmgnNativePollState = new Map();
+
+  function cancelGmgnNativePoll() {
+    if (wsTickPersistTimer && typeof clearTimeout === 'function') {
+      try { clearTimeout(wsTickPersistTimer); } catch {}
+    }
+    wsTickPersistTimer = 0;
+    for (const st of gmgnNativePollState.values()) {
+      if (st.timer && typeof clearTimeout === 'function') {
+        try { clearTimeout(st.timer); } catch {}
+      }
+      if (st.retryTimer && typeof clearTimeout === 'function') {
+        try { clearTimeout(st.retryTimer); } catch {}
+      }
+      st.timer = 0;
+      st.retryTimer = 0;
+      st.pending = false;
+    }
+    gmgnNativePollState.clear();
+  }
+
+  function scheduleGmgnNativePoll(base) {
+    if (base !== 'track' && base !== 'monitor') return false;
+    if (!dock?.isConnected || (typeof document !== 'undefined' && document.hidden)) return false;
+    const hasOpenCol = getCols().some(col => !col.collapsed && feedBaseKey(feedKeyForCol(col)) === base);
+    if (!hasOpenCol) return false;
+
+    let st = gmgnNativePollState.get(base);
+    if (!st) {
+      st = { lastAt: 0, pending: false, timer: 0, retryTimer: 0 };
+      gmgnNativePollState.set(base, st);
+    }
+
+    const sigForList = list => {
+      if (!Array.isArray(list) || !list.length) return '0';
+      const top = list[0];
+      return `${list.length}:${top?.id || top?.href || top?.symbol || ''}:${top?.ts || ''}`;
+    };
+
+    const captureBaseSigs = () => {
+      const snaps = [];
+      for (const col of getCols()) {
+        if (col.collapsed) continue;
+        const fk = feedKeyForCol(col);
+        if (feedBaseKey(fk) !== base) continue;
+        const tc = resolveColChain(col);
+        snaps.push({ fk, tc, sig: sigForList(getCache(tc, fk)) });
+      }
+      return snaps;
+    };
+
+    const firePoll = (isRetry = false) => {
+      if (st.timer && typeof clearTimeout === 'function') {
+        try { clearTimeout(st.timer); } catch {}
+      }
+      if (st.retryTimer && typeof clearTimeout === 'function') {
+        try { clearTimeout(st.retryTimer); } catch {}
+      }
+      st.timer = 0;
+      st.retryTimer = 0;
+      st.pending = false;
+      if (!dock?.isConnected || (typeof document !== 'undefined' && document.hidden)) return;
+      st.lastAt = Date.now();
+      const beforeSnaps = isRetry ? [] : captureBaseSigs();
+      pollAll();
+      if (!isRetry && !st.pending && !st.timer && typeof setTimeout === 'function') {
+        const unchanged = beforeSnaps.length > 0 && beforeSnaps.every(s => sigForList(getCache(s.tc, s.fk)) === s.sig);
+        if (unchanged) {
+          st.retryTimer = setTimeout(() => {
+            st.retryTimer = 0;
+            if (!st.pending && !st.timer && dock?.isConnected) firePoll(true);
+          }, WS_DOM_LAG_RETRY_MS);
+          if (typeof st.retryTimer?.unref === 'function') st.retryTimer.unref();
+        }
+      }
+    };
+
+    const now = Date.now();
+    if (!st.lastAt || (now - st.lastAt) >= NATIVE_POLL_DEBOUNCE_MS) {
+      firePoll(false);
+      return true;
+    }
+    st.pending = true;
+    if (!st.timer && typeof setTimeout === 'function') {
+      const wait = Math.max(1, NATIVE_POLL_DEBOUNCE_MS - (now - st.lastAt));
+      st.timer = setTimeout(() => {
+        st.timer = 0;
+        if (st.pending && dock?.isConnected) firePoll(false);
+      }, wait);
+      if (typeof st.timer?.unref === 'function') st.timer.unref();
+    }
+    return true;
+  }
+
   function handleGmgnTapMessage(data, source = null, origin = undefined) {
     try {
       const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
@@ -3969,6 +4381,34 @@
       const now = Date.now();
       const cols = getCols();
       const zh = isZh();
+
+      if (data.transport === 'ws' || data.transport === 'sse') {
+        const { tokenTicks, trackRows, monitorCards, twitterMsgs } = extractGmgnWsRecords(data.body);
+        let handled = false;
+        const hintChain = frameChain || normChainSlug(activeChain) || 'sol';
+        if (tokenTicks.length && applyGmgnLiveTokenTicks(tokenTicks, hintChain)) handled = true;
+        if (trackRows.length) {
+          scheduleGmgnNativePoll('track');
+          handled = true;
+        }
+        if (monitorCards.length) {
+          scheduleGmgnNativePoll('monitor');
+          handled = true;
+        }
+        if (twitterMsgs.length) {
+          const baseOrigin = expectedOrigin || 'https://gmgn.ai';
+          const parsedTw = (parseGmgnTwitterMessagesPayload({ code: 0, data: twitterMsgs }, hintChain, baseOrigin, { zh }) || [])
+            .filter(isValidWsTwitterItem);
+          if (parsedTw.length) {
+            const prev = getCache('', 'twitter_all') || [];
+            const { items: merged, newKeys } = mergeStreamItems(prev, parsedTw, cacheCapForFeed('twitter_all'), null);
+            saveCache('', 'twitter_all', merged);
+            if (dock?.isConnected) syncViewsForFeed('', 'twitter_all', merged, '', newKeys);
+            handled = true;
+          }
+        }
+        return handled;
+      }
 
       if (path.startsWith('/vas/api/v1/follow/follow_wallet_trade_list')) {
         const qChainRaw = sp ? (sp.get('chain') || sp.get('chains') || '') : '';
@@ -4066,9 +4506,10 @@
         loadingFeeds.delete(tKey);
         tapFreshAt.set(tKey, now);
         if (parsed.length > 0) {
+          const freshParsed = overlayGmgnLiveWsTicks(parsed, targetChain);
           feedEmptyMsg.delete(tKey);
-          saveCache(targetChain, 'monitor', parsed);
-          if (dock?.isConnected) syncViewsForFeed(targetChain, 'monitor', parsed);
+          saveCache(targetChain, 'monitor', freshParsed);
+          if (dock?.isConnected) syncViewsForFeed(targetChain, 'monitor', freshParsed);
         } else {
           clearCache(targetChain, 'monitor');
           const msg = zh ? '暂无监控代币' : 'No monitored tokens yet';
@@ -4094,9 +4535,10 @@
         loadingFeeds.delete(tKey);
         tapFreshAt.set(tKey, now);
         if (parsed.length > 0) {
+          const freshParsed = overlayGmgnLiveWsTicks(parsed, targetChain);
           feedEmptyMsg.delete(tKey);
-          saveCache(targetChain, 'fav', parsed);
-          if (dock?.isConnected) syncViewsForFeed(targetChain, 'fav', parsed);
+          saveCache(targetChain, 'fav', freshParsed);
+          if (dock?.isConnected) syncViewsForFeed(targetChain, 'fav', freshParsed);
         } else {
           clearCache(targetChain, 'fav');
           const msg = zh ? '暂无收藏代币' : 'No watchlisted tokens';
@@ -4310,7 +4752,7 @@
 
   function requestMainMetricsSync(force = false) {
     const now = Date.now();
-    if (!force && now - lastMetricsPokeAt < 650) return;
+    if (!force && now - lastMetricsPokeAt < 100) return;
     lastMetricsPokeAt = now;
     try {
       if (document?.documentElement?.dataset) {
@@ -4340,6 +4782,26 @@
       const i = document.createElement('i');
       i.textContent = Array.from(fallbackText || '·')[0];
       box.append(i);
+    }
+    return box;
+  }
+
+  function makeWalletAvatarBox(url) {
+    const box = document.createElement('span');
+    box.className = 'sb-av-wallet';
+    if (url) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = () => {
+        img.remove();
+        box.dataset.empty = 'true';
+      };
+      box.append(img);
+    } else {
+      box.dataset.empty = 'true';
     }
     return box;
   }
@@ -4684,7 +5146,8 @@
 
       const r2 = document.createElement('div');
       r2.className = 'sb-tr-maker';
-      const avW = makeAvatarBox('sb-av-wallet', item.walletAvatar, item.maker);
+      card._walletAvUrl = item.walletAvatar || '';
+      const avW = makeWalletAvatarBox(item.walletAvatar);
       const wBtn = document.createElement('button');
       wBtn.type = 'button';
       wBtn.className = 'sb-wallet-btn';
@@ -5131,6 +5594,18 @@
       if (agoEl && agoEl.textContent !== nextTrAgo) agoEl.textContent = nextTrAgo;
 
       const r2 = node.querySelector('.sb-tr-maker');
+      const nextWalletAv = item.walletAvatar || '';
+      if (r2 && (node._walletAvUrl || '') !== nextWalletAv) {
+        node._walletAvUrl = nextWalletAv;
+        const oldAv = r2.querySelector('.sb-av-wallet');
+        const freshAv = makeWalletAvatarBox(nextWalletAv);
+        if (oldAv) {
+          r2.insertBefore(freshAv, oldAv);
+          oldAv.remove();
+        } else {
+          r2.insertBefore(freshAv, r2.firstElementChild || null);
+        }
+      }
       const wBtn = node.querySelector('.sb-wallet-btn');
       if (wBtn) {
         wBtn.disabled = !item.makerHref;
@@ -5744,6 +6219,7 @@
     const updatedCol = curCols.find(c => c.id === colId);
     if (updatedCol && view) {
       view._pendingRender = null;
+      view._pendingRowPatch = null;
       view.lastSig = '';
       view.lastFilterSig = '';
       view.streamScope = '';
@@ -6203,6 +6679,15 @@
   }
 
   function paintColumnView(view, col, totalCols) {
+    if (!view.sortSessionInit) {
+      view.sortSessionInit = true;
+      if ((col.active === 'recent' || col.active === 'trending')
+        && (col.tokSort?.dir !== 'none' || col.tokSort?.period !== '24h')) {
+        const resetSort = { period: '24h', dir: 'none' };
+        mutateCol(col.id, c => { c.tokSort = { ...resetSort }; });
+        col = { ...col, tokSort: resetSort };
+      }
+    }
     const zh = isZh();
     const collapsed = Boolean(col.collapsed);
     const widthPx = clampColWidth(col.width);
@@ -6296,9 +6781,14 @@
         b.textContent = zh ? f.zh : f.en;
         b.setAttribute('aria-pressed', String(key === col.active));
         b.addEventListener('click', e => {
-          if (!e.isTrusted) return;
+          if (e.isTrusted === false) return;
           if (key !== 'track' && openTrDrawerColId === col.id) closeAllTrDrawers();
-          mutateCol(col.id, c => { c.active = key; });
+          mutateCol(col.id, c => {
+            if (c.active !== key || key === 'recent' || key === 'trending') {
+              c.tokSort = { period: '24h', dir: 'none' };
+            }
+            c.active = key;
+          });
           const curCols = getCols();
           const updated = curCols.find(c => c.id === col.id);
           if (updated) {
@@ -6338,14 +6828,23 @@
           labelSpan.textContent = zh ? f.zh : f.en;
           chip.append(checkBox, labelSpan);
           chip.addEventListener('click', e => {
-            if (!e.isTrusted) return;
+            if (e.isTrusted === false) return;
             mutateCol(col.id, c => {
               if (c.tabs.includes(fKey)) {
                 if (c.tabs.length <= 1) return;
                 c.tabs = c.tabs.filter(x => x !== fKey);
-                if (!c.tabs.includes(c.active)) c.active = c.tabs[0];
+                if (!c.tabs.includes(c.active)) {
+                  const nextKey = c.tabs[0];
+                  if (c.active !== nextKey || nextKey === 'recent' || nextKey === 'trending') {
+                    c.tokSort = { period: '24h', dir: 'none' };
+                  }
+                  c.active = nextKey;
+                }
               } else {
                 c.tabs.push(fKey);
+                if (c.active !== fKey || fKey === 'recent' || fKey === 'trending') {
+                  c.tokSort = { period: '24h', dir: 'none' };
+                }
                 c.active = fKey;
               }
             });
@@ -6495,6 +6994,7 @@
 
     if (!collapsed) {
       view._pendingRender = null;
+      view._pendingRowPatch = null;
       const cached = getCache(colChain, fk);
       renderColumnFeed(view, col, cached || [], '', [], colChain);
     }
@@ -6571,7 +7071,8 @@
         const fKey = fk ? cacheId(ch, fk) : '';
         const st = frameState.get(normUrl);
         const tabSettled = (base === 'twitter' || fk === 'track') ? (st?.phase === 'ready') : (st?.phase !== 'switching');
-        if (fKey && tabSettled && isTapFresh(fKey) && !feedMoreState.get(fKey)?.loading) {
+        const tapAt = fKey ? (tapFreshAt.get(fKey) || 0) : 0;
+        if (fKey && tabSettled && tapAt && (Date.now() - tapAt) < 450 && !feedMoreState.get(fKey)?.loading) {
           return;
         }
         if (typeof document === 'undefined' || (!document.hidden && dock?.isConnected)) {
@@ -6610,25 +7111,81 @@
     if (!dock || !dock.isConnected) return;
     const colsById = new Map(getCols().map(c => [c.id, c]));
     const zh = isZh();
+    const curPath = location.pathname.toLowerCase();
+    const newTab = Boolean(currentOpts.sidebarNewTab);
+    const nowMs = Date.now();
     for (const view of colViews.values()) {
       const pending = view._pendingRender;
-      if (!pending) continue;
-      view._pendingRender = null;
+      if (pending) {
+        view._pendingRender = null;
+        view._pendingRowPatch = null;
+        const curCol = colsById.get(view.id);
+        if (!curCol || curCol.collapsed) continue;
+        const curFk = feedKeyForCol(curCol);
+        const curChain = resolveColChain(curCol);
+        if (curFk !== pending.feedKey) continue;
+        if (feedBaseKey(curFk) !== 'twitter' && curChain !== pending.targetChain) continue;
+        if (feedBaseKey(curFk) === 'twitter') updateXbarStat(view, pending.items.length, zh);
+        renderColumnFeed(view, curCol, pending.items, pending.emptyOverride, pending.newKeys, curChain);
+        continue;
+      }
+      const patch = view._pendingRowPatch;
+      if (!patch) continue;
+      view._pendingRowPatch = null;
       const curCol = colsById.get(view.id);
       if (!curCol || curCol.collapsed) continue;
       const curFk = feedKeyForCol(curCol);
       const curChain = resolveColChain(curCol);
-      if (curFk !== pending.feedKey) continue;
-      if (feedBaseKey(curFk) !== 'twitter' && curChain !== pending.targetChain) continue;
-      if (feedBaseKey(curFk) === 'twitter') updateXbarStat(view, pending.items.length, zh);
-      renderColumnFeed(view, curCol, pending.items, pending.emptyOverride, pending.newKeys, curChain);
+      if (curFk !== patch.feedKey) continue;
+      if (feedBaseKey(curFk) !== 'twitter' && curChain !== patch.targetChain) continue;
+      const scope = cacheId(curChain, curFk);
+      const tokSort = TOKEN_FEEDS.has(curCol.active) ? cleanColTokSort(curCol.tokSort) : null;
+      if (view.streamScope !== scope || !view.list?.children?.length || (tokSort && tokSort.dir !== 'none')) {
+        renderColumnFeed(view, curCol, patch.items, '', [], curChain);
+        continue;
+      }
+      const patchByKey = new Map();
+      for (const it of patch.items) {
+        const info = parseTokenHrefInfo(it?.href || '', curChain);
+        const ck = info.key || '';
+        const wk = info.normAddr ? ('*:' + info.normAddr) : '';
+        if ((ck && patch.touchedKeys.has(ck)) || (wk && patch.touchedKeys.has(wk))) {
+          if (ck) patchByKey.set(ck, it);
+          if (wk) patchByKey.set(wk, it);
+        }
+      }
+      if (patchByKey.size > 0) {
+        const activePeriod = tokSort ? tokSort.period : '24h';
+        for (const node of [...(view.list.children || [])]) {
+          if (!node?.dataset?.xxsbItemId) continue;
+          const href = node._xxItem?.href || node.getAttribute?.('href') || node.href || '';
+          const info = parseTokenHrefInfo(href, curChain);
+          const updated = (info.key && patchByKey.get(info.key)) || (info.normAddr && patchByKey.get('*:' + info.normAddr));
+          if (updated) {
+            updateExistingCard(node, updated, zh, curPath, curCol.active, activePeriod, nowMs);
+          }
+        }
+      }
+      const list = filterCacheScopeItems(patch.items, curChain, curFk);
+      view.lastSig = JSON.stringify([scope, tokSort ? tokSort.period : '24h', tokSort?.dir || 'none', list, newTab, currentLang, '']);
     }
   }
 
   function scheduleViewFlush() {
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (rafFlushId || rafFallbackTimer) return;
     if (typeof requestAnimationFrame === 'function') {
       rafFlushId = requestAnimationFrame(flushPendingViewRenders);
+      if (typeof setTimeout === 'function') {
+        rafFallbackTimer = setTimeout(() => {
+          if (typeof document !== 'undefined' && document.hidden) {
+            cancelPendingViewFlush();
+            return;
+          }
+          flushPendingViewRenders();
+        }, 150);
+        if (typeof rafFallbackTimer?.unref === 'function') rafFallbackTimer.unref();
+      }
     } else {
       flushPendingViewRenders();
     }
@@ -6881,10 +7438,89 @@
     return true;
   }
 
+  const MAIN_OWN_MUT_SEL = '[data-xxsb-dock], [data-xxsb], [data-xxsb-frame], [data-xxw-view], [data-xx-part]';
+  let mainDocObserver = null;
+  let mainDocSyncTimer = 0;
+
+  function isOwnGmgnMutRecord(r) {
+    if (!r) return false;
+    const isOwn = n => Boolean(n && n.nodeType === 1 && (n.matches?.(MAIN_OWN_MUT_SEL) || n.closest?.(MAIN_OWN_MUT_SEL)));
+    if (isOwn(r.target)) return true;
+    for (const n of r.addedNodes || []) { if (isOwn(n)) return true; }
+    for (const n of r.removedNodes || []) { if (isOwn(n)) return true; }
+    return false;
+  }
+
+  function syncFromGmgnMainDoc() {
+    if (typeof document === 'undefined' || document.hidden || !dock || !dock.isConnected) return;
+    requestMainMetricsSync(false);
+    const cols = getCols();
+    const zh = isZh();
+    for (const t of collectActiveTargets(cols)) {
+      const { feedKey, base, targetChain } = t;
+      const scopeChain = resolveScopeChainForCache(targetChain, feedKey);
+      if (feedKey === 'track' && canUseMainDocTrack(targetChain)) {
+        const live = filterCacheScopeItems(readTrack(document, targetChain), targetChain, feedKey);
+        if (live.length) {
+          const prev = getCache(targetChain, feedKey) || [];
+          const { items: merged, newKeys } = mergeStreamItems(prev, live, cacheCapForFeed(feedKey), scopeChain ? { chain: scopeChain } : null);
+          saveCache(targetChain, feedKey, merged);
+          syncViewsForFeed(targetChain, feedKey, merged, '', newKeys);
+        }
+      } else if (feedKey !== 'track' && canUseMainDocFeed(feedKey, targetChain)) {
+        const feed = FEEDS[base];
+        const live = feed ? filterCacheScopeItems(feed.read(document, targetChain || activeChain), targetChain, feedKey) : [];
+        if (live.length) {
+          let finalItems = live;
+          let newKeys = [];
+          if (base === 'twitter') {
+            const prev = getCache(targetChain, feedKey) || [];
+            const merged = mergeStreamItems(prev, live, cacheCapForFeed(feedKey), null);
+            finalItems = merged.items;
+            newKeys = merged.newKeys;
+          } else {
+            finalItems = live.slice(0, base === 'monitor' ? 48 : 60);
+          }
+          saveCache(targetChain, feedKey, finalItems);
+          syncViewsForFeed(targetChain, feedKey, finalItems, '', newKeys);
+        }
+      } else if (FEEDS[base]?.localOnly) {
+        const live = filterCacheScopeItems(FEEDS[base].read(document, targetChain), targetChain, feedKey);
+        if (live.length) {
+          saveCache(targetChain, feedKey, live);
+          syncViewsForFeed(targetChain, feedKey, live);
+        }
+      }
+    }
+    void zh;
+  }
+
+  function ensureMainDocObserver() {
+    if (mainDocObserver || typeof MutationObserver !== 'function' || typeof document === 'undefined') return;
+    const root = document.querySelector?.('main') || document.body;
+    if (!root) return;
+    mainDocObserver = new MutationObserver(records => {
+      if (document.hidden || !dock || !dock.isConnected) return;
+      if (Array.isArray(records) && records.length > 0 && records.every(isOwnGmgnMutRecord)) return;
+      if (mainDocSyncTimer) return;
+      mainDocSyncTimer = setTimeout(() => {
+        mainDocSyncTimer = 0;
+        syncFromGmgnMainDoc();
+      }, 32);
+      if (typeof mainDocSyncTimer?.unref === 'function') mainDocSyncTimer.unref();
+    });
+    try {
+      mainDocObserver.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-xx-metrics'] });
+    } catch {}
+  }
+
   function unmount() {
     closeAllChainMenus();
     closeAllTrDrawers();
     clearPrewarmTimers();
+    cancelGmgnNativePoll();
+    if (mainDocSyncTimer) { clearTimeout(mainDocSyncTimer); mainDocSyncTimer = 0; }
+    if (mainDocObserver) { try { mainDocObserver.disconnect(); } catch {} mainDocObserver = null; }
     prewarmApiLastAt = 0;
     prewarmApiLastChain = '';
     prewarmIframeLastAt = 0;
@@ -6990,7 +7626,7 @@
           saveCache(normTarget, feedKey, merged);
           if (!isPrewarm) syncViewsForFeed(normTarget, feedKey, merged, '', newKeys, immediate);
         } else {
-          const finalItems = filterCacheScopeItems(rawItems, normTarget, feedKey).slice(0, 60);
+          const finalItems = overlayGmgnLiveWsTicks(filterCacheScopeItems(rawItems, normTarget, feedKey).slice(0, 60), normTarget);
           saveCache(normTarget, feedKey, finalItems);
           if (!isPrewarm) syncViewsForFeed(normTarget, feedKey, finalItems, '', [], immediate);
         }
@@ -7053,6 +7689,7 @@
         const view = colViews.get(col.id);
         if (!view) continue;
         view._pendingRender = null;
+        view._pendingRowPatch = null;
         view.lastSig = '';
         view.streamScope = '';
         view.unreadCount = 0;
@@ -7162,10 +7799,47 @@
       else view.aside.removeAttribute('data-xxsb-loading');
       if (immediate) {
         view._pendingRender = null;
+        view._pendingRowPatch = null;
         if (isTw) updateXbarStat(view, items.length, zh);
         renderColumnFeed(view, col, items, emptyOverride, newKeys, normTarget);
       } else {
+        view._pendingRowPatch = null;
         view._pendingRender = { feedKey, targetChain: normTarget, items, emptyOverride, newKeys };
+        queued = true;
+      }
+    }
+    if (queued) scheduleViewFlush();
+  }
+
+  function syncTouchedRowsForFeed(targetChain, feedKey, items, touchedKeys) {
+    if (!touchedKeys || !touchedKeys.size) return;
+    const cols = getCols();
+    const isTw = feedBaseKey(feedKey) === 'twitter';
+    const normTarget = normChainSlug(targetChain);
+    const scope = cacheId(normTarget, feedKey);
+    const isLoading = loadingFeeds.has(scope);
+    let queued = false;
+    for (const col of cols) {
+      if (col.collapsed || feedKeyForCol(col) !== feedKey) continue;
+      if (!isTw && resolveColChain(col) !== normTarget) continue;
+      const view = colViews.get(col.id);
+      if (!view) continue;
+      if (isLoading) view.aside.dataset.xxsbLoading = 'true';
+      else view.aside.removeAttribute('data-xxsb-loading');
+      if (view._pendingRender) {
+        view._pendingRender.items = items;
+        queued = true;
+        continue;
+      }
+      const isUnsorted = !TOKEN_FEEDS.has(col.active) || cleanColTokSort(col.tokSort).dir === 'none';
+      if (view.streamScope === scope && view.list?.children?.length && isUnsorted) {
+        const mergedKeys = view._pendingRowPatch?.touchedKeys ? new Set(view._pendingRowPatch.touchedKeys) : new Set();
+        for (const tk of touchedKeys) mergedKeys.add(tk);
+        view._pendingRowPatch = { feedKey, targetChain: normTarget, items, touchedKeys: mergedKeys };
+        queued = true;
+      } else {
+        view._pendingRowPatch = null;
+        view._pendingRender = { feedKey, targetChain: normTarget, items, emptyOverride: '', newKeys: [] };
         queued = true;
       }
     }
@@ -7421,7 +8095,7 @@
 
       const stMore = feedMoreState.get(tKey);
       if (feedKey === 'track' && !stMore?.loading && canUseMainDocTrack(targetChain)) {
-        if (isTapFresh(tKey)) {
+        if (isTapJustReceived(tKey)) {
           if (!hasFrameForFeed(feedKey, resolveFrameChain(feedKey, targetChain))) {
             feedTries.set(tKey, 0);
             loadingFeeds.delete(tKey);
@@ -7442,7 +8116,7 @@
       }
 
       if (feedKey !== 'track' && !stMore?.loading && canUseMainDocFeed(feedKey, targetChain)) {
-        if (isTapFresh(tKey)) {
+        if (isTapJustReceived(tKey)) {
           feedTries.set(tKey, 0);
           loadingFeeds.delete(tKey);
           continue;
@@ -8001,6 +8675,7 @@
         const cf = cleanColChainFilter(col.chainFilter);
         if (cf !== 'auto' && !(cf === 'all' && !MULTI_CHAIN_FEEDS.has(col.active))) continue;
         view._pendingRender = null;
+        view._pendingRowPatch = null;
         view.lastSig = '';
         view.lastFilterSig = '';
         view.streamScope = '';
@@ -8036,6 +8711,7 @@
 
     pruneUnusedFrames(cols);
     ensureAgeTimer();
+    ensureMainDocObserver();
 
     let needsFast = false;
     const toTrigger = [];
@@ -8254,6 +8930,15 @@
         cancelPendingViewFlush();
         if (cacheDirty) flushMemCacheNow();
       } else if (dock && dock.isConnected && activeChain) {
+        if (wsTicksWhileHidden) {
+          wsTicksWhileHidden = false;
+          for (const [k, list] of memCache.entries()) {
+            if (!Array.isArray(list) || !list.length) continue;
+            const { chain, feedKey, isGlobal } = parseCacheScope(k);
+            if (isGlobal || feedKey === 'track') continue;
+            memCache.set(k, overlayGmgnLiveWsTicks(list, chain));
+          }
+        }
         ensureAgeTimer();
         refreshVisibleRelativeAges();
         requestMainMetricsSync(true);
@@ -8269,6 +8954,16 @@
         if (!expectedOrigin || expectedOrigin === 'null' || !e || e.origin !== expectedOrigin) return;
         handleGmgnTapMessage(e.data, e.source, e.origin);
       } catch {}
+    });
+    window.addEventListener('storage', ev => {
+      const k = ev?.key ?? null;
+      if (k === null || k === WARM_CACHE_KEY) {
+        warmCacheMemoAt = 0;
+        warmCacheMemoEntries = null;
+      }
+      if (k === null || k === 'KEY_RECENT_VIEW_TOKENS') cachedRecentRaw = '';
+      if (k === null || k === 'search_cache_atom') cachedAtomRaw = '';
+      if (k === null || k === TOK_METRICS_KEY) cachedSessionMetricsRaw = '';
     });
     window.addEventListener('pagehide', unmount);
   }

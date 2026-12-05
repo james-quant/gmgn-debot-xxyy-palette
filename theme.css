@@ -1,5 +1,9 @@
 /* Native-node adapters for the XXYY source contract. No GMGN data or event handlers are replaced. */
 @media (forced-colors: none) {
+  html:is([data-xxyy-mode="xxyy"], [data-xxyy-surface="xxyy"], [data-xxyy-dashboard="xxyy"], [data-xxyy-wallet="xxyy"], [data-xxyy-sidebar="xxyy"]) {
+    --xx-font: "XXYY Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    --xx-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
   html[data-xxyy-mode="xxyy"][data-xxyy-colors="standard"] {--xx-native-up:var(--xx-up);--xx-native-down:var(--xx-down);}
   html[data-xxyy-mode="xxyy"][data-xxyy-colors="reverse"] {--xx-native-up:var(--xx-down);--xx-native-down:var(--xx-up);}
   html[data-xxyy-surface="xxyy"],
@@ -59,6 +63,11 @@
     .pi-tabs-tab-active {background: var(--xx-chip);}
     .pi-tabs-tab-active .pi-tabs-tab-btn {color: var(--xx-ink) !important; font-weight: 700;}
     .g-table-recycler-scroll, .g-table-recycler-scroll > div {background: var(--xx-surface) !important;}
+    .g-table-recycler-scroll {scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) transparent;}
+    .g-table-recycler-scroll::-webkit-scrollbar {width: 5px; height: 5px;}
+    .g-table-recycler-scroll::-webkit-scrollbar-track {background: transparent;}
+    .g-table-recycler-scroll::-webkit-scrollbar-thumb {background: rgba(255,255,255,0.16); border-radius: 999px;}
+    .g-table-recycler-scroll::-webkit-scrollbar-thumb:hover {background: rgba(255,255,255,0.28);}
     /* Zoom the scrollport, not its track: the recycler still measures and scrolls
        in native 64.5px slots. The row counter-zoom keeps text and controls 1:1. */
     .g-table-recycler-scroll:not([data-xxw-port]):has(> div > [data-recycler-key] > a.h-\[64\.5px\] [data-testid="follow-tracking-row-maker"]) {

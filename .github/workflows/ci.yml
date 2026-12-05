@@ -8,26 +8,35 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Syntax check all extension scripts
+        shell: bash
         run: |
           for f in *.js; do
-            node --check "$f"
+            node --check "$f" || exit 1
           done
       - name: Validate manifest.json
         run: |
           node -e "const m = JSON.parse(require('fs').readFileSync('manifest.json','utf8')); if (m.manifest_version !== 3) process.exit(1); console.log('manifest v' + m.version + ' (' + m.content_scripts.length + ' content_scripts)');"
-      - name: Static security invariants on gmgn-tap.js
+      - name: Static security invariants on *-tap.js
+        shell: bash
         run: |
-          if grep -En "postMessage\([^)]*['\"]\*['\"]|setRequestHeader|getAllResponseHeaders|getResponseHeader|document\.cookie|localStorage" gmgn-tap.js; then
-            echo "Security invariant violated in gmgn-tap.js"
+          if grep -En "postMessage\([^)]*['\"]\*['\"]|setRequestHeader|getAllResponseHeaders|getResponseHeader|document\.cookie|localStorage|sessionStorage" gmgn-tap.js debot-tap.js basedbot-tap.js ave-tap.js; then
+            echo "Security invariant violated in *-tap.js"
             exit 1
           fi
-          echo "gmgn-tap.js security checks clean"
-      - name: Run 48-check Node VM test suite
-        run: node tests/verify_extension.mjs
+          echo "gmgn-tap.js, debot-tap.js, basedbot-tap.js, ave-tap.js security checks clean"
+      - name: Run 70-check Node VM & real-time stream test suites
+        run: |
+          node tests/rt_basedbot.mjs
+          node tests/rt_ave_debot.mjs
+          node tests/verify_extension.mjs

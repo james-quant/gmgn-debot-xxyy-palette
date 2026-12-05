@@ -434,7 +434,7 @@
     const now=Date.now(),req=root.dataset?.xxyySyncMetrics||'';
     const reqChanged=Boolean(req&&req!==lastMetricsReq);
     if(reqChanged)lastMetricsReq=req;
-    if(!force&&!reqChanged&&lastMetricsAt>0&&now-lastMetricsAt<450)return 0;
+    if(!force&&!reqChanged&&lastMetricsAt>0&&now-lastMetricsAt<120)return 0;
     lastMetricsAt=now;
     const map=getMetricsMap(),seenClients=new WeakSet();
     let dirty=false,stamped=0;
@@ -560,6 +560,13 @@
   globalThis.xxChartHelpers={syncGmgnFiberMetrics,extractMetricsFromObj};
   function sidebarOn(){return root.dataset?.xxyySidebar==='xxyy';}
   function on(){return root.dataset?.xxyyChart==='xxyy'&&!(typeof matchMedia==='function'&&matchMedia('(forced-colors: active)').matches);}
+  function applyChartTheme(api,series,rev){
+    const up=rev?'#F33546':'#0A9982',down=rev?'#0A9982':'#F33546';
+    const overrides={...base},cp='mainSeriesProperties.candleStyle.';
+    for(const [key,v] of Object.entries({upColor:up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down}))overrides[cp+key]=v;
+    const read=k=>k.startsWith(cp)?series.chartStyleProperties(1)[k.slice(cp.length)]:k.split('.').reduce((o,n)=>o?.[n],api.properties())?.value?.();
+    return {up,down,undo:roundTrip(api,read,overrides)};
+  }
   function sync(arg){
     handleSpaNav();
     const hidden=isHidden(),firstBoot=lastMetricsAt===0;
@@ -582,14 +589,25 @@
       const doc=f.contentDocument,api=f.contentWindow?.tradingViewApi?.activeChart?.()||f.contentWindow?.tvWidget?.activeChart?.(),series=api?.getSeries?.();
       if(!doc?.head||!series?.chartStyleProperties||!api?.applyOverrides||!api?.properties)continue;
       const rev=root.dataset.xxyyColors==='reverse',prev=sessions.get(f);
-      if(prev?.doc===doc&&prev.api===api&&prev.rev===rev){applyFeatures(prev);continue;}
+      if(prev?.doc===doc){
+        if(prev.api!==api||prev.rev!==rev){
+          const apiChanged=prev.api!==api;
+          if(!apiChanged&&prev.rev!==rev){prev.volumeUndo?.();}
+          const applied=applyChartTheme(api,series,rev);
+          prev.api=api;prev.rev=rev;prev.up=applied.up;prev.down=applied.down;prev.undo=applied.undo;
+          prev.volumeId=undefined;prev.volumeUndo=null;
+          if(apiChanged){prev.densityChecked=false;prev.densityReady=false;prev.densityUndo=null;}
+        }
+        if(!prev.style?.isConnected){
+          const style=doc.createElement('style');style.dataset.xxChartChrome='';style.textContent=frameCSS;doc.head.append(style);
+          prev.style=style;
+        }
+        if(f.getAttribute('data-xx-chart')!=='xxyy')f.setAttribute('data-xx-chart','xxyy');
+        applyFeatures(prev);continue;
+      }
       drop(f);
-      const up=rev?'#F33546':'#0A9982',down=rev?'#0A9982':'#F33546';
-      const overrides={...base},cp='mainSeriesProperties.candleStyle.';
-      for(const [key,v] of Object.entries({upColor:up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down}))overrides[cp+key]=v;
-      const read=k=>k.startsWith(cp)?series.chartStyleProperties(1)[k.slice(cp.length)]:k.split('.').reduce((o,n)=>o?.[n],api.properties())?.value?.();
-      const undoFont=chartTypeface(f),undo=roundTrip(api,read,overrides),style=doc.createElement('style');style.dataset.xxChartChrome='';style.textContent=frameCSS;doc.head.append(style);
-      const s={api,doc,rev,up,down,style,undo,undoFont,frame:f,zh:getZh()};sessions.set(f,s);applyFeatures(s);f.setAttribute('data-xx-chart','xxyy');
+      const undoFont=chartTypeface(f),applied=applyChartTheme(api,series,rev),style=doc.createElement('style');style.dataset.xxChartChrome='';style.textContent=frameCSS;doc.head.append(style);
+      const s={api,doc,rev,up:applied.up,down:applied.down,style,undo:applied.undo,undoFont,frame:f,zh:getZh()};sessions.set(f,s);applyFeatures(s);f.setAttribute('data-xx-chart','xxyy');
     }catch{/* Removed frame or unsupported library build: leave the native chart alone. */}
     const token=root.dataset.xxyyTriggerPreset||'';
     if(token&&token!==lastPresetToken){

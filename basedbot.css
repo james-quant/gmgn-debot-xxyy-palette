@@ -1,0 +1,477 @@
+/* Scoped XXYY dark palette & Liquid Glass chrome for BasedBot (https://basedbot.app).
+   Strictly gated on html[data-xxyy-basedbot-*="xxyy"] so native BasedBot mode restores 1:1. */
+
+@media (forced-colors: none) {
+  html[data-xxyy-basedbot-mode="xxyy"] {
+    --xx-font: "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --xx-surface: #111114;
+    --xx-panel: #18181A;
+    --xx-chip: #27272B;
+    --xx-hover: #1B1B20;
+    --xx-ink: #FDFBFC;
+    --xx-muted: #8D8F9E;
+    --xx-line: #18181A;
+    --xx-edge: #27272B;
+    --xx-up: #25AD75;
+    --xx-down: #F0616D;
+    --xx-selected: #568AFA;
+    --xx-glass-bg: linear-gradient(180deg, rgba(26, 27, 32, 0.88), rgba(17, 17, 20, 0.90));
+    --xx-glass-rim: rgba(255, 255, 255, 0.10);
+    --xx-glass-spec: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+
+  /* 1. Global surface & verified BasedBot CSS variable remapping */
+  html[data-xxyy-basedbot-surface="xxyy"],
+  html[data-xxyy-basedbot-surface="xxyy"] body,
+  html[data-xxyy-basedbot-surface="xxyy"] #__next,
+  html[data-xxyy-basedbot-surface="xxyy"] [data-theme="dark"] {
+    --background: #111114 !important;
+    --chart-background: #111114 !important;
+    --card: #18181A !important;
+    --popover: #18181A !important;
+    --card-hover: #27272B !important;
+    --secondary: #27272B !important;
+    --muted: #27272B !important;
+    --input: #27272B !important;
+    --row-alt: #161619 !important;
+    --border: #27272B !important;
+    --border-light: #27272B !important;
+    --foreground: #FDFBFC !important;
+    --muted-foreground: #8D8F9E !important;
+    --sidebar: #111114 !important;
+    --sidebar-border: #27272B !important;
+    --sidebar-accent: #18181A !important;
+    --buy: #25AD75 !important;
+    --sell: #F0616D !important;
+    --candle-up: #0A9982 !important;
+    --candle-down: #F33546 !important;
+    background-color: #111114 !important;
+    color: #FDFBFC !important;
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+  }
+
+  html[data-xxyy-basedbot-surface="xxyy"] body,
+  html[data-xxyy-basedbot-surface="xxyy"] #__next {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Sticky topbar & watchlist sub-bar */
+  html[data-xxyy-basedbot-surface="xxyy"] #__next > div > div:nth-child(1),
+  html[data-xxyy-basedbot-surface="xxyy"] header,
+  html[data-xxyy-basedbot-surface="xxyy"] [data-xxbb-header="true"] {
+    background: var(--xx-glass-bg, rgba(17, 17, 20, 0.90)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14));
+    color: var(--xx-ink, #FDFBFC) !important;
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-surface="xxyy"] [data-xxbb-watchlist-bar="true"] {
+    background-color: var(--xx-surface, #111114) !important;
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-surface="xxyy"] [data-xxbb-watchlist-bar="true"] :is(a, button):hover {
+    background-color: var(--xx-hover, #1B1B20) !important;
+  }
+
+  html[data-xxyy-basedbot-surface="xxyy"] [data-xxbb-token-bar="true"] {
+    background-color: var(--xx-surface, #111114) !important;
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 2. Chart container surface */
+  html[data-xxyy-basedbot-chart="xxyy"] [data-xxbb-chart-wrap="true"],
+  html[data-xxyy-basedbot-chart="xxyy"] iframe[id^="tradingview_"][title="Financial Chart"],
+  html[data-xxyy-basedbot-chart="xxyy"] iframe[title="Financial Chart"] {
+    background-color: var(--xx-surface, #111114) !important;
+  }
+
+  /* 3. Below-chart dashboard: tabs, table.w-full.table-fixed rows & depth bars */
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] {
+    background-color: var(--xx-surface, #111114) !important;
+    color: var(--xx-ink, #FDFBFC);
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] div.flex.w-max.gap-4.text-sm,
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] [role="tablist"] {
+    background-color: var(--xx-surface, #111114) !important;
+    border-bottom: 1px solid var(--xx-edge, #27272B);
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] div.flex.w-max.gap-4.text-sm > button,
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] [role="tab"] {
+    color: var(--xx-muted, #8D8F9E);
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-weight: 500;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] div.flex.w-max.gap-4.text-sm > button:hover,
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] [role="tab"]:hover {
+    color: var(--xx-ink, #FDFBFC);
+    background-color: var(--xx-hover, #1B1B20);
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] div.flex.w-max.gap-4.text-sm > button[aria-selected="true"],
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] div.flex.w-max.gap-4.text-sm > button[data-state="active"],
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] [role="tab"][aria-selected="true"] {
+    color: var(--xx-ink, #FDFBFC) !important;
+    font-weight: 700;
+    box-shadow: inset 0 -1px 0 var(--xx-ink, #FDFBFC);
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed {
+    background-color: var(--xx-surface, #111114);
+    color: var(--xx-ink, #FDFBFC);
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed thead th {
+    background-color: var(--xx-surface, #111114) !important;
+    color: var(--xx-muted, #8D8F9E) !important;
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    font-weight: 500;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr {
+    border-bottom: 1px solid var(--xx-line, #18181A);
+    transition: background-color 110ms ease;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr:nth-child(even) {
+    background-color: #161619;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr:hover {
+    background-color: var(--xx-hover, #1B1B20) !important;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr[data-xxbb-side="buy"] {
+    box-shadow: inset 2px 0 0 rgba(37, 173, 117, 0.65);
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr[data-xxbb-side="sell"] {
+    box-shadow: inset 2px 0 0 rgba(240, 97, 109, 0.65);
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr[data-xxbb-side="buy"] td:nth-child(2) {
+    color: var(--xx-up, #25AD75) !important;
+    font-weight: 600;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr[data-xxbb-side="sell"] td:nth-child(2) {
+    color: var(--xx-down, #F0616D) !important;
+    font-weight: 600;
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr[data-xxbb-side="buy"] td:nth-child(5) {
+    --buy: #25AD75;
+    color: var(--xx-up, #25AD75);
+  }
+
+  html[data-xxyy-basedbot-dashboard="xxyy"] [data-xxbb-dashboard="true"] table.w-full.table-fixed tbody tr[data-xxbb-side="sell"] td:nth-child(5) {
+    --sell: #F0616D;
+    color: var(--xx-down, #F0616D);
+  }
+
+  /* 4. Panels: sticky topbar glass, .footer-bar glass, right trade panel & popovers */
+  html[data-xxyy-basedbot-panels="xxyy"] header,
+  html[data-xxyy-basedbot-panels="xxyy"] [data-xxbb-header="true"] {
+    background: var(--xx-glass-bg, rgba(17, 17, 20, 0.90)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-bottom: 1px solid var(--xx-edge, #27272B) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14)) !important;
+  }
+
+  html[data-xxyy-basedbot-panels="xxyy"] .footer-bar {
+    background: var(--xx-glass-bg, rgba(17, 17, 20, 0.92)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-top: 1px solid var(--xx-edge, #27272B) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14)) !important;
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-panels="xxyy"] .footer-bar :is(button, a) {
+    color: #C8C9D2;
+    border-radius: 5px;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  html[data-xxyy-basedbot-panels="xxyy"] .footer-bar :is(button, a):hover {
+    background-color: var(--xx-chip, #27272B) !important;
+    color: var(--xx-ink, #FDFBFC) !important;
+  }
+
+  html[data-xxyy-basedbot-panels="xxyy"] [data-xxbb-trade-pane="true"] {
+    background-color: var(--xx-surface, #111114) !important;
+    border-left: 1px solid var(--xx-edge, #27272B) !important;
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-panels="xxyy"] [data-xxbb-trade-pane="true"] :is(input[type="text"], input[type="number"]) {
+    background-color: var(--xx-panel, #18181A);
+    border-color: var(--xx-edge, #27272B);
+    color: var(--xx-ink, #FDFBFC);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-panels="xxyy"] :is([role="dialog"], [role="menu"], [data-radix-popper-content-wrapper] > div) {
+    background: linear-gradient(180deg, rgba(25, 26, 31, 0.94), rgba(17, 17, 20, 0.96)) !important;
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border-color: var(--xx-glass-rim, rgba(255, 255, 255, 0.10)) !important;
+    box-shadow: var(--xx-glass-spec, inset 0 1px 0 rgba(255, 255, 255, 0.14)), 0 18px 48px rgba(0, 0, 0, 0.65) !important;
+    color: var(--xx-ink, #FDFBFC) !important;
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 5. Compact Liquid Glass 1-click QuickNav bar & recent-history / picker popover */
+  html[data-xxyy-basedbot-sidebar="xxyy"] [data-xxbb-quicknav],
+  html[data-xxyy-basedbot-sidebar="xxyy"] [data-xxbb-quicknav-pop] {
+    display: none !important;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 3px;
+    height: 24px;
+    padding: 2px 4px;
+    margin-inline: 6px;
+    border-radius: 7px;
+    background: linear-gradient(180deg, rgba(32, 33, 40, 0.78), rgba(18, 19, 24, 0.86));
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 10px rgba(0, 0, 0, 0.35);
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    white-space: nowrap;
+    z-index: 4;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] .xxbb-qn-group {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] button {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 20px;
+    padding: 0 7px;
+    margin: 0;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #C8C9D2;
+    font: 600 10.5px/1 var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] button:hover {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: var(--xx-ink, #FDFBFC);
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] button[aria-pressed="true"] {
+    background: rgba(86, 138, 250, 0.22);
+    border-color: rgba(86, 138, 250, 0.62);
+    color: var(--xx-ink, #FDFBFC);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] .xxbb-qn-group > button:first-child {
+    border-radius: 5px 0 0 5px;
+    padding: 0 6px;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] button.xxbb-qn-drop {
+    border-radius: 0 5px 5px 0;
+    border-left: 0;
+    padding: 0 4px;
+    font-size: 9px;
+    color: var(--xx-muted, #8D8F9E);
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav] button.xxbb-qn-cfg {
+    width: 20px;
+    padding: 0;
+    color: var(--xx-muted, #8D8F9E);
+    font-size: 11px;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] {
+    position: fixed;
+    z-index: 2147483645;
+    min-width: 224px;
+    max-width: 296px;
+    max-height: 360px;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    padding: 8px;
+    border-radius: 12px;
+    background: linear-gradient(180deg, rgba(24, 25, 30, 0.94), rgba(14, 15, 18, 0.96));
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 44px rgba(0, 0, 0, 0.68);
+    color: var(--xx-ink, #FDFBFC);
+    font-family: var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop]::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop]::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop]::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop]::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--xx-muted, #8D8F9E);
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-pop-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-pop-chip {
+    appearance: none;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--xx-muted, #8D8F9E);
+    font: 600 11px/1.3 var(--xx-font, "XXYY Inter", "Inter", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif);
+    cursor: pointer;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-pop-chip[aria-pressed="true"] {
+    background: rgba(86, 138, 250, 0.20);
+    border-color: var(--xx-selected, #568AFA);
+    color: #DCE6FF;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-rec-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] a.xxbb-rec-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 6px;
+    border-radius: 7px;
+    text-decoration: none;
+    color: var(--xx-ink, #FDFBFC);
+    transition: background-color 110ms ease;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] a.xxbb-rec-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-rec-av {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--xx-chip, #27272B);
+    display: grid;
+    place-items: center;
+    flex: none;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--xx-ink, #FDFBFC);
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-rec-av img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-rec-sym {
+    font-size: 12px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-rec-chain {
+    font-size: 10px;
+    color: var(--xx-muted, #8D8F9E);
+    text-transform: uppercase;
+    flex: none;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-rec-mc {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--xx-up, #25AD75);
+    flex: none;
+  }
+
+  html[data-xxyy-basedbot-mode="xxyy"] [data-xxbb-quicknav-pop] .xxbb-rec-empty {
+    padding: 12px 8px;
+    text-align: center;
+    color: var(--xx-muted, #8D8F9E);
+    font-size: 11px;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-tok-pct[data-missing="true"],
+  .xxbb-sb-tok-pct[data-missing="true"] {
+    color: var(--xxbb-muted, #64748b);
+    opacity: 0.72;
+  }
+}

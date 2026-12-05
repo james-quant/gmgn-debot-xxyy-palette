@@ -335,7 +335,12 @@
   if (!isDebotHost || globalThis.xxDebotSync) return;
 
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.3.0';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.1';
+  const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+  const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
+  const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
+  const FONT_UI = '"XXYY Inter",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif';
+  const FONT_MONO = '"IBM Plex Mono","Cascadia Mono",Consolas,ui-monospace,SFMono-Regular,Menlo,monospace';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };
@@ -347,8 +352,8 @@
       native: 'DeBot 原版',
       mixed: '已自定义',
       lightWarn: '检测到 DeBot 处于浅色模式，请切换至深色模式或点击强制启用',
-      toggleTip: '一键切换 XXYY / DeBot 原版 (Alt+Shift+X)',
-      openTip: '打开 DeBot XXYY 快捷设置面板 (Alt+X)',
+      toggleTip: `一键切换 XXYY / DeBot 原版 (${KEY_SHIFT_X})`,
+      openTip: `打开 DeBot XXYY 快捷设置面板 (${KEY_X})`,
       parts: {
         surface: '全局底色',
         chart: 'K 线图表',
@@ -381,7 +386,7 @@
       diagTitle: '当前页状态',
       preset1m: '1m 视图',
       presetTip: '切换 1 分钟 / 每屏约 68 根 K 线 (再点还原)',
-      hint: 'Alt+X 设置 · Alt+Shift+X 切换',
+      hint: `${KEY_X} 设置 · ${KEY_SHIFT_X} 切换`,
       reset: '恢复默认',
       close: '关闭',
       langBtn: 'EN',
@@ -394,8 +399,8 @@
       native: 'DeBot original',
       mixed: 'Mixed',
       lightWarn: 'DeBot is in Light Mode. Switch DeBot to Dark Mode or force enable.',
-      toggleTip: 'Toggle XXYY / DeBot original (Alt+Shift+X)',
-      openTip: 'Open DeBot XXYY quick settings (Alt+X)',
+      toggleTip: `Toggle XXYY / DeBot original (${KEY_SHIFT_X})`,
+      openTip: `Open DeBot XXYY quick settings (${KEY_X})`,
       parts: {
         surface: 'Global surface',
         chart: 'Chart',
@@ -428,7 +433,7 @@
       diagTitle: 'Page status',
       preset1m: '1m View',
       presetTip: 'Match screenshot: 1m, ~68 bars per screen (click again to restore)',
-      hint: 'Alt+X Settings · Alt+Shift+X Toggle',
+      hint: `${KEY_X} Settings · ${KEY_SHIFT_X} Toggle`,
       reset: 'Reset',
       close: 'Close',
       langBtn: '中文',
@@ -450,12 +455,44 @@
   let observedBody = null;
 
   let triggerHost, triggerRefs, floatingMode = false, floatBottom = 52, rejectedHeader = null;
-  let popoverHost, popoverBox, popoverOpen = false, lastAnchor = null, lastPopoverHtml = '';
+  let popoverHost, popoverShadow, popoverBox, popoverOpen = false, lastAnchor = null, lastPopoverHtml = '', pointerDownInPopover = false;
   let chartBarHost, chartBarRefs, chartFrameRef = null;
   let chartWatchMut = null, chartPollTimer = 0;
   let quickNavHost = null, quickNavSig = '', quickNavPopHost = null, quickNavPopKind = '', quickNavPopAnchor = null;
   let activeStripKey = '';
   let activeFooterKey = '';
+
+  const MIN_COL_WIDTH = 200;
+  const MAX_COL_WIDTH = 620;
+  const DEFAULT_COL_WIDTH = 288;
+  const FEED_LABELS = {
+    zh: { monitor: '监控', track: '追踪', fav: '收藏', twitter: '推特', trending: '热门', recent: '最近' },
+    en: { monitor: 'Monitor', track: 'Track', fav: 'Watch', twitter: 'Twitter', trending: 'Hot', recent: 'Recent' }
+  };
+  function clampColWidth(raw, fallback = DEFAULT_COL_WIDTH) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return fallback;
+    const n = Math.round(Number(raw));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, n));
+  }
+  function getSidebarCols() {
+    const raw = state.opts?.sidebarCols;
+    return (Array.isArray(raw) && raw.length ? raw : [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH }]).slice(0, 3);
+  }
+  function getColId(col, idx) {
+    return (typeof col?.id === 'string' && col.id) ? col.id : ('c' + (idx + 1));
+  }
+  function commitColWidth(colId, rawWidth) {
+    const p = globalThis.xxDebotPrefs;
+    if (!p) return;
+    const w = clampColWidth(rawWidth, p.DEFAULT_COL_WIDTH || DEFAULT_COL_WIDTH);
+    if (typeof p.setColWidth === 'function') return p.setColWidth(colId, w);
+    if (typeof p.setCols === 'function') {
+      const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, width: w } : c));
+      return p.setCols(nextCols);
+    }
+    if (typeof p.updateCol === 'function') return p.updateCol(colId, { width: w });
+  }
 
   const OWN_MUT_SEL = '[data-xxyy-debot-trigger],[data-xxyy-debot-popover-host],[data-xxyy-debot-chart-bar],[data-xxdb-quicknav],[data-xxdb-quicknav-pop],[data-xxdb-sb-dock],[data-xxdb-sb],[data-xxdb-sb-frame],[data-xxdb-spa-temp]';
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
@@ -900,6 +937,21 @@
     return null;
   }
 
+  let lastFooterEl;
+  let lastTradePaneEl;
+  let lastDashEl;
+  let lastWantSurface;
+
+  function syncStructureAttr(attrName, targetEl, prevEl) {
+    if (targetEl) {
+      if (prevEl !== targetEl) clearAttrEverywhere(attrName, targetEl);
+      attr(targetEl, attrName, 'true');
+      return targetEl;
+    }
+    if (prevEl !== null) clearAttrEverywhere(attrName);
+    return null;
+  }
+
   function tagStructure() {
     const wrapper = findPageWrapper();
     const wantSurface = state.allowed && state.parts.surface === 'xxyy';
@@ -919,26 +971,14 @@
       topStripTarget = null;
     }
 
-    if (wantPanels) {
-      clearAttrEverywhere('data-xxdb-footer', footerBar);
-      attr(footerBar, 'data-xxdb-footer', 'true');
-      clearAttrEverywhere('data-xxdb-trade-pane', tradePane);
-      attr(tradePane, 'data-xxdb-trade-pane', 'true');
-    } else {
-      clearAttrEverywhere('data-xxdb-footer');
-      clearAttrEverywhere('data-xxdb-trade-pane');
-    }
+    lastFooterEl = syncStructureAttr('data-xxdb-footer', wantPanels ? footerBar : null, lastFooterEl);
+    lastTradePaneEl = syncStructureAttr('data-xxdb-trade-pane', wantPanels ? tradePane : null, lastTradePaneEl);
+    lastDashEl = syncStructureAttr('data-xxdb-dashboard', wantDashboard ? dash : null, lastDashEl);
 
-    if (wantDashboard) {
-      clearAttrEverywhere('data-xxdb-dashboard', dash);
-      attr(dash, 'data-xxdb-dashboard', 'true');
-    } else {
-      clearAttrEverywhere('data-xxdb-dashboard');
-    }
-
-    if (!wantSurface) {
+    if (!wantSurface && lastWantSurface !== false) {
       clearAttrEverywhere('data-xxdb-token-bar');
     }
+    lastWantSurface = wantSurface;
 
     syncTopStrip(document, shouldHideTopStrip, topStripTarget);
   }
@@ -990,10 +1030,10 @@
       const shadow = triggerHost.attachShadow ? triggerHost.attachShadow({ mode: 'open' }) : triggerHost;
       const style = document.createElement('style');
       style.textContent = `
-        :host{display:inline-flex;align-items:center;flex:none;line-height:normal;font-family:"XXYY Inter",system-ui,sans-serif;z-index:2147483640}
+        :host{display:inline-flex;align-items:center;flex:none;line-height:normal;font-family:${FONT_UI};z-index:2147483640}
         .pill{display:inline-flex;align-items:center;height:26px;padding:2px;gap:2px;border-radius:7px;background:linear-gradient(180deg,rgba(32,33,40,.84),rgba(19,20,24,.88));backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 4px 14px rgba(0,0,0,.42);user-select:none}
         .pill[data-floating="true"]{cursor:grab;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 8px 24px rgba(0,0,0,.58);border-color:rgba(255,255,255,.18)}
-        button{appearance:none;border:0;border-radius:5px;height:20px;display:inline-flex;align-items:center;gap:5px;padding:0 7px;background:transparent;color:#fdfbfc;font:600 11px/1 "XXYY Inter",system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+        button{appearance:none;border:0;border-radius:5px;height:20px;display:inline-flex;align-items:center;gap:5px;padding:0 7px;background:transparent;color:#fdfbfc;font:600 11px/1 ${FONT_UI};cursor:pointer;white-space:nowrap}
         button:hover{background:rgba(255,255,255,.09)}
         button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
         .dot{width:7px;height:7px;border-radius:50%;flex:none;background:#6e7180}
@@ -1114,8 +1154,8 @@
       const shadow = chartBarHost.attachShadow ? chartBarHost.attachShadow({ mode: 'open' }) : chartBarHost;
       const style = document.createElement('style');
       style.textContent = `
-        .bar{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:6px;background:rgba(17,17,20,.82);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 4px 12px rgba(0,0,0,.45);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);font-family:"XXYY Inter",system-ui,sans-serif}
-        button{appearance:none;border:0;border-radius:4px;height:20px;padding:0 6px;background:transparent;color:#a5a7b1;font:600 11px/1 "XXYY Inter",system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+        .bar{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:6px;background:rgba(17,17,20,.82);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 4px 12px rgba(0,0,0,.45);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);font-family:${FONT_UI}}
+        button{appearance:none;border:0;border-radius:4px;height:20px;padding:0 6px;background:transparent;color:#a5a7b1;font:600 11px/1 ${FONT_UI};cursor:pointer;white-space:nowrap}
         button:hover{background:rgba(255,255,255,.09);color:#fdfbfc}
         button[aria-pressed=true]{background:#33343c;color:#fdfbfc}
         button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
@@ -1165,13 +1205,18 @@
     popoverHost.setAttribute('data-xxyy-debot-popover-host', '');
     popoverHost.style.cssText = 'position:fixed;inset:0;z-index:2147483645;pointer-events:none;display:none';
     const shadow = popoverHost.attachShadow ? popoverHost.attachShadow({ mode: 'open' }) : popoverHost;
+    popoverShadow = shadow;
     const style = document.createElement('style');
     style.textContent = `
       *{box-sizing:border-box}
-      .panel{position:fixed;width:308px;max-height:calc(100vh - 16px);overflow:auto;pointer-events:auto;background:linear-gradient(180deg,rgba(24,25,30,.92),rgba(14,15,18,.95));backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);color:#fdfbfc;border:1px solid rgba(255,255,255,.12);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 18px 44px rgba(0,0,0,.68);padding:12px;font:12px/1.45 "XXYY Inter",system-ui,sans-serif}
+      .panel{position:fixed;width:308px;max-height:calc(100vh - 16px);overflow:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;pointer-events:auto;background:linear-gradient(180deg,rgba(24,25,30,.92),rgba(14,15,18,.95));backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);color:#fdfbfc;border:1px solid rgba(255,255,255,.12);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 18px 44px rgba(0,0,0,.68);padding:12px;font:12px/1.45 ${FONT_UI}}
+      .panel::-webkit-scrollbar{width:5px;height:5px}
+      .panel::-webkit-scrollbar-track{background:transparent}
+      .panel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:999px}
+      .panel::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.28)}
       .head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08)}
       .brand{display:flex;align-items:center;gap:6px;font-weight:700;font-size:12px;letter-spacing:.04em;color:#fdfbfc}
-      .ver{font-weight:500;color:#8d8f9e;font-size:11px}
+      .ver{font-weight:500;color:#8d8f9e;font-size:11px;font-family:${FONT_MONO}}
       .head-actions{display:flex;align-items:center;gap:6px}
       button{appearance:none;border:0;border-radius:5px;font:inherit;cursor:pointer;color:inherit;background:transparent}
       button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
@@ -1199,6 +1244,21 @@
       .chip:hover:not(:disabled){border-color:#444654;color:#fdfbfc}
       .chip[aria-pressed=true]{background:rgba(86,138,250,.18);border-color:#568afa;color:#dce6ff;font-weight:600}
       .chip:disabled{opacity:.42;cursor:not-allowed}
+      .col-widths{display:flex;flex-direction:column;gap:5px;margin-top:7px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.08)}
+      .col-widths[data-disabled="true"]{opacity:.52}
+      .col-width-row{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:22px}
+      .col-width-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#a5a7b1}
+      .col-width-ctrl{display:inline-flex;align-items:center;gap:4px;flex:none}
+      .col-width-range{width:82px;height:14px;margin:0;accent-color:#568afa;cursor:pointer}
+      .col-width-range:disabled{cursor:not-allowed}
+      .col-width-num{width:44px;height:20px;padding:0 4px;border-radius:4px;border:1px solid #2c2d35;background:#18181a;color:#fdfbfc;font:500 11px/18px ${FONT_MONO};text-align:right;font-variant-numeric:tabular-nums}
+      .col-width-num:focus-visible{outline:none;border-color:#568afa}
+      .col-width-num:disabled{opacity:.55;cursor:not-allowed}
+      .col-width-num::-webkit-outer-spin-button,.col-width-num::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+      .col-width-unit{font-size:10px;color:#7c7f8e;font-family:${FONT_MONO}}
+      .col-width-reset{width:18px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:1px solid #2c2d35;background:#18181a;color:#8d8f9e;font-size:11px;line-height:1}
+      .col-width-reset:hover:not(:disabled){border-color:#444654;color:#fdfbfc}
+      .col-width-reset:disabled{opacity:.42;cursor:not-allowed}
       .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#8d8f9e;font-size:11px}
     `;
     popoverBox = document.createElement('section');
@@ -1207,8 +1267,18 @@
     popoverBox.setAttribute('aria-label', 'DeBot · XXYY');
     shadow.append(style, popoverBox);
 
+    popoverBox.addEventListener('pointerdown', () => { pointerDownInPopover = true; });
+    window.addEventListener?.('pointerup', () => {
+      if (!pointerDownInPopover) return;
+      pointerDownInPopover = false;
+      setTimeout(() => {
+        if (popoverOpen && !getActivePopoverInput() && renderPopover()) positionPopover(lastAnchor);
+      }, 0);
+    });
+    window.addEventListener?.('pointercancel', () => { pointerDownInPopover = false; });
+
     popoverBox.addEventListener('click', e => {
-      const btn = e.target.closest('button');
+      const btn = e.target.closest?.('button');
       if (!btn || !e.isTrusted) return;
       const { action, part, val, opt } = btn.dataset;
       if (action === 'close') closePopover();
@@ -1218,12 +1288,122 @@
       else if (action === 'opt') globalThis.xxDebotPrefs?.opt(opt, !state.opts[opt]);
       else if (action === 'navItem') toggleNavItem(btn.dataset.nav);
       else if (action === 'addCol') globalThis.xxDebotPrefs?.addCol();
+      else if (action === 'colWidthReset') {
+        const colId = btn.dataset.colId || btn.dataset.colWidthReset;
+        if (colId) {
+          syncPopoverWidthInputs(colId, DEFAULT_COL_WIDTH);
+          commitColWidth(colId, DEFAULT_COL_WIDTH);
+        }
+      }
       else if (action === 'forceDark') globalThis.xxDebotPrefs?.opt('forceDark', true);
       else if (action === 'preset1m') triggerPreset();
       else if (action === 'reset') globalThis.xxDebotPrefs?.reset();
     });
 
+    popoverBox.addEventListener('input', e => {
+      if (!e.isTrusted) return;
+      const range = e.target?.closest?.('[data-col-width-range]');
+      if (!range) return;
+      const colId = range.dataset.colId || range.dataset.colWidthRange;
+      if (!colId) return;
+      const w = clampColWidth(range.value);
+      syncPopoverWidthInputs(colId, w, range);
+      commitColWidth(colId, w);
+    });
+
+    popoverBox.addEventListener('change', e => {
+      if (!e.isTrusted) return;
+      const range = e.target?.closest?.('[data-col-width-range]');
+      if (range) {
+        const colId = range.dataset.colId || range.dataset.colWidthRange;
+        if (!colId) return;
+        const w = clampColWidth(range.value);
+        syncPopoverWidthInputs(colId, w, range);
+        commitColWidth(colId, w);
+        return;
+      }
+      const num = e.target?.closest?.('[data-col-width-num]');
+      if (num) commitPopoverNumberInput(num);
+    });
+
+    popoverBox.addEventListener('keydown', e => {
+      if (!e.isTrusted || e.key !== 'Enter') return;
+      const num = e.target?.closest?.('[data-col-width-num]');
+      if (!num) return;
+      e.preventDefault?.();
+      commitPopoverNumberInput(num);
+    });
+
+    popoverBox.addEventListener('dblclick', e => {
+      if (!e.isTrusted) return;
+      const range = e.target?.closest?.('[data-col-width-range]');
+      if (!range) return;
+      const colId = range.dataset.colId || range.dataset.colWidthRange;
+      if (!colId) return;
+      syncPopoverWidthInputs(colId, DEFAULT_COL_WIDTH);
+      commitColWidth(colId, DEFAULT_COL_WIDTH);
+    });
+
+    popoverBox.addEventListener('focusout', e => {
+      const num = e.target?.closest?.('[data-col-width-num]');
+      if (num && e.isTrusted) commitPopoverNumberInput(num);
+      if (popoverOpen && !pointerDownInPopover) {
+        setTimeout(() => {
+          if (popoverOpen && !pointerDownInPopover && !getActivePopoverInput() && renderPopover()) {
+            positionPopover(lastAnchor);
+          }
+        }, 0);
+      }
+    });
+
     root.append(popoverHost);
+  }
+
+  function getActivePopoverInput() {
+    if (!popoverBox) return null;
+    const activeEl = popoverShadow?.activeElement || document.activeElement;
+    if (!activeEl || activeEl === popoverHost) return null;
+    if (popoverBox.contains?.(activeEl) && activeEl.tagName === 'INPUT') return activeEl;
+    return null;
+  }
+
+  function syncPopoverWidthInputs(colId, w, sourceEl = null) {
+    const list = popoverBox?.querySelectorAll?.('[data-col-width-range],[data-col-width-num]') || [];
+    for (const el of list) {
+      if (el === sourceEl) continue;
+      const id = el.dataset?.colId || el.dataset?.colWidthRange || el.dataset?.colWidthNum;
+      if (id === colId) el.value = String(w);
+    }
+  }
+
+  function syncPopoverWidthInputsInPlace(cols, sidebarOn, activeInput) {
+    if (!popoverBox?.querySelectorAll) return;
+    const byId = new Map(cols.map((c, idx) => [getColId(c, idx), clampColWidth(c?.width)]));
+    for (const el of popoverBox.querySelectorAll('[data-col-width-range],[data-col-width-num],[data-col-width-reset]')) {
+      const id = el.dataset?.colId || el.dataset?.colWidthRange || el.dataset?.colWidthNum || el.dataset?.colWidthReset;
+      if (!id || !byId.has(id)) continue;
+      el.disabled = !sidebarOn;
+      if (el !== activeInput && (el.dataset?.colWidthRange || el.dataset?.colWidthNum)) {
+        el.value = String(byId.get(id));
+      }
+    }
+  }
+
+  function commitPopoverNumberInput(numEl) {
+    const colId = numEl?.dataset?.colId || numEl?.dataset?.colWidthNum;
+    if (!colId) return;
+    const raw = numEl.value;
+    if (raw === '' || raw === null || raw === undefined) {
+      const curCol = getSidebarCols().find((c, idx) => getColId(c, idx) === colId);
+      const curW = clampColWidth(curCol?.width);
+      numEl.value = String(curW);
+      syncPopoverWidthInputs(colId, curW, numEl);
+      return;
+    }
+    const w = clampColWidth(raw);
+    numEl.value = String(w);
+    syncPopoverWidthInputs(colId, w, numEl);
+    commitColWidth(colId, w);
   }
 
   function renderPopover() {
@@ -1234,7 +1414,26 @@
     const surfaceOn = state.parts.surface === 'xxyy';
     const chartOn = state.parts.chart === 'xxyy';
     const sidebarOn = state.parts.sidebar === 'xxyy';
+    const cols = getSidebarCols();
+    const activeInput = getActivePopoverInput();
+    if (activeInput) {
+      syncPopoverWidthInputsInPlace(cols, sidebarOn, activeInput);
+      syncChartStateUI();
+      return false;
+    }
+
     const colCount = Array.isArray(state.opts.sidebarCols) ? state.opts.sidebarCols.length : 1;
+    const feedDict = FEED_LABELS[zh ? 'zh' : 'en'];
+    const resetTip = zh ? '恢复默认 288px' : 'Reset to 288px';
+    const colWidthsHtml = `<div class="col-widths" data-part="col-widths" data-disabled="${!sidebarOn}">${cols.map((col, idx) => {
+      const colId = getColId(col, idx);
+      const safeId = escHtml(colId);
+      const w = clampColWidth(col?.width);
+      const feedKey = col?.active || 'monitor';
+      const feedName = escHtml(feedDict[feedKey] || feedKey);
+      const label = escHtml(zh ? `分栏 ${idx + 1} · ` : `Col ${idx + 1} · `) + feedName;
+      return `<div class="col-width-row" data-col-id="${safeId}"><span class="col-width-label">${label}</span><div class="col-width-ctrl"><input type="range" class="col-width-range" data-action="colWidth" data-col-width-range="${safeId}" data-col-id="${safeId}" min="${MIN_COL_WIDTH}" max="${MAX_COL_WIDTH}" step="4" value="${w}" ${sidebarOn ? '' : 'disabled'} aria-label="${label}"><input type="number" class="col-width-num" data-action="colWidth" data-col-width-num="${safeId}" data-col-id="${safeId}" min="${MIN_COL_WIDTH}" max="${MAX_COL_WIDTH}" step="4" value="${w}" ${sidebarOn ? '' : 'disabled'} aria-label="${label}"><span class="col-width-unit">px</span><button type="button" class="col-width-reset" data-action="colWidthReset" data-col-width-reset="${safeId}" data-col-id="${safeId}" title="${resetTip}" aria-label="${resetTip}" ${sidebarOn ? '' : 'disabled'}>↺</button></div></div>`;
+    }).join('')}</div>`;
     const rawChart = findChartFrame();
     const diagItems = [
       [zh ? '底色' : 'Surface', root.hasAttribute('data-xxyy-debot-surface') ? 'yes' : 'no', root.hasAttribute('data-xxyy-debot-surface') ? '✓' : '—'],
@@ -1287,6 +1486,7 @@
             ${chipHtml('sidebarNewTab', sidebarOn)}
             <button type="button" class="chip" data-action="addCol" ${sidebarOn && colCount < 3 ? '' : 'disabled'}>${c.addCol} (${colCount}/3)</button>
           </div>
+          ${colWidthsHtml}
         </div>
         <div class="mod">
           <div class="mod-main"><span class="mod-name">${c.navTitle}</span>${chipHtml('quickNav', state.mode !== 'native' && !sidebarOn)}</div>
@@ -1494,12 +1694,22 @@
   });
   window.addEventListener?.('popstate', () => { lastHref = location.href; scheduleScan(60); });
   window.addEventListener?.('hashchange', () => { lastHref = location.href; scheduleScan(60); });
+  function markActiveTerminalSite() {
+    try {
+      if (!isHidden() && typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
+        chrome.storage.local.set({ active_terminal_site: 'debot', active_terminal_ts: Date.now() });
+      }
+    } catch {}
+  }
+
+  window.addEventListener?.('focus', markActiveTerminalSite);
   document.addEventListener?.('visibilitychange', () => {
     if (isHidden()) {
       stopChartPoll();
       clearTimeout(scanTimer);
       scanTimer = 0;
     } else if (ready) {
+      markActiveTerminalSite();
       apply();
     }
   });

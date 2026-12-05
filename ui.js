@@ -2,7 +2,12 @@
 (() => {
   if (globalThis.xxUiSync) return;
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.1.0';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.1';
+  const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+  const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
+  const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
+  const FONT_UI = '"XXYY Inter",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif';
+  const FONT_MONO = '"IBM Plex Mono","Cascadia Mono",Consolas,ui-monospace,SFMono-Regular,Menlo,monospace';
 
   const COPY = {
     zh: {
@@ -11,8 +16,8 @@
       gmgn: 'GMGN 原版',
       mixed: '已自定义',
       lightWarn: '检测到 GMGN 处于浅色模式，请先切换至深色模式以生效',
-      toggleTip: '一键切换 XXYY / GMGN 原版 (Alt+Shift+X)',
-      openTip: '打开 XXYY 快捷设置面板 (Alt+X)',
+      toggleTip: `一键切换 XXYY / GMGN 原版 (${KEY_SHIFT_X})`,
+      openTip: `打开 XXYY 快捷设置面板 (${KEY_X})`,
       settings: '设置',
       parts: {
         surface: '全局底色',
@@ -37,7 +42,7 @@
       presetTip: '切换 1 分钟 / 每屏约 68 根 K 线 (再点还原)',
       marksShort: '标签',
       marksTip: '显示/隐藏 K 线买卖文字标签',
-      hint: 'Alt+X 设置 · Alt+Shift+X 切换',
+      hint: `${KEY_X} 设置 · ${KEY_SHIFT_X} 切换`,
       reset: '恢复默认',
       close: '关闭',
       langBtn: 'EN',
@@ -50,8 +55,8 @@
       gmgn: 'GMGN original',
       mixed: 'Mixed',
       lightWarn: 'GMGN is in Light Mode. Switch GMGN to Dark Mode for XXYY palette.',
-      toggleTip: 'Toggle XXYY / GMGN original (Alt+Shift+X)',
-      openTip: 'Open XXYY quick settings (Alt+X)',
+      toggleTip: `Toggle XXYY / GMGN original (${KEY_SHIFT_X})`,
+      openTip: `Open XXYY quick settings (${KEY_X})`,
       settings: 'Settings',
       parts: {
         surface: 'Global surface',
@@ -76,7 +81,7 @@
       presetTip: 'Match screenshot: 1m, ~68 bars per screen (click again to restore)',
       marksShort: 'Marks',
       marksTip: 'Toggle K-line trade labels',
-      hint: 'Alt+X Settings · Alt+Shift+X Toggle',
+      hint: `${KEY_X} Settings · ${KEY_SHIFT_X} Toggle`,
       reset: 'Reset',
       close: 'Close',
       langBtn: '中文',
@@ -95,7 +100,7 @@
 
   let triggerHost, triggerRefs, floatingMode = false, floatBottom = 44, rejectedHeader = null;
   let footerHost, footerRefs;
-  let popoverHost, popoverBox, popoverOpen = false, lastAnchor = null, lastPopoverHtml = '';
+  let popoverHost, popoverShadow, popoverBox, popoverOpen = false, lastAnchor = null, lastPopoverHtml = '', pointerDownInPopover = false;
   let chartBarHost, chartBarRefs, chartFrameRef = null;
   let chartWatchMut = null, chartPollTimer = 0;
   let riskWatchMut = null, riskSyncTimer = 0;
@@ -104,6 +109,38 @@
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
   const setAttr = (el, k, v) => { if (el && el.getAttribute?.(k) !== String(v)) el.setAttribute(k, String(v)); };
   const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
+  const escHtml = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const MIN_COL_WIDTH = 200;
+  const MAX_COL_WIDTH = 620;
+  const DEFAULT_COL_WIDTH = 288;
+  const FEED_LABELS = {
+    zh: { monitor: '监控', track: '追踪', fav: '收藏', twitter: '推特', trending: '热门', recent: '最近' },
+    en: { monitor: 'Monitor', track: 'Track', fav: 'Watch', twitter: 'Twitter', trending: 'Hot', recent: 'Recent' }
+  };
+  function clampColWidth(raw, fallback = DEFAULT_COL_WIDTH) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return fallback;
+    const n = Math.round(Number(raw));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, n));
+  }
+  function getSidebarCols() {
+    const raw = state.opts?.sidebarCols;
+    return (Array.isArray(raw) && raw.length ? raw : [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH }]).slice(0, 3);
+  }
+  function getColId(col, idx) {
+    return (typeof col?.id === 'string' && col.id) ? col.id : ('c' + (idx + 1));
+  }
+  function commitColWidth(colId, rawWidth) {
+    const p = globalThis.xxPrefs;
+    if (!p) return;
+    const w = clampColWidth(rawWidth, p.DEFAULT_COL_WIDTH || DEFAULT_COL_WIDTH);
+    if (typeof p.setColWidth === 'function') return p.setColWidth(colId, w);
+    if (typeof p.setCols === 'function') {
+      const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, width: w } : c));
+      return p.setCols(nextCols);
+    }
+    if (typeof p.updateCol === 'function') return p.updateCol(colId, { width: w });
+  }
   function isOwnEl(n) {
     if (!n) return false;
     const el = n.nodeType === 1 ? n : n.parentElement;
@@ -351,10 +388,10 @@
       const shadow = triggerHost.attachShadow({ mode: 'open' });
       const style = document.createElement('style');
       style.textContent = `
-        :host{display:inline-flex;align-items:center;flex:none;line-height:normal;font-family:"XXYY Inter",system-ui,sans-serif;z-index:2147483640}
+        :host{display:inline-flex;align-items:center;flex:none;line-height:normal;font-family:${FONT_UI};z-index:2147483640}
         .pill{display:inline-flex;align-items:center;height:26px;padding:2px;gap:2px;border-radius:9px;background:linear-gradient(180deg,rgba(36,38,48,.82),rgba(19,20,25,.88));border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 4px 14px rgba(0,0,0,.42);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);user-select:none}
         .pill[data-floating="true"]{cursor:grab;box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 10px 28px rgba(0,0,0,.6);border-color:rgba(255,255,255,.18)}
-        button{appearance:none;border:0;border-radius:6px;height:20px;display:inline-flex;align-items:center;gap:5px;padding:0 7px;background:transparent;color:#fdfbfc;font:600 11px/1 "XXYY Inter",system-ui,sans-serif;cursor:pointer;white-space:nowrap;transition:background .15s ease}
+        button{appearance:none;border:0;border-radius:6px;height:20px;display:inline-flex;align-items:center;gap:5px;padding:0 7px;background:transparent;color:#fdfbfc;font:600 11px/1 ${FONT_UI};cursor:pointer;white-space:nowrap;transition:background .15s ease}
         button:hover{background:rgba(255,255,255,.09)}
         button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
         .dot{width:7px;height:7px;border-radius:50%;flex:none;background:#6e7180}
@@ -452,9 +489,9 @@
       const shadow = footerHost.attachShadow({ mode: 'open' });
       const style = document.createElement('style');
       style.textContent = `
-        :host{color-scheme:light dark}
+        :host{color-scheme:light dark;font-family:${FONT_UI}}
         div{display:flex;align-items:center;padding:2px;gap:1px;border:1px solid #43444d;border-radius:4px;background:#17171a}
-        button{appearance:none;box-sizing:border-box;cursor:pointer;font:600 10px/16px "XXYY Inter",system-ui,sans-serif;padding:0 5px;border:0;border-radius:2px;color:#aaacb8;background:transparent}
+        button{appearance:none;box-sizing:border-box;cursor:pointer;font:600 10px/16px ${FONT_UI};padding:0 5px;border:0;border-radius:2px;color:#aaacb8;background:transparent}
         button:hover{color:#fff}
         button[aria-pressed=true]{background:#37383f;color:#fff}
         button.gear{border-left:1px solid #2e2f36;margin-left:1px;padding:0 5px}
@@ -528,8 +565,8 @@
       const shadow = chartBarHost.attachShadow({ mode: 'open' });
       const style = document.createElement('style');
       style.textContent = `
-        .bar{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:linear-gradient(180deg,rgba(32,34,42,.78),rgba(17,18,22,.84));border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 6px 18px rgba(0,0,0,.42);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);font-family:"XXYY Inter",system-ui,sans-serif}
-        button{appearance:none;border:0;border-radius:5px;height:20px;padding:0 6px;background:transparent;color:#a5a7b1;font:600 11px/1 "XXYY Inter",system-ui,sans-serif;cursor:pointer;white-space:nowrap;transition:background .15s ease,color .15s ease}
+        .bar{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:linear-gradient(180deg,rgba(32,34,42,.78),rgba(17,18,22,.84));border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 6px 18px rgba(0,0,0,.42);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);font-family:${FONT_UI}}
+        button{appearance:none;border:0;border-radius:5px;height:20px;padding:0 6px;background:transparent;color:#a5a7b1;font:600 11px/1 ${FONT_UI};cursor:pointer;white-space:nowrap;transition:background .15s ease,color .15s ease}
         button:hover{background:rgba(255,255,255,.09);color:#fdfbfc}
         button[aria-pressed=true]{background:rgba(255,255,255,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#fdfbfc}
         button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
@@ -587,13 +624,18 @@
     popoverHost.setAttribute('data-xxyy-popover-host', '');
     popoverHost.style.cssText = 'position:fixed;inset:0;z-index:2147483645;pointer-events:none;display:none';
     const shadow = popoverHost.attachShadow({ mode: 'open' });
+    popoverShadow = shadow;
     const style = document.createElement('style');
     style.textContent = `
       *{box-sizing:border-box}
-      .panel{position:fixed;width:308px;max-height:calc(100vh - 16px);overflow:auto;pointer-events:auto;background:linear-gradient(180deg,rgba(30,32,40,.84),rgba(16,17,22,.9));color:#fdfbfc;border:1px solid rgba(255,255,255,.12);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 20px 52px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);padding:12px;font:12px/1.45 "XXYY Inter",system-ui,sans-serif}
+      .panel{position:fixed;width:308px;max-height:calc(100vh - 16px);overflow:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;pointer-events:auto;background:linear-gradient(180deg,rgba(30,32,40,.84),rgba(16,17,22,.9));color:#fdfbfc;border:1px solid rgba(255,255,255,.12);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 20px 52px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);padding:12px;font:12px/1.45 ${FONT_UI}}
+      .panel::-webkit-scrollbar{width:5px;height:5px}
+      .panel::-webkit-scrollbar-track{background:transparent}
+      .panel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:999px}
+      .panel::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.28)}
       .head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08)}
       .brand{display:flex;align-items:center;gap:6px;font-weight:700;font-size:12px;letter-spacing:.04em;color:#fdfbfc}
-      .ver{font-weight:500;color:#8d8f9e;font-size:11px}
+      .ver{font-weight:500;color:#8d8f9e;font-size:11px;font-family:${FONT_MONO}}
       .head-actions{display:flex;align-items:center;gap:6px}
       button{appearance:none;border:0;border-radius:6px;font:inherit;cursor:pointer;color:inherit;background:transparent;transition:background .15s ease,border-color .15s ease,color .15s ease}
       button:focus-visible{outline:2px solid #568afa;outline-offset:1px}
@@ -621,6 +663,21 @@
       .chip:hover:not(:disabled){border-color:rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fdfbfc}
       .chip[aria-pressed=true]{background:rgba(86,138,250,.22);border-color:rgba(116,162,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#dce6ff;font-weight:600}
       .chip:disabled{opacity:.42;cursor:not-allowed}
+      .col-widths{display:flex;flex-direction:column;gap:5px;margin-top:7px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.08)}
+      .col-widths[data-disabled="true"]{opacity:.52}
+      .col-width-row{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:22px}
+      .col-width-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#a5a7b1}
+      .col-width-ctrl{display:inline-flex;align-items:center;gap:4px;flex:none}
+      .col-width-range{width:82px;height:14px;margin:0;accent-color:#568afa;cursor:pointer}
+      .col-width-range:disabled{cursor:not-allowed}
+      .col-width-num{width:44px;height:20px;padding:0 4px;border-radius:4px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.32);color:#fdfbfc;font:500 11px/18px ${FONT_MONO};text-align:right;font-variant-numeric:tabular-nums}
+      .col-width-num:focus-visible{outline:none;border-color:#568afa}
+      .col-width-num:disabled{opacity:.55;cursor:not-allowed}
+      .col-width-num::-webkit-outer-spin-button,.col-width-num::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+      .col-width-unit{font-size:10px;color:#7c7f8e;font-family:${FONT_MONO}}
+      .col-width-reset{width:18px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#8d8f9e;font-size:11px;line-height:1}
+      .col-width-reset:hover:not(:disabled){border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fdfbfc}
+      .col-width-reset:disabled{opacity:.42;cursor:not-allowed}
       .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#8d8f9e;font-size:11px}
     `;
     popoverBox = document.createElement('section');
@@ -629,8 +686,18 @@
     popoverBox.setAttribute('aria-label', 'GMGN · XXYY');
     shadow.append(style, popoverBox);
 
+    popoverBox.addEventListener('pointerdown', () => { pointerDownInPopover = true; });
+    window.addEventListener?.('pointerup', () => {
+      if (!pointerDownInPopover) return;
+      pointerDownInPopover = false;
+      setTimeout(() => {
+        if (popoverOpen && !getActivePopoverInput() && renderPopover()) positionPopover(lastAnchor);
+      }, 0);
+    });
+    window.addEventListener?.('pointercancel', () => { pointerDownInPopover = false; });
+
     popoverBox.addEventListener('click', e => {
-      const btn = e.target.closest('button');
+      const btn = e.target.closest?.('button');
       if (!btn || !e.isTrusted) return;
       const { action, part, val, opt } = btn.dataset;
       if (action === 'close') closePopover();
@@ -640,11 +707,121 @@
       else if (action === 'opt') globalThis.xxPrefs?.opt(opt, !state.opts[opt]);
       else if (action === 'forceDark') globalThis.xxPrefs?.opt('forceDark', true);
       else if (action === 'addCol') globalThis.xxPrefs?.addCol('twitter');
+      else if (action === 'colWidthReset') {
+        const colId = btn.dataset.colId || btn.dataset.colWidthReset;
+        if (colId) {
+          syncPopoverWidthInputs(colId, DEFAULT_COL_WIDTH);
+          commitColWidth(colId, DEFAULT_COL_WIDTH);
+        }
+      }
       else if (action === 'preset1m') triggerPreset();
       else if (action === 'reset') globalThis.xxPrefs?.reset();
     });
 
+    popoverBox.addEventListener('input', e => {
+      if (!e.isTrusted) return;
+      const range = e.target?.closest?.('[data-col-width-range]');
+      if (!range) return;
+      const colId = range.dataset.colId || range.dataset.colWidthRange;
+      if (!colId) return;
+      const w = clampColWidth(range.value);
+      syncPopoverWidthInputs(colId, w, range);
+      commitColWidth(colId, w);
+    });
+
+    popoverBox.addEventListener('change', e => {
+      if (!e.isTrusted) return;
+      const range = e.target?.closest?.('[data-col-width-range]');
+      if (range) {
+        const colId = range.dataset.colId || range.dataset.colWidthRange;
+        if (!colId) return;
+        const w = clampColWidth(range.value);
+        syncPopoverWidthInputs(colId, w, range);
+        commitColWidth(colId, w);
+        return;
+      }
+      const num = e.target?.closest?.('[data-col-width-num]');
+      if (num) commitPopoverNumberInput(num);
+    });
+
+    popoverBox.addEventListener('keydown', e => {
+      if (!e.isTrusted || e.key !== 'Enter') return;
+      const num = e.target?.closest?.('[data-col-width-num]');
+      if (!num) return;
+      e.preventDefault?.();
+      commitPopoverNumberInput(num);
+    });
+
+    popoverBox.addEventListener('dblclick', e => {
+      if (!e.isTrusted) return;
+      const range = e.target?.closest?.('[data-col-width-range]');
+      if (!range) return;
+      const colId = range.dataset.colId || range.dataset.colWidthRange;
+      if (!colId) return;
+      syncPopoverWidthInputs(colId, DEFAULT_COL_WIDTH);
+      commitColWidth(colId, DEFAULT_COL_WIDTH);
+    });
+
+    popoverBox.addEventListener('focusout', e => {
+      const num = e.target?.closest?.('[data-col-width-num]');
+      if (num && e.isTrusted) commitPopoverNumberInput(num);
+      if (popoverOpen && !pointerDownInPopover) {
+        setTimeout(() => {
+          if (popoverOpen && !pointerDownInPopover && !getActivePopoverInput() && renderPopover()) {
+            positionPopover(lastAnchor);
+          }
+        }, 0);
+      }
+    });
+
     root.append(popoverHost);
+  }
+
+  function getActivePopoverInput() {
+    if (!popoverBox) return null;
+    const activeEl = popoverShadow?.activeElement || document.activeElement;
+    if (!activeEl || activeEl === popoverHost) return null;
+    if (popoverBox.contains?.(activeEl) && activeEl.tagName === 'INPUT') return activeEl;
+    return null;
+  }
+
+  function syncPopoverWidthInputs(colId, w, sourceEl = null) {
+    const list = popoverBox?.querySelectorAll?.('[data-col-width-range],[data-col-width-num]') || [];
+    for (const el of list) {
+      if (el === sourceEl) continue;
+      const id = el.dataset?.colId || el.dataset?.colWidthRange || el.dataset?.colWidthNum;
+      if (id === colId) el.value = String(w);
+    }
+  }
+
+  function syncPopoverWidthInputsInPlace(cols, sidebarOn, activeInput) {
+    if (!popoverBox?.querySelectorAll) return;
+    const byId = new Map(cols.map((c, idx) => [getColId(c, idx), clampColWidth(c?.width)]));
+    for (const el of popoverBox.querySelectorAll('[data-col-width-range],[data-col-width-num],[data-col-width-reset]')) {
+      const id = el.dataset?.colId || el.dataset?.colWidthRange || el.dataset?.colWidthNum || el.dataset?.colWidthReset;
+      if (!id || !byId.has(id)) continue;
+      el.disabled = !sidebarOn;
+      if (el !== activeInput && (el.dataset?.colWidthRange || el.dataset?.colWidthNum)) {
+        el.value = String(byId.get(id));
+      }
+    }
+  }
+
+  function commitPopoverNumberInput(numEl) {
+    const colId = numEl?.dataset?.colId || numEl?.dataset?.colWidthNum;
+    if (!colId) return;
+    const raw = numEl.value;
+    if (raw === '' || raw === null || raw === undefined) {
+      const curCol = getSidebarCols().find((c, idx) => getColId(c, idx) === colId);
+      const curW = clampColWidth(curCol?.width);
+      numEl.value = String(curW);
+      syncPopoverWidthInputs(colId, curW, numEl);
+      return;
+    }
+    const w = clampColWidth(raw);
+    numEl.value = String(w);
+    syncPopoverWidthInputs(colId, w, numEl);
+    commitColWidth(colId, w);
   }
 
   function renderPopover() {
@@ -657,7 +834,26 @@
     const walletOn = state.parts.wallet === 'xxyy';
     const sidebarOn = state.parts.sidebar === 'xxyy';
     const rawChart = findChartFrame();
+    const cols = getSidebarCols();
+    const activeInput = getActivePopoverInput();
+    if (activeInput) {
+      syncPopoverWidthInputsInPlace(cols, sidebarOn, activeInput);
+      syncChartStateUI();
+      return false;
+    }
+
     const colCount = Array.isArray(state.opts.sidebarCols) ? state.opts.sidebarCols.length : 1;
+    const feedDict = FEED_LABELS[zh ? 'zh' : 'en'];
+    const resetTip = zh ? '恢复默认 288px' : 'Reset to 288px';
+    const colWidthsHtml = `<div class="col-widths" data-part="col-widths" data-disabled="${!sidebarOn}">${cols.map((col, idx) => {
+      const colId = getColId(col, idx);
+      const safeId = escHtml(colId);
+      const w = clampColWidth(col?.width);
+      const feedKey = col?.active || 'monitor';
+      const feedName = escHtml(feedDict[feedKey] || feedKey);
+      const label = escHtml(zh ? `分栏 ${idx + 1} · ` : `Col ${idx + 1} · `) + feedName;
+      return `<div class="col-width-row" data-col-id="${safeId}"><span class="col-width-label">${label}</span><div class="col-width-ctrl"><input type="range" class="col-width-range" data-action="colWidth" data-col-width-range="${safeId}" data-col-id="${safeId}" min="${MIN_COL_WIDTH}" max="${MAX_COL_WIDTH}" step="4" value="${w}" ${sidebarOn ? '' : 'disabled'} aria-label="${label}"><input type="number" class="col-width-num" data-action="colWidth" data-col-width-num="${safeId}" data-col-id="${safeId}" min="${MIN_COL_WIDTH}" max="${MAX_COL_WIDTH}" step="4" value="${w}" ${sidebarOn ? '' : 'disabled'} aria-label="${label}"><span class="col-width-unit">px</span><button type="button" class="col-width-reset" data-action="colWidthReset" data-col-width-reset="${safeId}" data-col-id="${safeId}" title="${resetTip}" aria-label="${resetTip}" ${sidebarOn ? '' : 'disabled'}>↺</button></div></div>`;
+    }).join('')}</div>`;
     const mountedCols = document.querySelectorAll('aside[data-xxsb]').length;
     const diagItems = [
       [zh ? '底色' : 'Surface', root.hasAttribute('data-xxyy-surface') ? 'yes' : 'no', root.hasAttribute('data-xxyy-surface') ? '✓' : '—'],
@@ -711,6 +907,7 @@
         <div class="mod">
           <div class="mod-main"><span class="mod-name">${c.parts.sidebar}</span>${segHtml('sidebar', state.parts.sidebar)}</div>
           <div class="chips">${chipHtml('sidebarCollapsed', sidebarOn)}${chipHtml('sidebarNewTab', sidebarOn)}<button type="button" class="chip" data-action="addCol" ${(!sidebarOn || colCount >= 3) ? 'disabled' : ''}>${c.addCol} (${colCount}/3)</button></div>
+          ${colWidthsHtml}
         </div>
       </div>
       <div class="diag" aria-label="${c.diagTitle}">
@@ -842,11 +1039,22 @@
     }
   }
 
+  function markActiveTerminalSite() {
+    try {
+      if (!isHidden() && typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
+        chrome.storage.local.set({ active_terminal_site: 'gmgn', active_terminal_ts: Date.now() });
+      }
+    } catch {}
+  }
+
+  window.addEventListener?.('focus', markActiveTerminalSite);
+
   document.addEventListener?.('visibilitychange', () => {
     if (isHidden()) {
       stopUiPoll();
       if (riskSyncTimer) { clearTimeout(riskSyncTimer); riskSyncTimer = 0; }
     } else {
+      markActiveTerminalSite();
       globalThis.xxUiSync?.();
     }
   });

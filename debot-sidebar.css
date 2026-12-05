@@ -8,7 +8,8 @@ aside[data-xxdb-sb] {
 
 @media (forced-colors: none) {
   html[data-xxyy-debot-sidebar="xxyy"] [data-xxdb-sb-dock] {
-    --xxdb-font: var(--xx-font, "XXYY Inter", system-ui, -apple-system, sans-serif);
+    --xxdb-font: var(--xx-font, "XXYY Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif);
+    --xx-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
     --xxdb-surface: #111114;
     --xxdb-panel: #18181A;
     --xxdb-chip: #27272B;
@@ -28,6 +29,8 @@ aside[data-xxdb-sb] {
     max-height: 100%;
     min-height: 0;
     overflow: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     background: var(--xxdb-surface);
     font-variant-numeric: tabular-nums;
     box-sizing: border-box;
@@ -55,6 +58,8 @@ aside[data-xxdb-sb] {
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     background: var(--xxdb-surface);
     border-right: 1px solid var(--xxdb-edge);
     font: 400 12px/18px var(--xxdb-font);
@@ -494,6 +499,8 @@ aside[data-xxdb-sb] {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 12px 28px rgba(0, 0, 0, 0.50);
     font-size: 11px;
     flex: none;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   }
 
   aside[data-xxdb-sb] .xxdb-sb-cfg-title {
@@ -628,6 +635,8 @@ aside[data-xxdb-sb] {
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 14px 32px rgba(0, 0, 0, 0.65);
     flex: none;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   }
 
   aside[data-xxdb-sb] .xxdb-sb-tr-sides {
@@ -1036,7 +1045,30 @@ aside[data-xxdb-sb] {
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     background: var(--xxdb-surface);
+  }
+
+  html[data-xxyy-debot-sidebar="xxyy"] [data-xxdb-sb-dock]::-webkit-scrollbar,
+  aside[data-xxdb-sb] :is([data-xxdb-sb-part="list"], [data-xxdb-sb-part="chain-menu"], [data-xxdb-sb-part="config"], [data-xxdb-sb-part="trbar"])::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  html[data-xxyy-debot-sidebar="xxyy"] [data-xxdb-sb-dock]::-webkit-scrollbar-track,
+  aside[data-xxdb-sb] :is([data-xxdb-sb-part="list"], [data-xxdb-sb-part="chain-menu"], [data-xxdb-sb-part="config"], [data-xxdb-sb-part="trbar"])::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  html[data-xxyy-debot-sidebar="xxyy"] [data-xxdb-sb-dock]::-webkit-scrollbar-thumb,
+  aside[data-xxdb-sb] :is([data-xxdb-sb-part="list"], [data-xxdb-sb-part="chain-menu"], [data-xxdb-sb-part="config"], [data-xxdb-sb-part="trbar"])::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+  }
+
+  html[data-xxyy-debot-sidebar="xxyy"] [data-xxdb-sb-dock]::-webkit-scrollbar-thumb:hover,
+  aside[data-xxdb-sb] :is([data-xxdb-sb-part="list"], [data-xxdb-sb-part="chain-menu"], [data-xxdb-sb-part="config"], [data-xxdb-sb-part="trbar"])::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
   }
 
   aside[data-xxdb-sb] [data-xxdb-sb-part="newpill"] {
@@ -1362,10 +1394,7 @@ aside[data-xxdb-sb] {
   }
 
   aside[data-xxdb-sb] .xxdb-sb-av-wallet[data-empty="true"] {
-    width: 14px;
-    height: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.04);
+    display: none;
   }
 
   aside[data-xxdb-sb] .xxdb-sb-wallet-btn {
