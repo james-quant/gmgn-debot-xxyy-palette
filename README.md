@@ -53,6 +53,17 @@
 
 ---
 
+## Roadmap — Grok API On-Chain Signal Synthesis
+
+Planned next-milestone integration with the **xAI Grok API** on top of the existing multi-DEX real-time pipelines (`*-tap.js` + `*-sidebar.js`):
+
+- **Live X-Tracker × Smart-Money Cross-Correlation**: Correlate incoming social posts in the **X / Twitter Tracker** column with concurrent **Wallet Track** and **Signal Monitor** multi-chain inflows via Grok structured outputs, linking CT narrative catalysts directly to on-chain smart-money execution.
+- **Inline Catalyst & Narrative Digest**: Surface compact, non-blocking token narrative summaries (launchpad provenance, smart-wallet cluster convergence, and X mention velocity) inside docked sidebar cards and the below-chart stats dashboard.
+- **Trench Noise & Ticker-Spam Filtering**: Deduplicate and batch passive `MAIN`-world stream events (`gmgn-tap.js`, `debot-tap.js`, `basedbot-tap.js`, `ave-tap.js`) on the client before structured Grok inference to separate organic momentum from recycled ticker spam across Solana and EVM markets.
+- **Isolated BYOK Execution**: User-supplied xAI API key stored strictly in isolated `chrome.storage.local` (or optional local relay) with `manifest.json` host/storage isolation intact and zero access to DEX cookies, request headers, or wallet credentials.
+
+---
+
 ## Installation
 
 ### Option 1 — Download Pre-Packaged Release (Recommended)
@@ -129,6 +140,7 @@ node tests/verify_extension.mjs
 - **`v1.4.4` 分栏背景色板、自适应字号与快速设置 A / B（串行自动保存防回滚）**：支持每栏独立 8 色预设色板 + 自定义取色器、按分栏/栏目/字段（`9px–24px`）微调字号与随列宽自适应缩放（`0.88×–1.20×`），并在侧边栏设置抽屉、扩展弹窗与 `Alt+X` 面板同步提供一键 **快速设置 A**（`12/11/10px`，全部分栏默认预设）与 **快速设置 B**（`13/12/11px`，放大预设）；通过四端串行队列自动保存与时间戳保护，确保在快速并发修改、点击「完成」/切换标签/调整宽度/背景色/链过滤、`sortSessionInit` 启动及跨页面刷新重载后均稳定持久化。
 - **`v1.4.4` BasedBot 原生钱包头像、实时交易桥接与「推特 -> 关注」稳态同步**：BasedBot 追踪卡片支持原生头像/Emoji/确定性 SVG 三态渲染与 `/wallet/<addr>` 备注直达链接，打通 `sc:tracker_history:*` 与 `.footer-bar` / `table-fixed` 实时交易表（含 Robinhood 链），并强化 `推特 -> 关注` 在早期启动粘性队列重放、`sc:xtracker:data` 恢复及刷新异常下的稳定性。
 - **主线程性能与工程保障**：`MutationObserver` 过滤扩展自身 DOM 变更、`document.hidden` 自动暂停后台定时器，并配备 85 项 Node.js `vm` 自动化测试与跨平台 GitHub Actions CI。
+- **路线图 — 接入 xAI Grok API 实时链上信号归纳**：基于现有四端无侵入实时流（`*-tap.js`）与多栏侧边栏（推特监控、钱包追踪、异动监控），规划接入 Grok API 结构化推理能力，实现实时 X 社媒叙事异动与多链聪明钱流入的交叉归因、催化剂摘要生成及噪音过滤；采用隔离存储的用户自有密钥调用，保持对交易站点 Cookie、请求头与钱包凭证的零触碰。
 
 **本地加载方法**：从 [Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases) 下载 `gmgn-debot-xxyy-palette-v1.5.0.zip` 解压后，打开 `chrome://extensions` 开启开发者模式，点击「加载已解压的扩展程序」选择目录即可。
 
