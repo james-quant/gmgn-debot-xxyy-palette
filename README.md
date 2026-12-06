@@ -19,12 +19,14 @@
 
 ## Overview
 
-**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.4.4`) transforms [GMGN.AI](https://gmgn.ai), [DeBot](https://debot.ai), [BasedBot](https://basedbot.app), and [Ave.ai](https://ave.ai) with a cohesive XXYY dark liquid-glass trading terminal aesthetic, instant React/API-driven metrics, and a dockable multi-column live feed sidebar without adding external runtime dependencies.
+**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.5.0`) transforms [GMGN.AI](https://gmgn.ai), [DeBot](https://debot.ai), [BasedBot](https://basedbot.app), and [Ave.ai](https://ave.ai) with a cohesive XXYY dark liquid-glass trading terminal aesthetic, instant React/API-driven metrics, and a dockable multi-column live feed sidebar without adding external runtime dependencies.
 
 ### Core Features
 
 - **Source-Mapped XXYY Dark Palette & Liquid-Glass UI**: Unified dark theme across token charts, holder tables, wallet panels, subviews, and K-line overlays (`theme.css`, `wallet.css`, `dashboard.css`, `debot.css`, `basedbot.css`, `ave.css`).
 - **Docked Multi-Column Live Sidebar**: View **Watchlist (收藏)**, **Wallet Track (追踪)**, **Signal Monitor (监控)**, **X / Twitter Tracker (推特)**, **Trending (热门)**, and **Recent** feeds side-by-side (`sidebar.js`, `debot-sidebar.js`, `basedbot-sidebar.js`, `ave-sidebar.js`), with `0ms` `localStorage` preference hydration and instant SWR cache restore.
+- **Custom View Zoom (`1×–20×`), Selective Regions & Trackpad Pinch-to-Zoom (`v1.5.0`)**: Live `viewZoom` slider (`1.0x–20.0x`), quick preset chips (`1x / 2x / 3x / 5x / 10x / 20x`), and reset (`↺`) paired with 4 independent affected-region checkboxes (**K-Line Chart `chart`**, **Below-Chart Dashboard `dashboard`**, **Token & Trade Panels `panels`**, and **Multi-Column Sidebar `sidebar`**). Logarithmic `--xx-view-ui-zoom` scaling (`1.000` at `1x` down to `0.600` at `20x`) applies cleanly across selected regions while TradingView K-lines automatically zoom out (`barSpacing = 6 / viewZoom`, clamped at `minBarSpacing = 0.02`) with gentle axis font sizing, a `320ms` refit guard across symbol switches, and native trackpad pinch-to-zoom (`ctrlKey` + `wheel` via `innerModel.zoomTime`).
+- **Token Card Metric Order Toggle (`tokenPriceTop`, `v1.5.0`)**: Switch sidebar token rows across all 4 DEXs between the default **Change top / Price bottom (`涨幅在上 / 价格在下`)** and **Price top / Change bottom (`价格在上 / 涨幅在下`)** from any sidebar `cfg` drawer, the extension popup, or `Alt+X` quick settings panels, keeping solo-badge centering intact.
 - **36px Avatar Card Relayout, Launchpad Badges & Subscript USD Prices (`v1.4.4`)**: Token rows across all 4 DEXs feature a `36×36px` avatar with bottom-right launchpad corner badges (Pump.fun, Four.meme, Clanker, LetsBonk, Noxa.fun, etc.), percentage-over-price grid alignment (`24h %` top-right above compact subscript USD prices like `$0.0₄114`), and non-shrinking `content-visibility: auto` virtualized scrolling across `200px–620px` columns.
 - **32+ Chain-Colored Native Units (`v1.4.4`)**: Distinct chain-tinted native currency pills across **Track** and **Monitor** inflows (e.g., Base `#4C8DFF`, Ethereum `#8EA2F2`, Arbitrum `#28A0F0`, Optimism `#FF4D5E`, Robinhood `#CCFF00`, BNB `#F0B90B`, Solana `#B07CFF`, and 25+ additional chains).
 - **Per-Column Custom Swatches, Adaptive Typography & Quick Font Presets A/B (`v1.4.4`)**: Independent per-column background color swatches (`8` presets + custom `<input type="color">` picker + reset), per-column/per-feed/per-field custom font sizes (`9px–24px`), column-width adaptive font scaling (`0.88×–1.20×`), and one-click **快速设置 A / Preset A** (`12/11/10px`, default on all columns) & **快速设置 B / Preset B** (`13/12/11px`, enlarged preset) with serialized auto-save persistence across rapid concurrent edits, cfg Done / tab / width / bg / chain actions, `sortSessionInit` boot hydration, and page reloads (`sidebar cfg` drawers, extension popup, and `Alt+X` quick settings panels).
@@ -54,7 +56,7 @@
 ## Installation
 
 ### Option 1 — Download Pre-Packaged Release (Recommended)
-1. Download the latest `gmgn-debot-xxyy-palette-v1.4.4.zip` from [GitHub Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases).
+1. Download the latest `gmgn-debot-xxyy-palette-v1.5.0.zip` from [GitHub Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases).
 2. Extract the archive to a local folder.
 3. Open `chrome://extensions` in Chrome (or Chromium-based browser), enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
 
@@ -105,7 +107,7 @@ node tests/verify_extension.mjs
 ├── theme.css / font-faces.css / *reference.css
 ├── icons/                        # Extension icons (16..128px)
 ├── tests/
-│   ├── verify_extension.mjs      # Node VM regression & security test suite (83 checks)
+│   ├── verify_extension.mjs      # Node VM regression & security test suite (85 checks)
 │   ├── rt_basedbot.mjs           # Standalone BasedBot WS/Worker stream tests
 │   ├── rt_ave_debot.mjs          # Standalone Ave & DeBot real-time stream tests
 │   └── fixtures/gmgn_schemas.json
@@ -116,16 +118,19 @@ node tests/verify_extension.mjs
 
 ## 中文说明
 
-**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.4.4`) 是一款零第三方依赖的 Chrome Manifest V3 扩展，为 `gmgn.ai`、`debot.ai`、`basedbot.app` 与 `ave.ai` 四大交易终端提供 XXYY 暗黑液态玻璃配色、K 线标签、图下数据仪表盘、多栏侧边栏、独立分栏宽度与背景色调节（`200px–620px`）、字号自定义与快速预设（A/B）以及 `Alt+X` 快捷设置面板。
+**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.5.0`) 是一款零第三方依赖的 Chrome Manifest V3 扩展，为 `gmgn.ai`、`debot.ai`、`basedbot.app` 与 `ave.ai` 四大交易终端提供 XXYY 暗黑液态玻璃配色、K 线标签、图下数据仪表盘、多栏侧边栏、自定义视图缩放（`1x–20x`）、独立分栏宽度与背景色调节（`200px–620px`）、字号自定义与快速预设（A/B）以及 `Alt+X` 快捷设置面板。
+
+- **`v1.5.0` 自定义视图缩放（`1x–20x`）、4 大可控缩放区域与触控板捏合缩放**：弹窗与 `Alt+X` 面板提供实时滑块（`1.0x–20.0x`）、快捷预设（`1x / 2x / 3x / 5x / 10x / 20x`）、一键重置（`↺`）与 4 个独立生效区域复选框（**K 线图表 `chart`**、**图下看板 `dashboard`**、**代币信息与交易面板 `panels`**、**多栏侧边栏 `sidebar`**）；界面按对数公式 `--xx-view-ui-zoom`（`1x = 1.000`、`5x = 0.785`、`20x = 0.600`）缩放所选区域，K 线区自动缩小蜡烛间距（`barSpacing = 6 / viewZoom`，下限 `0.02`）并柔和调整坐标轴字号、在切换代币或 TradingView 重置为 `6` 后自动 `320ms` 重适配，同时支持触控板双指捏合缩放（`ctrlKey` + `wheel` 驱动 `innerModel.zoomTime`）。
+- **`v1.5.0` 代币卡片指标顺序切换（`tokenPriceTop`）**：可在侧边栏设置抽屉、扩展弹窗与 `Alt+X` 面板一键切换 **涨幅在上 / 价格在下**（默认）与 **价格在上 / 涨幅在下**，同时保持单指标行居中规则不变。
 
 - **四站严格隔离**：`manifest.json` 仅申请 `storage` 权限，16 组 `content_scripts` 按域名严格隔离脚本、样式与本地存储键（`prefs.js` / `debot-prefs.js` / `basedbot-prefs.js` / `ave-prefs.js`），弹窗与页内面板支持独立设置各分栏宽度、背景色与字号预设。
 - **DeBot 全直连与四端原生实时流混合管线**：DeBot 侧边栏 6 大数据源全部采用 JSON API 直连（24 小时 SWR 缓存、HTTP `429` 退避与游标分页）；四端结合 `MAIN` world 无侵入旁路监听（`*-tap.js`，覆盖 WebSocket / Worker / SharedWorker / XHR / fetch），在收藏/分组/备注变更时即时触发免刷新更新。
 - **`v1.4.4` 卡片重排、32+ 多链原生单位着色与 `25×` K 线缩放**：四端代币卡片升级 `36px` 头像与右下角发射台角标（Pump.fun、Four.meme、Clanker、LetsBonk、Noxa.fun 等），采用「涨跌幅在上、下标紧凑美元价格（如 `$0.0₄114`）在下」的双行对齐布局；追踪与监控资金流支持 32+ 条公链原生代币单位专属着色（Base、Ethereum、Arbitrum、Optimism、Robinhood、BNB、Solana 等）；四端 TradingView K 线支持 `25×` 超远缩放（`minBarSpacing = 0.02`）。
 - **`v1.4.4` 分栏背景色板、自适应字号与快速设置 A / B（串行自动保存防回滚）**：支持每栏独立 8 色预设色板 + 自定义取色器、按分栏/栏目/字段（`9px–24px`）微调字号与随列宽自适应缩放（`0.88×–1.20×`），并在侧边栏设置抽屉、扩展弹窗与 `Alt+X` 面板同步提供一键 **快速设置 A**（`12/11/10px`，全部分栏默认预设）与 **快速设置 B**（`13/12/11px`，放大预设）；通过四端串行队列自动保存与时间戳保护，确保在快速并发修改、点击「完成」/切换标签/调整宽度/背景色/链过滤、`sortSessionInit` 启动及跨页面刷新重载后均稳定持久化。
 - **`v1.4.4` BasedBot 原生钱包头像、实时交易桥接与「推特 -> 关注」稳态同步**：BasedBot 追踪卡片支持原生头像/Emoji/确定性 SVG 三态渲染与 `/wallet/<addr>` 备注直达链接，打通 `sc:tracker_history:*` 与 `.footer-bar` / `table-fixed` 实时交易表（含 Robinhood 链），并强化 `推特 -> 关注` 在早期启动粘性队列重放、`sc:xtracker:data` 恢复及刷新异常下的稳定性。
-- **主线程性能与工程保障**：`MutationObserver` 过滤扩展自身 DOM 变更、`document.hidden` 自动暂停后台定时器，并配备 83 项 Node.js `vm` 自动化测试与跨平台 GitHub Actions CI。
+- **主线程性能与工程保障**：`MutationObserver` 过滤扩展自身 DOM 变更、`document.hidden` 自动暂停后台定时器，并配备 85 项 Node.js `vm` 自动化测试与跨平台 GitHub Actions CI。
 
-**本地加载方法**：从 [Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases) 下载 `gmgn-debot-xxyy-palette-v1.4.4.zip` 解压后，打开 `chrome://extensions` 开启开发者模式，点击「加载已解压的扩展程序」选择目录即可。
+**本地加载方法**：从 [Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases) 下载 `gmgn-debot-xxyy-palette-v1.5.0.zip` 解压后，打开 `chrome://extensions` 开启开发者模式，点击「加载已解压的扩展程序」选择目录即可。
 
 ---
 

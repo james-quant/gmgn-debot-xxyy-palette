@@ -51,12 +51,12 @@ check('node --check passes on all 28 JS files', () => {
   }
 });
 
-// 1. Manifest v1.4.4, strict 4-site content_scripts separation & referenced file completeness
-check('manifest.json v1.4.4, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
+// 1. Manifest v1.5.0, strict 4-site content_scripts separation & referenced file completeness
+check('manifest.json v1.5.0, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
   const m = JSON.parse(raw);
-  assert.equal(m.version, '1.4.4');
-  assert.ok(String(m.action?.default_title || '').includes('1.4.4'), 'default_title should include 1.4.4');
+  assert.equal(m.version, '1.5.0');
+  assert.ok(String(m.action?.default_title || '').includes('1.5.0'), 'default_title should include 1.5.0');
   assert.ok(m.action?.default_popup);
   assert.deepEqual(m.permissions, ['storage'], 'permissions must strictly be ["storage"]');
   assert.equal(m.host_permissions, undefined, 'manifest must not declare host_permissions');
@@ -225,9 +225,9 @@ check('All CSS files have balanced { } braces, closed comments, zero html.dark[ 
   }
 
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui.js'), 'utf8');
-  assert.ok(uiSrc.includes("'1.4.4'"), 'ui.js fallback version should be 1.4.4');
+  assert.ok(uiSrc.includes("'1.5.0'"), 'ui.js fallback version should be 1.5.0');
   for (const vFile of ['popup.js', 'debot.js', 'basedbot.js', 'ave.js']) {
-    assert.ok(readText(vFile).includes("'1.4.4'"), `${vFile} fallback version should be 1.4.4`);
+    assert.ok(readText(vFile).includes("'1.5.0'"), `${vFile} fallback version should be 1.5.0`);
   }
   assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(uiSrc), 'ui.js should contain Liquid Glass backdrop-filter');
 });
@@ -1778,7 +1778,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
     navigator: { language: 'zh-CN' },
     document: popDoc,
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.4' }) },
+      runtime: { getManifest: () => ({ version: '1.5.0' }) },
       storage: {
         local: {
           async get(keys) {
@@ -1813,7 +1813,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), popCtx);
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8'), popCtx);
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(domById.get('version').textContent, 'v1.4.4');
+  assert.equal(domById.get('version').textContent, 'v1.5.0');
   assert.equal(domById.get('site-gmgn').getAttribute('aria-selected'), 'true');
   const gmgnAddBtn = domById.get('addCol');
   assert.ok(gmgnAddBtn, 'GMGN popup tab must render + Add column button');
@@ -1824,7 +1824,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   assert.equal(domById.get('original').textContent, 'DeBot 原版');
   const debotAddBtn = domById.get('addCol');
   assert.ok(debotAddBtn && debotAddBtn !== gmgnAddBtn, 'DeBot popup tab must swap out GMGN addCol for DeBot addCol');
-  assert.ok(domById.get('modules').children.length === 6, 'DeBot popup tab must render 5 part blocks (incl. sidebar) + quick nav block');
+  assert.ok(domById.get('modules').children.length === 7, 'DeBot popup tab must render 5 part blocks + view-zoom block + quick nav block');
   await debotAddBtn.onclick();
   assert.equal(popupStore.debot_sidebarCols.length, 2, 'Clicking DeBot popup addCol must add a DeBot sidebar column');
 
@@ -1834,7 +1834,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   assert.equal(domById.get('original').textContent, 'BasedBot 原版');
   const bbAddBtn = domById.get('addCol');
   assert.ok(bbAddBtn && bbAddBtn !== debotAddBtn, 'BasedBot popup tab must render BasedBot addCol');
-  assert.equal(domById.get('modules').children.length, 6, 'BasedBot popup tab must render 5 part blocks + quickNav');
+  assert.equal(domById.get('modules').children.length, 7, 'BasedBot popup tab must render 5 part blocks + view-zoom + quickNav');
   await bbAddBtn.onclick();
   assert.equal(popupStore.basedbot_sidebarCols.length, 2, 'Clicking BasedBot popup addCol must add a BasedBot sidebar column');
 
@@ -1844,7 +1844,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   assert.equal(domById.get('original').textContent, 'Ave 原版');
   const avAddBtn = domById.get('addCol');
   assert.ok(avAddBtn && avAddBtn !== bbAddBtn, 'Ave popup tab must render Ave addCol');
-  assert.equal(domById.get('modules').children.length, 6, 'Ave popup tab must render 5 part blocks + quickNav');
+  assert.equal(domById.get('modules').children.length, 7, 'Ave popup tab must render 5 part blocks + view-zoom + quickNav');
   await avAddBtn.onclick();
   assert.equal(popupStore.ave_sidebarCols.length, 2, 'Clicking Ave popup addCol must add an Ave sidebar column');
 });
@@ -9790,7 +9790,7 @@ await checkAsync('Parity audit regressions: 6-col/8-col row classifiers, non-tok
   const popCtx = {
     navigator: { language: 'en-US' },
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.4' }) },
+      runtime: { getManifest: () => ({ version: '1.5.0' }) },
       storage: {
         local: {
           get: async keys => {
@@ -10597,7 +10597,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
       env.ctx.setInterval = () => 1;
       env.ctx.clearInterval = () => {};
-      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
+      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
       if (scriptFile === 'ui.js') {
         env.htmlEl.classList.add('dark');
         env.ctx.xxPrefs = { parts: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'], defaults: { forceDark: false, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false }, mode: () => {}, part: () => {}, opt: () => {}, lang: () => {}, reset: () => {}, addCol: () => {} };
@@ -10652,7 +10652,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       const popCtx55 = {
         navigator: { platform, language: 'zh-CN' },
         chrome: {
-          runtime: { getManifest: () => ({ version: '1.4.4' }) },
+          runtime: { getManifest: () => ({ version: '1.5.0' }) },
           storage: {
             local: {
               get: async keys => { const out = {}; for (const k of keys) if (k in popStore55) out[k] = popStore55[k]; return out; },
@@ -14237,7 +14237,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     ave_sidebarColsTs: 1000
   };
   popEnv.ctx.chrome = makeChromeStore(popStore);
-  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.4' }) };
+  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.5.0' }) };
   vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -14318,7 +14318,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
     env.ctx.setInterval = () => 1;
     env.ctx.clearInterval = () => {};
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -16627,7 +16627,7 @@ await checkAsync('76. 4-DEX per-column custom background color swatch schema, po
       ave_sidebarCols: [{ id: 'a1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, bg: '' }],
       ave_sidebarColsTs: 1000
     });
-    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.4' }) } };
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.5.0' }) } };
     vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -16691,7 +16691,7 @@ await checkAsync('76. 4-DEX per-column custom background color swatch schema, po
     env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
     env.ctx.setInterval = () => 1;
     env.ctx.clearInterval = () => {};
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -19211,7 +19211,7 @@ await checkAsync('82. 4-DEX Quick Font Presets A (default 12/11/10) & B (enlarge
       ave_sidebarCols: [{ id: 'a1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, fonts: {} }],
       ave_sidebarColsTs: 1000
     });
-    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.4' }) } };
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.5.0' }) } };
     vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -19281,7 +19281,7 @@ await checkAsync('82. 4-DEX Quick Font Presets A (default 12/11/10) & B (enlarge
     const chMock = makeChromeStore({
       [spec.colsKey]: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, fonts: {} }]
     });
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: chMock.storage };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: chMock.storage };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -19693,6 +19693,923 @@ await checkAsync('83. Font preset & custom font auto-save persistence across rap
 
       env2.ctx[spec.syncKey](false);
     }
+  }
+});
+
+// 84. Custom viewZoom slider/presets, region scope checkboxes (chart/dashboard/panels/sidebar), chart barSpacing auto-zoom + trackpad pinch across all 4 sites & panels
+await checkAsync('84. Custom viewZoom slider/presets, region scope checkboxes (chart/dashboard/panels/sidebar), chart barSpacing auto-zoom + trackpad pinch across all 4 sites & panels', async () => {
+  const tick = (ms = 12) => new Promise(r => setTimeout(r, ms));
+  const plain = v => JSON.parse(JSON.stringify(v));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+  const makeChromeStore = (init = {}, { setDelayMs = 0 } = {}) => {
+    const store = structuredClone(init);
+    const listeners = [];
+    return {
+      store,
+      storage: {
+        local: {
+          async get(ks) {
+            const out = {};
+            for (const k of ks) if (k in store) out[k] = structuredClone(store[k]);
+            return out;
+          },
+          async set(obj) {
+            if (setDelayMs > 0) await tick(setDelayMs);
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const fn of listeners) fn(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => listeners.push(fn),
+          removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+        }
+      }
+    };
+  };
+
+  const PREF_SPECS = [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', prefsKey: 'xxPrefs',
+      bridgeFile: 'labels.js', uiFile: 'ui.js', chartFile: 'chart.js',
+      siteCss: 'theme.css', sbCss: 'sidebar.css',
+      origin: 'https://gmgn.ai', hostname: 'gmgn.ai', pathname: '/sol/token/SoZoom84',
+      zoomKey: 'viewZoom', scopesKey: 'viewZoomScopes', sbKey: 'sidebar',
+      colsKey: 'sidebarCols', lsPrefsKey: 'xxyy_gmgn_prefs_v1',
+      attrPrefix: 'data-xxyy-', dsPrefix: 'xxyy',
+      partNames: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'],
+      colId: 'c1', needsUiSync: true
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', prefsKey: 'xxDebotPrefs',
+      bridgeFile: 'debot.js', uiFile: 'debot.js', chartFile: 'debot-chart.js',
+      siteCss: 'debot.css', sbCss: 'debot-sidebar.css',
+      origin: 'https://debot.ai', hostname: 'debot.ai', pathname: '/token/solana/SoZoom84',
+      zoomKey: 'debot_viewZoom', scopesKey: 'debot_viewZoomScopes', sbKey: 'debot_sidebar',
+      colsKey: 'debot_sidebarCols', lsPrefsKey: 'xxyy_debot_prefs_v1',
+      attrPrefix: 'data-xxyy-debot-', dsPrefix: 'xxyyDebot',
+      partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      colId: 'd1', needsUiSync: false
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', prefsKey: 'xxBasedbotPrefs',
+      bridgeFile: 'basedbot.js', uiFile: 'basedbot.js', chartFile: 'basedbot-chart.js',
+      siteCss: 'basedbot.css', sbCss: 'basedbot-sidebar.css',
+      origin: 'https://basedbot.app', hostname: 'basedbot.app', pathname: '/token/solana/SoZoom84',
+      zoomKey: 'basedbot_viewZoom', scopesKey: 'basedbot_viewZoomScopes', sbKey: 'basedbot_sidebar',
+      colsKey: 'basedbot_sidebarCols', lsPrefsKey: 'xxyy_basedbot_prefs_v1',
+      attrPrefix: 'data-xxyy-basedbot-', dsPrefix: 'xxyyBasedbot',
+      partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      colId: 'b1', needsUiSync: false
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', prefsKey: 'xxAvePrefs',
+      bridgeFile: 'ave.js', uiFile: 'ave.js', chartFile: 'ave-chart.js',
+      siteCss: 'ave.css', sbCss: 'ave-sidebar.css',
+      origin: 'https://ave.ai', hostname: 'ave.ai', pathname: '/token/SoZoom84-solana',
+      zoomKey: 'ave_viewZoom', scopesKey: 'ave_viewZoomScopes', sbKey: 'ave_sidebar',
+      colsKey: 'ave_sidebarCols', lsPrefsKey: 'xxyy_ave_prefs_v1',
+      attrPrefix: 'data-xxyy-ave-', dsPrefix: 'xxyyAve',
+      partNames: ['surface', 'chart', 'dashboard', 'panels', 'sidebar'],
+      colId: 'a1', needsUiSync: false
+    }
+  ];
+
+  // (a) All 4 *prefs.js: constants, clamping, computeUiZoom, concurrent setViewZoomScope, invalid no-op, reset()
+  for (const spec of PREF_SPECS) {
+    const ls = makeStorage();
+    const chMock = makeChromeStore({}, { setDelayMs: 5 });
+    const ctx = {
+      navigator: { language: 'zh-CN' },
+      location: { protocol: 'https:', hostname: spec.hostname },
+      localStorage: ls,
+      chrome: { storage: chMock.storage },
+      globalThis: null
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText(spec.prefsFile), ctx);
+    const p = ctx[spec.prefsKey];
+
+    assert.equal(p.VIEW_ZOOM_MIN, 1, `${spec.prefsFile}: VIEW_ZOOM_MIN === 1`);
+    assert.equal(p.VIEW_ZOOM_MAX, 20, `${spec.prefsFile}: VIEW_ZOOM_MAX === 20`);
+    assert.equal(p.VIEW_ZOOM_DEFAULT, 1, `${spec.prefsFile}: VIEW_ZOOM_DEFAULT === 1`);
+    assert.equal(Object.isFrozen(p.VIEW_ZOOM_PRESETS), true, `${spec.prefsFile}: VIEW_ZOOM_PRESETS frozen`);
+    assert.deepEqual(plain(p.VIEW_ZOOM_PRESETS), [1, 2, 3, 5, 10, 20], `${spec.prefsFile}: VIEW_ZOOM_PRESETS`);
+    assert.equal(Object.isFrozen(p.VIEW_ZOOM_SCOPE_KEYS), true, `${spec.prefsFile}: VIEW_ZOOM_SCOPE_KEYS frozen`);
+    assert.deepEqual(plain(p.VIEW_ZOOM_SCOPE_KEYS), ['chart', 'dashboard', 'panels', 'sidebar'], `${spec.prefsFile}: VIEW_ZOOM_SCOPE_KEYS`);
+    assert.equal(Object.isFrozen(p.DEFAULT_VIEW_ZOOM_SCOPES), true, `${spec.prefsFile}: DEFAULT_VIEW_ZOOM_SCOPES frozen`);
+    assert.deepEqual(plain(p.DEFAULT_VIEW_ZOOM_SCOPES), { chart: true, dashboard: true, panels: false, sidebar: false }, `${spec.prefsFile}: DEFAULT_VIEW_ZOOM_SCOPES`);
+
+    assert.equal(p.cleanViewZoom(-5), 1);
+    assert.equal(p.cleanViewZoom(0.5), 1);
+    assert.equal(p.cleanViewZoom(5.24), 5.2);
+    assert.equal(p.cleanViewZoom(25), 20);
+    for (const bad of [null, undefined, '', '   ', true, false, NaN, Infinity, 'abc']) {
+      assert.equal(p.cleanViewZoom(bad), 1, `${spec.prefsFile}: cleanViewZoom(${String(bad)}) -> 1`);
+    }
+
+    assert.deepEqual(plain(p.cleanViewZoomScopes(null)), { chart: true, dashboard: true, panels: false, sidebar: false });
+    assert.deepEqual(plain(p.cleanViewZoomScopes({ panels: true, bogus: true })), { chart: true, dashboard: true, panels: true, sidebar: false });
+
+    assert.equal(p.computeUiZoom(1), 1, `${spec.prefsFile}: computeUiZoom(1) === 1`);
+    assert.equal(p.computeUiZoom(5), 0.785, `${spec.prefsFile}: computeUiZoom(5) === 0.785`);
+    assert.equal(p.computeUiZoom(20), 0.6, `${spec.prefsFile}: computeUiZoom(20) === 0.6`);
+
+    let latestOpts = null;
+    await p.watch((_m, _l, _parts, opts) => { latestOpts = opts; });
+    assert.equal(latestOpts.viewZoom, 1);
+    assert.deepEqual(plain(latestOpts.viewZoomScopes), { chart: true, dashboard: true, panels: false, sidebar: false });
+
+    await p.setViewZoom(5);
+    assert.equal(chMock.store[spec.zoomKey], 5, `${spec.prefsFile}: setViewZoom(5) persists to chrome.storage`);
+    assert.equal(JSON.parse(ls.getItem(spec.lsPrefsKey) || '{}')[spec.zoomKey], 5, `${spec.prefsFile}: setViewZoom(5) persists to localStorage`);
+    assert.equal(latestOpts.viewZoom, 5, `${spec.prefsFile}: watch receives viewZoom=5`);
+
+    const pPanels = p.setViewZoomScope('panels', true);
+    const pSidebar = p.setViewZoomScope('sidebar', true);
+    await Promise.all([pPanels, pSidebar]);
+    await p.setViewZoomScope('invalidScope', true);
+    await tick(15);
+    assert.deepEqual(plain(chMock.store[spec.scopesKey]), { chart: true, dashboard: true, panels: true, sidebar: true }, `${spec.prefsFile}: concurrent unawaited setViewZoomScope preserves both panels & sidebar`);
+    assert.deepEqual(plain(latestOpts.viewZoomScopes), { chart: true, dashboard: true, panels: true, sidebar: true }, `${spec.prefsFile}: watch receives both scopes`);
+    assert.equal('invalidScope' in (chMock.store[spec.scopesKey] || {}), false, `${spec.prefsFile}: invalid scope key is a no-op`);
+
+    await p.reset();
+    await tick(15);
+    assert.equal(chMock.store[spec.zoomKey], 1, `${spec.prefsFile}: reset() restores viewZoom=1`);
+    assert.deepEqual(plain(chMock.store[spec.scopesKey]), { chart: true, dashboard: true, panels: false, sidebar: false }, `${spec.prefsFile}: reset() restores DEFAULT_VIEW_ZOOM_SCOPES`);
+  }
+
+  // (b) All 4 root attribute bridges + CSS rules check
+  for (const spec of PREF_SPECS) {
+    const siteCss = readText(spec.siteCss);
+    const sbCss = readText(spec.sbCss);
+    assert.ok(siteCss.includes('view-zoom-dashboard') && siteCss.includes('--xx-view-ui-zoom'), `${spec.siteCss} defines view-zoom-dashboard with --xx-view-ui-zoom`);
+    assert.ok(siteCss.includes('view-zoom-panels') && siteCss.includes('--xx-view-ui-zoom'), `${spec.siteCss} defines view-zoom-panels with --xx-view-ui-zoom`);
+    assert.ok(sbCss.includes('view-zoom-sidebar') && sbCss.includes('--xx-view-ui-zoom'), `${spec.sbCss} defines view-zoom-sidebar with --xx-view-ui-zoom`);
+
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    env.htmlEl.style.removeProperty = k => { delete env.htmlEl.style[k]; };
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.localStorage = makeStorage();
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    const chMock = makeChromeStore({});
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: chMock.storage };
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(spec.bridgeFile), env.ctx);
+    await tick(20);
+    const p = env.ctx[spec.prefsKey];
+
+    await p.setViewZoom(5);
+    await tick(15);
+    assert.equal(env.htmlEl.getAttribute(spec.attrPrefix + 'view-zoom'), '5', `${spec.bridgeFile}: sets ${spec.attrPrefix}view-zoom="5"`);
+    assert.equal(env.htmlEl.getAttribute(spec.attrPrefix + 'view-zoom-chart'), 'on', `${spec.bridgeFile}: sets view-zoom-chart="on"`);
+    assert.equal(env.htmlEl.getAttribute(spec.attrPrefix + 'view-zoom-dashboard'), 'on', `${spec.bridgeFile}: sets view-zoom-dashboard="on"`);
+    assert.equal(env.htmlEl.hasAttribute(spec.attrPrefix + 'view-zoom-sidebar'), false, `${spec.bridgeFile}: leaves view-zoom-sidebar unset when unchecked`);
+    assert.equal(env.htmlEl.style.getPropertyValue('--xx-view-ui-zoom'), '0.785', `${spec.bridgeFile}: sets --xx-view-ui-zoom === '0.785'`);
+
+    await p.setViewZoomScope('sidebar', true);
+    await tick(15);
+    assert.equal(env.htmlEl.getAttribute(spec.attrPrefix + 'view-zoom-sidebar'), 'on', `${spec.bridgeFile}: checking sidebar sets view-zoom-sidebar="on"`);
+
+    await p.setViewZoom(1);
+    await tick(15);
+    for (const suffix of ['view-zoom', 'view-zoom-chart', 'view-zoom-dashboard', 'view-zoom-panels', 'view-zoom-sidebar']) {
+      assert.equal(env.htmlEl.hasAttribute(spec.attrPrefix + suffix), false, `${spec.bridgeFile}: viewZoom=1 clears ${spec.attrPrefix + suffix}`);
+    }
+    assert.equal(env.htmlEl.style.getPropertyValue('--xx-view-ui-zoom'), '', `${spec.bridgeFile}: viewZoom=1 removes --xx-view-ui-zoom`);
+  }
+
+  // (c) All 4 *chart.js: wantChartZoom with palette !== 'xxyy', barSpacing=1.2 + axis font + 320ms refit, symbol switch auto-apply, 1x restore, trackpad pinch
+  for (const spec of PREF_SPECS) {
+    let curSpacing = 8;
+    let curSym = 'SOL/TOKEN_A';
+    let axisFontSize = 14;
+    const zoomCalls = [];
+    const propStore = {
+      'paneProperties.background': '#000000',
+      'scalesProperties.fontSize': 14
+    };
+    const innerTs = {
+      _options: { minBarSpacing: 0.5 },
+      _minBarSpacing: 0.5,
+      width: () => 760
+    };
+    const innerModel = {
+      timeScale: () => innerTs,
+      zoomTime: (localX, zoomDelta, animate) => { zoomCalls.push({ localX, zoomDelta, animate }); }
+    };
+    const tvApi = {
+      symbol: () => curSym,
+      properties: () => ({
+        scalesProperties: {
+          fontSize: { value: () => axisFontSize }
+        }
+      }),
+      applyOverrides: obj => {
+        for (const [k, v] of Object.entries(obj)) {
+          propStore[k] = v;
+          if (k === 'scalesProperties.fontSize') axisFontSize = v;
+        }
+      },
+      getTimeScale: () => ({
+        width: () => 800,
+        barSpacing: () => curSpacing,
+        setBarSpacing: v => { curSpacing = v; }
+      }),
+      getSeries: () => ({ chartStyleProperties: () => ({ upColor: '#00ff00', downColor: '#ff0000' }) })
+    };
+    const tvDocListeners = {};
+    const tvDoc = {
+      head: { append() {} },
+      createElement: () => ({ dataset: {}, textContent: '', isConnected: true, remove() {} }),
+      addEventListener: (ev, fn) => { (tvDocListeners[ev] ||= []).push(fn); },
+      removeEventListener: (ev, fn) => {
+        const arr = tvDocListeners[ev];
+        if (arr) { const i = arr.indexOf(fn); if (i >= 0) arr.splice(i, 1); }
+      }
+    };
+    const tvFrame = {
+      isConnected: true,
+      attrs: { id: 'tradingview_1', title: 'Financial Chart', src: `${spec.origin}/charting_library/` },
+      getAttribute: k => tvFrame.attrs[k] ?? null,
+      setAttribute: (k, v) => { tvFrame.attrs[k] = String(v); },
+      removeAttribute: k => { delete tvFrame.attrs[k]; },
+      contentDocument: tvDoc,
+      contentWindow: {
+        tradingViewApi: { activeChart: () => tvApi },
+        chartWidget: {
+          _mainDiv: { getBoundingClientRect: () => ({ left: 100 }) },
+          _lhsAxesWidth: 40,
+          model: () => ({
+            mainSeries: () => ({ bars: () => ({ size: () => 240 }) }),
+            model: () => innerModel
+          })
+        }
+      }
+    };
+    let rootObsCb = null;
+    const refitCallbacks = [];
+    const intervals = new Map();
+    let nextIv = 1;
+    let nextTo = 1;
+    // Note: palette is deliberately NOT 'xxyy' to verify wantChartZoom works independently!
+    const rootDataset = {
+      [spec.dsPrefix + 'ViewZoom']: '5',
+      [spec.dsPrefix + 'ViewZoomChart']: 'on'
+    };
+    const rootEl = {
+      dataset: rootDataset,
+      getAttribute: k => {
+        if (k === spec.attrPrefix + 'view-zoom') return rootDataset[spec.dsPrefix + 'ViewZoom'] ?? null;
+        if (k === spec.attrPrefix + 'view-zoom-chart') return rootDataset[spec.dsPrefix + 'ViewZoomChart'] ?? null;
+        return null;
+      },
+      setAttribute: () => {},
+      removeAttribute: () => {},
+      addEventListener: () => {}
+    };
+    const cWin = { addEventListener: () => {}, history: { pushState: () => {} }, dispatchEvent: () => {} };
+    const cCtx = {
+      window: cWin,
+      top: cWin,
+      navigator: { language: 'zh-CN' },
+      location: { hostname: spec.hostname, origin: spec.origin, pathname: spec.pathname, search: '', hash: '', href: spec.origin + spec.pathname },
+      document: {
+        documentElement: rootEl,
+        hidden: false,
+        visibilityState: 'visible',
+        addEventListener: () => {},
+        querySelector: () => null,
+        querySelectorAll: sel => (sel.includes('tradingview') ? [tvFrame] : [])
+      },
+      MutationObserver: class { constructor(cb) { rootObsCb = cb; } observe() {} disconnect() {} },
+      setInterval: (fn, ms) => { const id = nextIv++; intervals.set(id, { fn, ms }); return id; },
+      clearInterval: id => { intervals.delete(id); },
+      setTimeout: (fn, ms) => {
+        const id = nextTo++;
+        if (ms === 320) refitCallbacks.push({ id, fn });
+        return id;
+      },
+      clearTimeout: id => {
+        const idx = refitCallbacks.findIndex(r => r.id === id);
+        if (idx >= 0) refitCallbacks.splice(idx, 1);
+      },
+      matchMedia: () => ({ matches: false }),
+      URL,
+      globalThis: null
+    };
+    cCtx.globalThis = cCtx;
+    vm.runInNewContext(readText(spec.chartFile), cCtx);
+
+    assert.equal(curSpacing, 1.2, `${spec.chartFile}: 5x applies barSpacing=1.2 even when palette !== 'xxyy'`);
+    assert.equal(axisFontSize, 12, `${spec.chartFile}: 5x applies gentle axis fontSize=12`);
+    assert.equal(tvFrame.getAttribute(spec.name === 'gmgn' ? 'data-xx-chart' : `data-xx${spec.name === 'debot' ? 'db' : spec.name === 'basedbot' ? 'bb' : 'av'}-chart`), null, `${spec.chartFile}: palette remains off`);
+    assert.equal(refitCallbacks.length, 1, `${spec.chartFile}: schedules 320ms refit guard`);
+
+    // Simulate TradingView snapping barSpacing back to 6 before 320ms refit fires
+    curSpacing = 6;
+    refitCallbacks.shift().fn();
+    assert.equal(curSpacing, 1.2, `${spec.chartFile}: 320ms refit restores barSpacing=1.2 when TV snaps to 6`);
+
+    // Symbol switch to an older token resets spacing to 6 and auto-applies 1.2 on sync
+    curSym = 'SOL/OLDER_TOKEN';
+    curSpacing = 6;
+    rootObsCb([]);
+    assert.equal(curSpacing, 1.2, `${spec.chartFile}: symbol switch auto-applies barSpacing=1.2`);
+
+    // Trackpad pinch (ctrlKey wheel) calls innerModel.zoomTime with preventDefault()
+    assert.ok((tvDocListeners.wheel || []).length >= 1, `${spec.chartFile}: attaches wheel pinch handler`);
+    let prevented = false;
+    let stopped = false;
+    for (const fn of tvDocListeners.wheel) {
+      fn({
+        ctrlKey: true, shiftKey: false, altKey: false,
+        deltaY: -10, clientX: 520,
+        preventDefault() { prevented = true; },
+        stopPropagation() { stopped = true; }
+      });
+    }
+    assert.equal(prevented, true, `${spec.chartFile}: trackpad pinch calls preventDefault()`);
+    assert.equal(stopped, true, `${spec.chartFile}: trackpad pinch calls stopPropagation()`);
+    assert.equal(zoomCalls.length, 1, `${spec.chartFile}: trackpad pinch calls innerModel.zoomTime`);
+    assert.equal(zoomCalls[0].localX, 380, `${spec.chartFile}: computes localX relative to plot left`);
+    assert.ok(zoomCalls[0].zoomDelta > 0, `${spec.chartFile}: negative deltaY zooms in (positive zoomDelta)`);
+    assert.equal(zoomCalls[0].animate, true);
+
+    // Resetting to 1x restores origSpacing (8)
+    rootDataset[spec.dsPrefix + 'ViewZoom'] = '1';
+    delete rootDataset[spec.dsPrefix + 'ViewZoomChart'];
+    rootObsCb([]);
+    assert.equal(curSpacing, 8, `${spec.chartFile}: resetting 1x restores origSpacing`);
+  }
+
+  // (d) popup.js (4 sites) viewZoom slider, presets, reset & 4 scope checkboxes
+  {
+    const popEnv = createTestDomEnv({ pathname: '/', origin: 'chrome-extension://test', hostname: 'test' });
+    const popById = new Map();
+    const origCreate = popEnv.doc.createElement;
+    popEnv.doc.createElement = tag => origCreate(tag);
+    popEnv.doc.getElementById = id => popById.get(id) || null;
+    popEnv.ctx.navigator = { language: 'zh-CN' };
+    for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+      const el = popEnv.makeEl(id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div', { id });
+      popById.set(id, el);
+      popEnv.bodyEl.append(el);
+    }
+    const popChrome = makeChromeStore({
+      popup_site: 'gmgn',
+      popup_site_ts: 1000
+    });
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.5.0' }) } };
+    vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+    await tick(25);
+
+    const modulesEl = popById.get('modules');
+    for (const spec of PREF_SPECS) {
+      popById.get('site-' + spec.name).onclick();
+      const wrap = modulesEl.querySelector('[data-part="view-zoom"]');
+      assert.ok(wrap, `popup.js (${spec.name}): renders [data-part="view-zoom"]`);
+      const rangeEl = wrap.querySelector('[data-view-zoom-range="true"]');
+      const valEl = wrap.querySelector('[data-view-zoom-val="true"]');
+      const preset5 = wrap.querySelector('[data-view-zoom-preset="5"]');
+      const resetEl = wrap.querySelector('[data-view-zoom-reset="true"]');
+      const cbs = ['chart', 'dashboard', 'panels', 'sidebar'].map(k => wrap.querySelector(`[data-view-zoom-scope="${k}"]`));
+      assert.ok(rangeEl && valEl && preset5 && resetEl && cbs.every(Boolean), `popup.js (${spec.name}): renders slider, readout, preset 5, reset & 4 scope checkboxes`);
+
+      // Live slider input updates readout in-place preserving <input> DOM node
+      popEnv.doc.activeElement = rangeEl;
+      rangeEl.value = '4.5';
+      await rangeEl.oninput();
+      await tick(15);
+      assert.equal(wrap.querySelector('[data-view-zoom-range="true"]'), rangeEl, `popup.js (${spec.name}): preserves range DOM node on live input`);
+      assert.ok(valEl.textContent.startsWith('4.5x'), `popup.js (${spec.name}): updates [data-view-zoom-val] in-place (${valEl.textContent})`);
+      assert.equal(popChrome.store[spec.zoomKey], 4.5, `popup.js (${spec.name}): persists viewZoom=4.5`);
+      popEnv.doc.activeElement = null;
+
+      await preset5.onclick();
+      await tick(15);
+      assert.equal(popChrome.store[spec.zoomKey], 5, `popup.js (${spec.name}): preset 5 persists viewZoom=5`);
+      assert.equal(preset5.getAttribute('aria-pressed'), 'true');
+      assert.equal(valEl.textContent, '5.0x · 列表 79%');
+
+      for (const [idx, sk] of ['chart', 'dashboard', 'panels', 'sidebar'].entries()) {
+        const nextChecked = !cbs[idx].checked;
+        cbs[idx].checked = nextChecked;
+        await cbs[idx].onchange();
+        await tick(15);
+        assert.equal(popChrome.store[spec.scopesKey][sk], nextChecked, `popup.js (${spec.name}): scope checkbox ${sk} calls setViewZoomScope`);
+      }
+
+      await resetEl.onclick();
+      await tick(15);
+      assert.equal(popChrome.store[spec.zoomKey], 1, `popup.js (${spec.name}): reset restores 1`);
+      assert.equal(resetEl.disabled, true, `popup.js (${spec.name}): reset disabled at 1x`);
+    }
+  }
+
+  // (e) All 4 Alt+X panels (ui.js, debot.js, basedbot.js, ave.js): live slider, preset 5, reset, 4 scope checkboxes, untrusted ignored
+  for (const spec of PREF_SPECS) {
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    const chMock = makeChromeStore({
+      [spec.colsKey]: [{ id: spec.colId, tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288 }]
+    });
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: chMock.storage };
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (n && n.tagName === 'SECTION') {
+              let _html = '';
+              let _sets = 0;
+              Object.defineProperty(n, 'innerHTML', {
+                configurable: true,
+                get: () => _html,
+                set: v => { _html = String(v); _sets++; n._innerHtmlSetCount = _sets; }
+              });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    const prefs = env.ctx[spec.prefsKey];
+    const zoomCalls = [];
+    const scopeCalls = [];
+    const origSetZoom = prefs.setViewZoom.bind(prefs);
+    const origSetScope = prefs.setViewZoomScope.bind(prefs);
+    prefs.setViewZoom = v => { zoomCalls.push(v); return origSetZoom(v); };
+    prefs.setViewZoomScope = (k, v) => { scopeCalls.push({ k, v }); return origSetScope(k, v); };
+
+    vm.runInNewContext(readText(spec.uiFile), env.ctx);
+    if (spec.needsUiSync) {
+      await prefs.watch((m, l, p, o) => { env.ctx.xxUiSync({ allowed: true, mode: m, language: l, parts: p, opts: o }); });
+    } else {
+      await tick(20);
+    }
+
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popoverBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popoverBox && popoverBox.innerHTML.includes('data-part="view-zoom"'), `${spec.uiFile}: Alt+X renders [data-part="view-zoom"]`);
+    for (const sk of ['chart', 'dashboard', 'panels', 'sidebar']) {
+      assert.ok(popoverBox.innerHTML.includes(`data-view-zoom-scope="${sk}"`), `${spec.uiFile}: Alt+X renders scope checkbox ${sk}`);
+    }
+
+    const fakeRange = env.makeEl('input', { value: '5', dataset: { action: 'viewZoom', viewZoomRange: 'true' } });
+    fakeRange.closest = sel => (sel === '[data-view-zoom-range]' ? fakeRange : null);
+    const fakeValSpan = env.makeEl('span', { dataset: { viewZoomVal: 'true' } });
+    popoverBox.append(fakeRange, fakeValSpan);
+
+    // Untrusted events must be ignored
+    popoverBox.dispatchEvent({ type: 'input', target: fakeRange, isTrusted: false });
+    const fakePreset5 = env.makeEl('button', { dataset: { action: 'viewZoomPreset', viewZoomPreset: '5' } });
+    fakePreset5.closest = sel => (sel === 'button' ? fakePreset5 : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakePreset5, isTrusted: false });
+    const fakeCbPanels = env.makeEl('input', { dataset: { viewZoomScope: 'panels' } });
+    fakeCbPanels.checked = true;
+    fakeCbPanels.closest = sel => (sel === '[data-view-zoom-scope]' ? fakeCbPanels : null);
+    popoverBox.dispatchEvent({ type: 'change', target: fakeCbPanels, isTrusted: false });
+    assert.equal(zoomCalls.length, 0, `${spec.uiFile}: ignores untrusted Alt+X zoom input/click`);
+    assert.equal(scopeCalls.length, 0, `${spec.uiFile}: ignores untrusted Alt+X scope change`);
+
+    // Trusted live slider input updates [data-view-zoom-val] in-place without wiping innerHTML
+    shadowRef.activeElement = fakeRange;
+    const setsBefore = popoverBox._innerHtmlSetCount;
+    popoverBox.dispatchEvent({ type: 'input', target: fakeRange, isTrusted: true });
+    await tick(20);
+    assert.equal(popoverBox._innerHtmlSetCount, setsBefore, `${spec.uiFile}: live slider input preserves innerHTML & <input> node`);
+    assert.equal(popoverBox.querySelector('[data-view-zoom-range]'), fakeRange);
+    assert.equal(fakeValSpan.textContent, '5.0x · 列表 79%', `${spec.uiFile}: updates [data-view-zoom-val] in-place`);
+    assert.equal(zoomCalls[0], 5, `${spec.uiFile}: slider calls setViewZoom(5)`);
+    assert.equal(chMock.store[spec.zoomKey], 5, `${spec.uiFile}: persists viewZoom=5`);
+    shadowRef.activeElement = null;
+
+    // Reset button restores 1x, preset 5 restores 5x
+    const fakeReset = env.makeEl('button', { dataset: { action: 'viewZoomReset', viewZoomReset: 'true' } });
+    fakeReset.closest = sel => (sel === 'button' ? fakeReset : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeReset, isTrusted: true });
+    await tick(20);
+    assert.equal(chMock.store[spec.zoomKey], 1, `${spec.uiFile}: reset restores viewZoom=1`);
+
+    popoverBox.dispatchEvent({ type: 'click', target: fakePreset5, isTrusted: true });
+    await tick(20);
+    assert.equal(chMock.store[spec.zoomKey], 5, `${spec.uiFile}: preset 5 persists viewZoom=5`);
+
+    // All 4 scope checkboxes call setViewZoomScope
+    for (const [sk, nextVal] of [['chart', false], ['dashboard', false], ['panels', true], ['sidebar', true]]) {
+      const cb = env.makeEl('input', { dataset: { viewZoomScope: sk } });
+      cb.checked = nextVal;
+      cb.closest = sel => (sel === '[data-view-zoom-scope]' ? cb : null);
+      popoverBox.dispatchEvent({ type: 'change', target: cb, isTrusted: true });
+      await tick(15);
+    }
+    assert.deepEqual(scopeCalls, [
+      { k: 'chart', v: false },
+      { k: 'dashboard', v: false },
+      { k: 'panels', v: true },
+      { k: 'sidebar', v: true }
+    ], `${spec.uiFile}: all 4 scope checkboxes call setViewZoomScope`);
+    assert.deepEqual(plain(chMock.store[spec.scopesKey]), { chart: false, dashboard: false, panels: true, sidebar: true }, `${spec.uiFile}: persists all 4 scope toggles`);
+  }
+});
+
+// 85. Token card Price-Top / Change-Bottom toggle (tokenPriceTop) across all 4 prefs, sidebars, CSS grids, popup & Alt+X panels
+await checkAsync('85. Token card Price-Top / Change-Bottom toggle (tokenPriceTop) across all 4 prefs, sidebars, CSS grids, popup & Alt+X panels', async () => {
+  const tick = (ms = 12) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+  const makeChromeStore = (init = {}) => {
+    const store = structuredClone(init);
+    const listeners = [];
+    return {
+      store,
+      storage: {
+        local: {
+          async get(ks) {
+            const out = {};
+            for (const k of ks) if (k in store) out[k] = structuredClone(store[k]);
+            return out;
+          },
+          async set(obj) {
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const fn of listeners) fn(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => listeners.push(fn),
+          removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+        }
+      }
+    };
+  };
+
+  const SPECS = [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', prefsKey: 'xxPrefs', sbFile: 'sidebar.js', sbCss: 'sidebar.css',
+      bridgeFile: 'labels.js', uiFile: 'ui.js', syncKey: 'xxSidebarSync',
+      sbKey: 'sidebar', priceTopKey: 'tokenPriceTop', colsKey: 'sidebarCols', verKey: 'sidebarColsVer', verVal: 3,
+      lsPrefsKey: 'xxyy_gmgn_prefs_v1',
+      origin: 'https://gmgn.ai', hostname: 'gmgn.ai', pathname: '/sol/token/SoPriceTop85',
+      rootPriceAttr: 'data-xxyy-token-price-top', asideSel: 'aside[data-xxsb]', asidePriceProp: 'xxsbPriceTop',
+      cfgOrderPartSel: '[data-xxsb-part="cfg-metric-order"]',
+      cssRootSel: 'html[data-xxyy-token-price-top="true"]', cssAsideSel: 'aside[data-xxsb][data-xxsb-price-top="true"]',
+      soloKeepPattern: /:not\(:has\(\.sb-tok-price/,
+      colId: 'c1', mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 })),
+      needsUiSync: true
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', prefsKey: 'xxDebotPrefs', sbFile: 'debot-sidebar.js', sbCss: 'debot-sidebar.css',
+      bridgeFile: 'debot.js', uiFile: 'debot.js', syncKey: 'xxDebotSidebarSync',
+      sbKey: 'debot_sidebar', priceTopKey: 'debot_tokenPriceTop', colsKey: 'debot_sidebarCols', verKey: 'debot_sidebarColsVer', verVal: 1,
+      lsPrefsKey: 'xxyy_debot_prefs_v1',
+      origin: 'https://debot.ai', hostname: 'debot.ai', pathname: '/token/solana/SoPriceTop85',
+      rootPriceAttr: 'data-xxyy-debot-token-price-top', asideSel: 'aside[data-xxdb-sb]', asidePriceProp: 'xxdbPriceTop',
+      cfgOrderPartSel: '[data-xxdb-sb-part="cfg-metric-order"]',
+      cssRootSel: 'html[data-xxyy-debot-token-price-top="true"]', cssAsideSel: 'aside[data-xxdb-sb][data-xxdb-price-top="true"]',
+      soloKeepPattern: /:not\(:has\(\.xxdb-sb-tok-price/,
+      colId: 'd1', mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))),
+      needsUiSync: false
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', prefsKey: 'xxBasedbotPrefs', sbFile: 'basedbot-sidebar.js', sbCss: 'basedbot-sidebar.css',
+      bridgeFile: 'basedbot.js', uiFile: 'basedbot.js', syncKey: 'xxBasedbotSidebarSync',
+      sbKey: 'basedbot_sidebar', priceTopKey: 'basedbot_tokenPriceTop', colsKey: 'basedbot_sidebarCols', verKey: 'basedbot_sidebarColsVer', verVal: 1,
+      lsPrefsKey: 'xxyy_basedbot_prefs_v1',
+      origin: 'https://basedbot.app', hostname: 'basedbot.app', pathname: '/token/solana/SoPriceTop85',
+      rootPriceAttr: 'data-xxyy-basedbot-token-price-top', asideSel: 'aside[data-xxbb-sb]', asidePriceProp: 'xxbbPriceTop',
+      cfgOrderPartSel: '[data-xxbb-sb-part="cfg-metric-order"]',
+      cssRootSel: 'html[data-xxyy-basedbot-token-price-top="true"]', cssAsideSel: 'aside[data-xxbb-sb][data-xxbb-price-top="true"]',
+      soloKeepPattern: /:not\(:has\(\.xxbb-sb-tok-price/,
+      colId: 'b1', mountHost: env => env.bodyEl.append(env.makeEl('div', { id: '__next' }, env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))),
+      needsUiSync: false
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', prefsKey: 'xxAvePrefs', sbFile: 'ave-sidebar.js', sbCss: 'ave-sidebar.css',
+      bridgeFile: 'ave.js', uiFile: 'ave.js', syncKey: 'xxAveSidebarSync',
+      sbKey: 'ave_sidebar', priceTopKey: 'ave_tokenPriceTop', colsKey: 'ave_sidebarCols', verKey: 'ave_sidebarColsVer', verVal: 1,
+      lsPrefsKey: 'xxyy_ave_prefs_v1',
+      origin: 'https://ave.ai', hostname: 'ave.ai', pathname: '/token/SoPriceTop85-solana',
+      rootPriceAttr: 'data-xxyy-ave-token-price-top', asideSel: 'aside[data-xxav-sb]', asidePriceProp: 'xxavPriceTop',
+      cfgOrderPartSel: '[data-xxav-sb-part="cfg-metric-order"]',
+      cssRootSel: 'html[data-xxyy-ave-token-price-top="true"]', cssAsideSel: 'aside[data-xxav-sb][data-xxav-price-top="true"]',
+      soloKeepPattern: /:not\(:has\(\.xxav-sb-tok-price/,
+      colId: 'a1', mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' })))),
+      needsUiSync: false
+    }
+  ];
+
+  // (a) All 4 *prefs.js & (b) All 4 *-sidebar.css grid rules
+  for (const spec of SPECS) {
+    const ls = makeStorage();
+    const chMock = makeChromeStore({});
+    const ctx = {
+      navigator: { language: 'zh-CN' },
+      location: { protocol: 'https:', hostname: spec.hostname },
+      localStorage: ls,
+      chrome: { storage: chMock.storage },
+      globalThis: null
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(readText(spec.prefsFile), ctx);
+    const p = ctx[spec.prefsKey];
+    assert.equal(p.defaults.tokenPriceTop, false, `${spec.prefsFile}: tokenPriceTop defaults false`);
+
+    let latestOpts = null;
+    await p.watch((_m, _l, _parts, opts) => { latestOpts = opts; });
+    assert.equal(latestOpts.tokenPriceTop, false);
+
+    await p.setTokenPriceTop(true);
+    assert.equal(chMock.store[spec.priceTopKey], true, `${spec.prefsFile}: persists tokenPriceTop=true to chrome.storage`);
+    assert.equal(JSON.parse(ls.getItem(spec.lsPrefsKey) || '{}')[spec.priceTopKey], true, `${spec.prefsFile}: persists tokenPriceTop=true to localStorage`);
+    assert.equal(latestOpts.tokenPriceTop, true);
+
+    // Reload roundtrip
+    const ctx2 = {
+      navigator: { language: 'zh-CN' },
+      location: { protocol: 'https:', hostname: spec.hostname },
+      localStorage: ls,
+      chrome: { storage: makeChromeStore(chMock.store).storage },
+      globalThis: null
+    };
+    ctx2.globalThis = ctx2;
+    vm.runInNewContext(readText(spec.prefsFile), ctx2);
+    let reloadOpts = null;
+    await ctx2[spec.prefsKey].watch((_m, _l, _parts, opts) => { reloadOpts = opts; });
+    assert.equal(reloadOpts.tokenPriceTop, true, `${spec.prefsFile}: tokenPriceTop=true survives reload`);
+
+    await ctx2[spec.prefsKey].reset();
+    assert.equal(reloadOpts.tokenPriceTop, false, `${spec.prefsFile}: reset() restores tokenPriceTop=false`);
+
+    // CSS rule check: grid rows/areas swap price row 1 / pct row 2 + solo rules stay intact
+    const sbCss = readText(spec.sbCss);
+    assert.ok(sbCss.includes(spec.cssRootSel) && sbCss.includes(spec.cssAsideSel), `${spec.sbCss}: contains both root & aside price-top selectors`);
+    if (spec.name === 'ave') {
+      assert.ok(/price-top="true"[^\n]*\.xxav-sb-tok-price\s*\{\s*grid-row:\s*1;/.test(sbCss), `${spec.sbCss}: moves .xxav-sb-tok-price to grid-row 1`);
+      assert.ok(/price-top="true"[^\n]*\.xxav-sb-tok-pct[^{]*\{\s*grid-row:\s*2;/.test(sbCss), `${spec.sbCss}: moves .xxav-sb-tok-pct to grid-row 2`);
+    } else {
+      assert.ok(/"av top price"\s*\n\s*"av mc pct"/.test(sbCss), `${spec.sbCss}: swaps token grid-template-areas to price row 1 / pct row 2`);
+    }
+    assert.ok(spec.soloKeepPattern.test(sbCss) && sbCss.includes('grid-row: 1 / 3'), `${spec.sbCss}: keeps solo rules intact when price or pct is absent`);
+  }
+
+  // (c) All 4 *-sidebar.js cfg drawers + root attribute bridges
+  for (const spec of SPECS) {
+    const ls = makeStorage();
+    const chMock = makeChromeStore({
+      [spec.sbKey]: 'xxyy',
+      [spec.verKey]: spec.verVal,
+      [spec.colsKey]: [{ id: spec.colId, tabs: ['trending', 'monitor'], active: 'trending', collapsed: false, width: 288, cfg: true }]
+    });
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const node = origCreate(tag);
+      node.style.removeProperty = k => { delete node.style[k]; };
+      return node;
+    };
+    env.doc.createElementNS = (_ns, tag) => env.doc.createElement(tag);
+    env.htmlEl.style.removeProperty = k => { delete env.htmlEl.style[k]; };
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = ls;
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.window.localStorage = ls;
+    env.ctx.window.sessionStorage = env.ctx.sessionStorage;
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: chMock.storage };
+    spec.mountHost(env);
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(spec.sbFile), env.ctx);
+    vm.runInNewContext(readText(spec.bridgeFile), env.ctx);
+    const p = env.ctx[spec.prefsKey];
+    if (spec.name === 'gmgn') {
+      await p.watch((_m, l, parts, opts) => env.ctx[spec.syncKey](parts.sidebar === 'xxyy', l, opts));
+    }
+    await tick(30);
+
+    const aside = env.doc.querySelector(spec.asideSel);
+    const orderSeg = aside?.querySelector(spec.cfgOrderPartSel);
+    const pctTopBtn = orderSeg?.querySelector('[data-token-price-top="false"]');
+    const priceTopBtn = orderSeg?.querySelector('[data-token-price-top="true"]');
+    assert.ok(aside && orderSeg && pctTopBtn && priceTopBtn, `${spec.sbFile}: mounts cfg metric-order toggle`);
+    assert.equal(pctTopBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(priceTopBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(aside.dataset[spec.asidePriceProp], undefined);
+    assert.equal(env.htmlEl.hasAttribute(spec.rootPriceAttr), false);
+
+    priceTopBtn.click();
+    await tick(20);
+    assert.equal(pctTopBtn.getAttribute('aria-pressed'), 'false', `${spec.sbFile}: clicking Price-Top unpresses Change-Top`);
+    assert.equal(priceTopBtn.getAttribute('aria-pressed'), 'true', `${spec.sbFile}: clicking Price-Top presses Price-Top`);
+    assert.equal(aside.dataset[spec.asidePriceProp], 'true', `${spec.sbFile}: sets aside.dataset.${spec.asidePriceProp} === 'true'`);
+    assert.equal(env.htmlEl.getAttribute(spec.rootPriceAttr), 'true', `${spec.sbFile}/${spec.bridgeFile}: sets ${spec.rootPriceAttr}="true"`);
+    assert.equal(chMock.store[spec.priceTopKey], true, `${spec.sbFile}: persists tokenPriceTop=true`);
+
+    pctTopBtn.click();
+    await tick(20);
+    assert.equal(pctTopBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(priceTopBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(aside.dataset[spec.asidePriceProp], undefined);
+    assert.equal(env.htmlEl.hasAttribute(spec.rootPriceAttr), false);
+    assert.equal(chMock.store[spec.priceTopKey], false);
+
+    env.ctx[spec.syncKey](false);
+  }
+
+  // (d) popup.js (4 sites) [data-part="token-metric-order"] + disabled when sidebar !== 'xxyy'
+  {
+    const popEnv = createTestDomEnv({ pathname: '/', origin: 'chrome-extension://test', hostname: 'test' });
+    const popById = new Map();
+    popEnv.doc.getElementById = id => popById.get(id) || null;
+    popEnv.ctx.navigator = { language: 'zh-CN' };
+    for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+      const el = popEnv.makeEl(id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div', { id });
+      popById.set(id, el);
+      popEnv.bodyEl.append(el);
+    }
+    const popChrome = makeChromeStore({ popup_site: 'gmgn', popup_site_ts: 1000 });
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.5.0' }) } };
+    vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+    await tick(25);
+
+    const modulesEl = popById.get('modules');
+    for (const spec of SPECS) {
+      popById.get('site-' + spec.name).onclick();
+      const wrap = modulesEl.querySelector('[data-part="token-metric-order"]');
+      assert.ok(wrap, `popup.js (${spec.name}): renders [data-part="token-metric-order"]`);
+      const btnFalse = wrap.querySelector('[data-token-price-top="false"]');
+      const btnTrue = wrap.querySelector('[data-token-price-top="true"]');
+      assert.ok(btnFalse && btnTrue);
+      assert.equal(btnFalse.getAttribute('aria-pressed'), 'true');
+      assert.equal(btnTrue.getAttribute('aria-pressed'), 'false');
+
+      await btnTrue.onclick();
+      await tick(15);
+      assert.equal(btnFalse.getAttribute('aria-pressed'), 'false');
+      assert.equal(btnTrue.getAttribute('aria-pressed'), 'true');
+      assert.equal(popChrome.store[spec.priceTopKey], true, `popup.js (${spec.name}): persists tokenPriceTop=true`);
+
+      await popEnv.ctx[spec.prefsKey].part('sidebar', spec.name === 'gmgn' ? 'gmgn' : 'native');
+      await tick(15);
+      assert.equal(wrap.getAttribute('data-disabled'), 'true', `popup.js (${spec.name}): disables token-metric-order when sidebar !== 'xxyy'`);
+      assert.equal(btnTrue.disabled, true);
+    }
+  }
+
+  // (e) All 4 Alt+X panels (ui.js, debot.js, basedbot.js, ave.js): [data-part="token-metric-order"], untrusted ignored & disabled when sidebar !== 'xxyy'
+  for (const spec of SPECS) {
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = makeStorage();
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    const chMock = makeChromeStore({
+      [spec.colsKey]: [{ id: spec.colId, tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288 }]
+    });
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.0' }) }, storage: chMock.storage };
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (n && n.tagName === 'SECTION') {
+              let _html = '';
+              Object.defineProperty(n, 'innerHTML', {
+                configurable: true,
+                get: () => _html,
+                set: v => { _html = String(v); }
+              });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    const prefs = env.ctx[spec.prefsKey];
+    const orderCalls = [];
+    const origSetOrder = prefs.setTokenPriceTop.bind(prefs);
+    prefs.setTokenPriceTop = v => { orderCalls.push(v); return origSetOrder(v); };
+
+    vm.runInNewContext(readText(spec.uiFile), env.ctx);
+    if (spec.needsUiSync) {
+      await prefs.watch((m, l, p, o) => { env.ctx.xxUiSync({ allowed: true, mode: m, language: l, parts: p, opts: o }); });
+    } else {
+      await tick(20);
+    }
+
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popoverBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popoverBox && popoverBox.innerHTML.includes('data-part="token-metric-order"'), `${spec.uiFile}: Alt+X renders [data-part="token-metric-order"]`);
+    assert.ok(popoverBox.innerHTML.includes('data-token-price-top="false" aria-pressed="true"'), `${spec.uiFile}: default Change-Top aria-pressed="true"`);
+    assert.ok(popoverBox.innerHTML.includes('data-token-price-top="true" aria-pressed="false"'), `${spec.uiFile}: default Price-Top aria-pressed="false"`);
+
+    const fakeBtnTrue = env.makeEl('button', { dataset: { action: 'tokenPriceTop', tokenPriceTop: 'true' } });
+    fakeBtnTrue.closest = sel => (sel === 'button' ? fakeBtnTrue : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnTrue, isTrusted: false });
+    assert.equal(orderCalls.length, 0, `${spec.uiFile}: ignores untrusted tokenPriceTop click`);
+
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnTrue, isTrusted: true });
+    await tick(20);
+    assert.deepEqual(orderCalls, [true], `${spec.uiFile}: trusted click calls setTokenPriceTop(true)`);
+    assert.equal(chMock.store[spec.priceTopKey], true, `${spec.uiFile}: persists tokenPriceTop=true`);
+    assert.ok(popoverBox.innerHTML.includes('data-token-price-top="false" aria-pressed="false"'));
+    assert.ok(popoverBox.innerHTML.includes('data-token-price-top="true" aria-pressed="true"'));
+
+    await prefs.part('sidebar', spec.name === 'gmgn' ? 'gmgn' : 'native');
+    await tick(20);
+    assert.ok(popoverBox.innerHTML.includes('data-part="token-metric-order" data-disabled="true"'), `${spec.uiFile}: disables token-metric-order when sidebar !== 'xxyy'`);
   }
 });
 

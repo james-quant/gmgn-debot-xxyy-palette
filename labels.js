@@ -164,6 +164,46 @@
     }
   }
 
+  const VIEW_ZOOM_MIN = 1;
+  const VIEW_ZOOM_MAX = 20;
+  const VIEW_ZOOM_DEFAULT = 1;
+  const VIEW_ZOOM_SCOPE_KEYS = ['chart', 'dashboard', 'panels', 'sidebar'];
+  const DEFAULT_VIEW_ZOOM_SCOPES = { chart: true, dashboard: true, panels: false, sidebar: false };
+
+  function localCleanViewZoom(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return VIEW_ZOOM_DEFAULT;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return VIEW_ZOOM_DEFAULT;
+    return Math.round(Math.min(VIEW_ZOOM_MAX, Math.max(VIEW_ZOOM_MIN, n)) * 10) / 10;
+  }
+  function localCleanViewZoomScopes(raw) {
+    const out = {};
+    for (const k of VIEW_ZOOM_SCOPE_KEYS) {
+      out[k] = typeof raw?.[k] === 'boolean' ? raw[k] : DEFAULT_VIEW_ZOOM_SCOPES[k];
+    }
+    return out;
+  }
+  function localComputeUiZoom(rawZoom) {
+    const z = localCleanViewZoom(rawZoom);
+    if (z <= 1) return 1;
+    return Math.round((1 - 0.40 * (Math.log(z) / Math.log(20))) * 1000) / 1000;
+  }
+  function resolveCleanViewZoom(raw) {
+    return typeof globalThis.xxPrefs?.cleanViewZoom === 'function'
+      ? globalThis.xxPrefs.cleanViewZoom(raw)
+      : localCleanViewZoom(raw);
+  }
+  function resolveCleanViewZoomScopes(raw) {
+    return typeof globalThis.xxPrefs?.cleanViewZoomScopes === 'function'
+      ? globalThis.xxPrefs.cleanViewZoomScopes(raw)
+      : localCleanViewZoomScopes(raw);
+  }
+  function resolveComputeUiZoom(rawZoom) {
+    return typeof globalThis.xxPrefs?.computeUiZoom === 'function'
+      ? globalThis.xxPrefs.computeUiZoom(rawZoom)
+      : localComputeUiZoom(rawZoom);
+  }
+
   function apply() {
     if (!ready) return;
     watchBody();
@@ -171,6 +211,10 @@
     const colorsVal = on ? readColorConvention() : null;
     const wallet = allowed && parts.wallet === 'xxyy', was = root.hasAttribute('data-xxyy-wallet');
     const ports = was !== wallet ? [...document.querySelectorAll('.g-table-recycler-scroll')].map(n => [n, n.scrollTop]) : [];
+    const vz = resolveCleanViewZoom(opts.viewZoom);
+    const sc = resolveCleanViewZoomScopes(opts.viewZoomScopes);
+    const uiZoom = resolveComputeUiZoom(vz);
+    const zoomActive = allowed && vz > 1;
     active = on;
     attr(root, 'data-xxyy-mode', on ? 'xxyy' : null);
     attr(root, 'data-xxyy-lang', language);
@@ -180,6 +224,20 @@
     attr(root, 'data-xxyy-chart-watermark', allowed && parts.chart === 'xxyy' && opts.chartWatermark ? 'on' : null);
     attr(root, 'data-xxyy-wallet-compact', allowed && parts.wallet === 'xxyy' && opts.walletCompact ? 'on' : null);
     attr(root, 'data-xxyy-sidebar-collapsed', allowed && parts.sidebar === 'xxyy' && opts.sidebarCollapsed ? 'on' : null);
+    attr(root, 'data-xxyy-view-zoom', zoomActive ? String(vz) : null);
+    attr(root, 'data-xxyy-view-zoom-chart', zoomActive && sc.chart ? 'on' : null);
+    attr(root, 'data-xxyy-view-zoom-dashboard', zoomActive && sc.dashboard ? 'on' : null);
+    attr(root, 'data-xxyy-view-zoom-panels', zoomActive && sc.panels ? 'on' : null);
+    attr(root, 'data-xxyy-view-zoom-sidebar', zoomActive && sc.sidebar ? 'on' : null);
+    attr(root, 'data-xxyy-token-price-top', allowed && opts.tokenPriceTop ? 'true' : null);
+    if (zoomActive) {
+      const nextZoomStr = String(uiZoom);
+      if (typeof root.style?.getPropertyValue !== 'function' || root.style.getPropertyValue('--xx-view-ui-zoom') !== nextZoomStr) {
+        root.style?.setProperty?.('--xx-view-ui-zoom', nextZoomStr);
+      }
+    } else if (typeof root.style?.getPropertyValue !== 'function' || root.style.getPropertyValue('--xx-view-ui-zoom')) {
+      root.style?.removeProperty?.('--xx-view-ui-zoom');
+    }
     attr(root, 'data-xxyy-colors', colorsVal);
     if (!wallet && was) for (const [p, state] of panels) detach(p, state);
     for (const [n, top] of ports) if (Math.abs(n.scrollTop - top) > 1) n.scrollTop = top;

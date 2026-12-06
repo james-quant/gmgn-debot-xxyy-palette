@@ -9,11 +9,14 @@ globalThis.xxAvePrefs = (() => {
     chartDensity: true,
     quickNav: false,
     sidebarCollapsed: false,
-    sidebarNewTab: false
+    sidebarNewTab: false,
+    tokenPriceTop: false
   };
   const optKeys = Object.keys(defaults);
   const storageKeyFor = k => (k === 'language' ? 'language' : 'ave_' + k);
-  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
+  const ZOOM_KEY = 'ave_viewZoom';
+  const SCOPES_KEY = 'ave_viewZoomScopes';
+  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
   const LS_COLS_KEY = 'xxyy_ave_sidebar_cols_v1';
   const LS_PREFS_KEY = 'xxyy_ave_prefs_v1';
 
@@ -71,6 +74,36 @@ globalThis.xxAvePrefs = (() => {
       if (Object.keys(fields).length) out[feed] = fields;
     }
     return out;
+  }
+
+  const VIEW_ZOOM_MIN = 1;
+  const VIEW_ZOOM_MAX = 20;
+  const VIEW_ZOOM_DEFAULT = 1;
+  const VIEW_ZOOM_PRESETS = Object.freeze([1, 2, 3, 5, 10, 20]);
+  const VIEW_ZOOM_SCOPE_KEYS = Object.freeze(['chart', 'dashboard', 'panels', 'sidebar']);
+  const DEFAULT_VIEW_ZOOM_SCOPES = Object.freeze({ chart: true, dashboard: true, panels: false, sidebar: false });
+
+  function cleanViewZoom(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return VIEW_ZOOM_DEFAULT;
+    if (typeof raw === 'string' && raw.trim() === '') return VIEW_ZOOM_DEFAULT;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return VIEW_ZOOM_DEFAULT;
+    return Math.round(Math.min(VIEW_ZOOM_MAX, Math.max(VIEW_ZOOM_MIN, n)) * 10) / 10;
+  }
+
+  function cleanViewZoomScopes(raw) {
+    const out = {};
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+    for (const k of VIEW_ZOOM_SCOPE_KEYS) {
+      out[k] = src && typeof src[k] === 'boolean' ? src[k] : DEFAULT_VIEW_ZOOM_SCOPES[k];
+    }
+    return out;
+  }
+
+  function computeUiZoom(rawZoom) {
+    const z = cleanViewZoom(rawZoom);
+    if (z <= 1) return 1;
+    return Math.round((1 - 0.40 * (Math.log(z) / Math.log(20))) * 1000) / 1000;
   }
 
   function clampWidth(w, fallback = DEFAULT_COL_WIDTH) {
@@ -235,6 +268,10 @@ globalThis.xxAvePrefs = (() => {
   let colOpChain = Promise.resolve();
   let chromeColsWriteChain = Promise.resolve();
   let latestColsSnapshot = null;
+  let scopeOpChain = Promise.resolve();
+  let chromeScopesWriteChain = Promise.resolve();
+  let latestScopesSnapshot = null;
+  const pendingLocalScopeSigs = [];
 
   function updateLatestColsSnapshot(cols, ts) {
     if (!Array.isArray(cols) || !cols.length) return;
@@ -255,6 +292,19 @@ globalThis.xxAvePrefs = (() => {
       if (patch) writePromise = persistColsPatch(patch);
     });
     colOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function enqueueScopeMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = scopeOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistScopesPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistScopesPatch(patch);
+    });
+    scopeOpChain = stateDone.catch(() => {});
     return stateDone.then(() => writePromise);
   }
 
@@ -320,6 +370,47 @@ globalThis.xxAvePrefs = (() => {
     return Promise.resolve();
   }
 
+  function persistScopesPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasScopes = Object.hasOwn(patch, SCOPES_KEY);
+    const cleanedScopes = hasScopes ? cleanViewZoomScopes(patch[SCOPES_KEY]) : null;
+    if (cleanedScopes) {
+      latestScopesSnapshot = cleanedScopes;
+      patch = { ...patch, [SCOPES_KEY]: cleanedScopes };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedScopes && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedScopes) : '';
+      if (trackEcho) pendingLocalScopeSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalScopeSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalScopeSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalScopeSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalScopeSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalScopeSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeScopesWriteChain.then(runWrite, runWrite);
+      chromeScopesWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
   function hasChromeStorage() {
     return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
   }
@@ -359,6 +450,9 @@ globalThis.xxAvePrefs = (() => {
       merged.ave_sidebarColsTs = latestColsSnapshot.t;
     }
     observeColsTs(merged.ave_sidebarColsTs);
+    if (latestScopesSnapshot && reqKeys.includes(SCOPES_KEY)) {
+      merged[SCOPES_KEY] = { ...latestScopesSnapshot };
+    }
     return merged;
   }
 
@@ -385,6 +479,8 @@ globalThis.xxAvePrefs = (() => {
       const modes = Object.fromEntries(parts.map(k => [k, cleanMode(srcState['ave_' + k] ?? baseMode)]));
       const opts = Object.fromEntries(optKeys.map(k => [k, cleanOpt(k, srcState['ave_' + k])]));
       opts.navItems = cleanNavItems(srcState.ave_navItems);
+      opts.viewZoom = cleanViewZoom(srcState[ZOOM_KEY]);
+      opts.viewZoomScopes = cleanViewZoomScopes(srcState[SCOPES_KEY]);
       opts.sidebarCols = cleanCols(srcState.ave_sidebarCols, srcState.ave_sidebarCollapsed);
       opts.sidebarCollapsed = opts.sidebarCols.every(c => c.collapsed);
       const set = new Set(Object.values(modes));
@@ -435,6 +531,18 @@ globalThis.xxAvePrefs = (() => {
             writeLsCols(cleanCols(val), snapTs);
             updateLatestColsSnapshot(val, snapTs);
           }
+          if (key === SCOPES_KEY) {
+            const cleanedScopes = cleanViewZoomScopes(val);
+            const incomingSig = JSON.stringify(cleanedScopes);
+            const matchIdx = pendingLocalScopeSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalScopeSigs.splice(0, matchIdx + 1);
+              if (pendingLocalScopeSigs.length > 0) continue;
+            } else {
+              pendingLocalScopeSigs.length = 0;
+            }
+            latestScopesSnapshot = cleanedScopes;
+          }
           state[key] = val;
           liveUpdates[key] = val;
           patchForLs[key] = val;
@@ -459,12 +567,13 @@ globalThis.xxAvePrefs = (() => {
     const lsAll = readLsJson(LS_PREFS_KEY);
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot) {
+    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot) {
       if (lsAll && typeof lsAll === 'object') {
         for (const k of keys) {
           if (k in lsAll) state[k] = lsAll[k];
         }
       }
+      if (latestScopesSnapshot) state[SCOPES_KEY] = { ...latestScopesSnapshot };
       if (lsCols) {
         const curTs = Number(state.ave_sidebarColsTs) || 0;
         const hasCols = Array.isArray(state.ave_sidebarCols) && state.ave_sidebarCols.length > 0;
@@ -715,18 +824,52 @@ globalThis.xxAvePrefs = (() => {
     });
   }
 
+  async function readScopesState() {
+    const s = await storageGet([SCOPES_KEY]);
+    return cleanViewZoomScopes(s[SCOPES_KEY]);
+  }
+
+  function setViewZoom(zoom) {
+    return storageSet({ [ZOOM_KEY]: cleanViewZoom(zoom) });
+  }
+
+  function setViewZoomScope(scopeKey, enabled) {
+    if (!VIEW_ZOOM_SCOPE_KEYS.includes(scopeKey)) return Promise.resolve();
+    const val = Boolean(enabled);
+    return enqueueScopeMutation(async () => {
+      const cur = await readScopesState();
+      return { [SCOPES_KEY]: { ...cur, [scopeKey]: val } };
+    });
+  }
+
+  function setViewZoomScopes(scopes) {
+    const next = cleanViewZoomScopes(scopes);
+    latestScopesSnapshot = next;
+    writeLsPrefsPatch({ [SCOPES_KEY]: next });
+    return enqueueScopeMutation(() => ({ [SCOPES_KEY]: next }));
+  }
+
+  function setTokenPriceTop(enabled) {
+    return setOpt('tokenPriceTop', Boolean(enabled));
+  }
+
   const setPart = (k, v) => parts.includes(k) && storageSet({ ['ave_' + k]: cleanMode(v) });
   const setMode = v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['ave_' + k, cleanMode(v)])));
   const setLanguage = v => storageSet({ language: v === 'zh' ? 'zh' : 'en' });
   const reset = () => enqueueColMutation(() => {
     latestColsSnapshot = null;
     lastColsTs = 0;
+    latestScopesSnapshot = null;
+    scopeOpChain = Promise.resolve();
+    pendingLocalScopeSigs.length = 0;
     return buildColsPatch(defaultCols(), 0, {
       ave_mode: 'xxyy',
       language: defaultLang(),
       ...Object.fromEntries(parts.map(k => ['ave_' + k, 'xxyy'])),
       ...Object.fromEntries(optKeys.map(k => ['ave_' + k, defaults[k]])),
-      ave_navItems: [...defaultNavItems]
+      ave_navItems: [...defaultNavItems],
+      [ZOOM_KEY]: VIEW_ZOOM_DEFAULT,
+      [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES }
     });
   });
 
@@ -763,6 +906,19 @@ globalThis.xxAvePrefs = (() => {
     TR_SIDES,
     cleanTrFilter,
     cleanTokSort,
+    VIEW_ZOOM_MIN,
+    VIEW_ZOOM_MAX,
+    VIEW_ZOOM_DEFAULT,
+    VIEW_ZOOM_PRESETS,
+    VIEW_ZOOM_SCOPE_KEYS,
+    DEFAULT_VIEW_ZOOM_SCOPES,
+    cleanViewZoom,
+    cleanViewZoomScopes,
+    computeUiZoom,
+    setViewZoom,
+    setViewZoomScope,
+    setViewZoomScopes,
+    setTokenPriceTop,
     part: setPart,
     setPart,
     mode: setMode,

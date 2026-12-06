@@ -865,6 +865,72 @@ aside[data-xxbb-sb] {
     color: #FFFFFF;
   }
 
+  aside[data-xxbb-sb] .xxbb-sb-cfg-order {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    color: #B7BAC9;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-order-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: #B7BAC9;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-order-seg,
+  aside[data-xxbb-sb] [data-xxbb-sb-part="cfg-metric-order"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.32);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-order-seg [data-token-price-top] {
+    appearance: none;
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 999px;
+    padding: 2px 5px;
+    background: transparent;
+    color: var(--xxbb-muted);
+    font: 600 10.5px/15px var(--xxbb-font);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-order-seg [data-token-price-top]:hover {
+    color: var(--xxbb-ink);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-order-seg [data-token-price-top][aria-pressed="true"] {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.10));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 4px rgba(0, 0, 0, 0.35);
+    color: #FFFFFF;
+  }
+
   aside[data-xxbb-sb] .xxbb-sb-cfg-font-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(114px, 1fr));
@@ -1666,6 +1732,32 @@ aside[data-xxbb-sb] {
     font-weight: 700;
     color: var(--xxbb-up);
     white-space: nowrap;
+  }
+
+  :is(html[data-xxyy-basedbot-token-price-top="true"], aside[data-xxbb-sb][data-xxbb-price-top="true"]) a[data-xxbb-sb-kind="token"] {
+    grid-template-areas:
+      "av top price"
+      "av mc pct";
+  }
+
+  :is(html[data-xxyy-basedbot-token-price-top="true"], aside[data-xxbb-sb][data-xxbb-price-top="true"]) a[data-xxbb-sb-kind="token"][data-has-value="true"],
+  :is(html[data-xxyy-basedbot-token-price-top="true"], aside[data-xxbb-sb][data-xxbb-price-top="true"]) a[data-xxbb-sb-kind="token"]:has(> .xxbb-sb-tok-val:not(:empty)) {
+    grid-template-areas:
+      "av top price"
+      "av mc pct"
+      "av val val";
+  }
+
+  :is(html[data-xxyy-basedbot-token-price-top="true"], aside[data-xxbb-sb][data-xxbb-price-top="true"]) a[data-xxbb-sb-kind="token"]:not(:has(.xxbb-sb-tok-price:not([hidden]):not(:empty))) > .xxbb-sb-tok-pct {
+    grid-row: 1 / 3;
+    grid-column: 3;
+    align-self: center;
+  }
+
+  :is(html[data-xxyy-basedbot-token-price-top="true"], aside[data-xxbb-sb][data-xxbb-price-top="true"]) a[data-xxbb-sb-kind="token"]:has(> .xxbb-sb-tok-pct:empty) .xxbb-sb-tok-price {
+    grid-row: 1 / 3;
+    grid-column: 3;
+    align-self: center;
   }
 
   /* Monitor Token-Based Aggregation Card + Participating Wallets */
@@ -2552,5 +2644,11 @@ aside[data-xxbb-sb] {
     aside[data-xxbb-sb] .xxbb-sb-tw-body {
       -webkit-line-clamp: 6;
     }
+  }
+
+  html[data-xxyy-basedbot-view-zoom-sidebar="on"] [data-xxbb-sb-dock] {
+    zoom: var(--xx-view-ui-zoom, 1);
+    align-self: stretch;
+    height: 100%;
   }
 }

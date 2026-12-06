@@ -478,4 +478,12 @@
     color: var(--xxav-muted, #64748b);
     opacity: 0.72;
   }
+
+  html[data-xxyy-ave-view-zoom-dashboard="on"] :is(.ave-table-on-page, [data-xxav-dashboard="true"]) {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
+
+  html[data-xxyy-ave-view-zoom-panels="on"] :is(main div.w-360px, [data-xxav-trade-pane="true"]) {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
 }

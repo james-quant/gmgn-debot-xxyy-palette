@@ -105,6 +105,152 @@
   }
 
   const MIN_BAR_SPACING = 0.02;
+  const BASE_ZOOM_BAR_SPACING = 6;
+  const computeTargetBarSpacing = vz => Math.max(MIN_BAR_SPACING, Math.round((BASE_ZOOM_BAR_SPACING / vz) * 1000) / 1000);
+  const computeAxisFontSize = vz => {
+    if (vz <= 1) return 14;
+    const uiZoom = 1 - 0.40 * (Math.log(vz) / Math.log(20));
+    return Math.max(10, Math.round(14 - (1 - uiZoom) * 10));
+  };
+
+  function restoreAxisFont(s) {
+    try { s?.axisFontUndo?.(); } catch {}
+    if (s) {
+      s.axisFontUndo = null;
+      s.axisFontTarget = null;
+    }
+  }
+
+  function clearViewZoomTimer(s) {
+    if (s?.viewZoomRefitTimer) {
+      clearTimeout(s.viewZoomRefitTimer);
+      s.viewZoomRefitTimer = 0;
+    }
+  }
+
+  function restoreViewZoomSpacing(s) {
+    try {
+      const st = s?.viewZoomState;
+      if (!st) return;
+      const t = s.api?.getTimeScale?.();
+      const cur = t?.barSpacing?.();
+      if (
+        t
+        && typeof t.setBarSpacing === 'function'
+        && Number.isFinite(st.origSpacing)
+        && Number.isFinite(cur)
+        && Math.abs(cur - st.applied) < 0.08
+      ) {
+        t.setBarSpacing(st.origSpacing);
+      }
+    } catch {}
+    if (s) s.viewZoomState = null;
+  }
+
+  function applyViewZoom(s) {
+    try {
+      const wantZoom = wantChartZoom();
+      const vz = getViewZoom();
+      if (!wantZoom) {
+        clearViewZoomTimer(s);
+        restoreAxisFont(s);
+        restoreViewZoomSpacing(s);
+        return;
+      }
+
+      const targetFont = computeAxisFontSize(vz);
+      if ((wantPalette() || wantZoom) && s.axisFontTarget !== targetFont) {
+        restoreAxisFont(s);
+        const readFont = k => k.split('.').reduce((o, n) => o?.[n], s.api?.properties?.())?.value?.();
+        s.axisFontUndo = roundTrip(s.api, readFont, { 'scalesProperties.fontSize': targetFont });
+        s.axisFontTarget = targetFont;
+      }
+
+      const t = s.api?.getTimeScale?.();
+      if (!t || typeof t.setBarSpacing !== 'function') return;
+      if (typeof t.width === 'function' && !(t.width() > 0)) return;
+      const sym = s.api?.symbol?.() || '';
+      if (s.viewZoomState && sym !== s.viewZoomState.sym) clearViewZoomTimer(s);
+      const barsObj = s.frame?.contentWindow?.chartWidget?.model?.()?.mainSeries?.()?.bars?.();
+      if (typeof barsObj?.size === 'function' && !(barsObj.size() > 0)) return;
+
+      const target = computeTargetBarSpacing(vz);
+      const prev = s.viewZoomState;
+      const zoomChanged = !prev || vz !== prev.zoom;
+      const symChanged = !prev || sym !== prev.sym;
+      if (zoomChanged || symChanged) {
+        clearViewZoomTimer(s);
+        const origSpacing = Number.isFinite(prev?.origSpacing) ? prev.origSpacing : t.barSpacing?.();
+        t.setBarSpacing(target);
+        const applied = t.barSpacing?.();
+        s.viewZoomState = { zoom: vz, sym, applied, origSpacing, refitPending: true };
+      }
+
+      if (!s.viewZoomRefitTimer && s.viewZoomState?.refitPending) {
+        s.viewZoomRefitTimer = setTimeout(() => {
+          s.viewZoomRefitTimer = 0;
+          if (sessions.get(s.frame) !== s) return;
+          if (!wantChartZoom() || getViewZoom() !== vz) return;
+          const curSym = s.api?.symbol?.() || '';
+          if (curSym !== sym) return;
+          const curT = s.api?.getTimeScale?.();
+          const cur = curT?.barSpacing?.();
+          if (Number.isFinite(cur) && Math.abs(cur - 6) < 0.25 && Math.abs(cur - target) > 0.25) {
+            unlockMinBarSpacing(s);
+            curT.setBarSpacing(target);
+            if (s.viewZoomState) {
+              s.viewZoomState.applied = curT.barSpacing?.();
+              s.viewZoomState.refitPending = false;
+            }
+          } else if (s.viewZoomState) {
+            s.viewZoomState.refitPending = false;
+          }
+        }, 320);
+      }
+    } catch {}
+  }
+
+  function attachPinchHandler(s) {
+    try {
+      if (!s?.doc?.addEventListener) return;
+      if (s.pinchDoc === s.doc && s.pinchStop) return;
+      s.pinchStop?.();
+      const doc = s.doc;
+      const onWheel = e => {
+        if (!e.ctrlKey || e.shiftKey || e.altKey || !Number.isFinite(e.deltaY) || e.deltaY === 0) return;
+        const cw = s.frame?.contentWindow;
+        const ts = getInternalTimeScale(s);
+        const innerModel = cw?.chartWidget?.model?.()?.model?.() || cw?.chartWidget?._model || ts?._model || null;
+        if (!innerModel || typeof innerModel.zoomTime !== 'function') return;
+        e.preventDefault();
+        e.stopPropagation();
+        unlockMinBarSpacing(s);
+        const mainDiv = cw?.chartWidget?._mainDiv;
+        const tsWidth = typeof ts?.width === 'function' ? ts.width() : ts?._width;
+        let localX = Number.isFinite(tsWidth) && tsWidth > 0 ? tsWidth / 2 : 0;
+        try {
+          const rect = mainDiv?.getBoundingClientRect?.();
+          if (rect && Number.isFinite(rect.left) && Number.isFinite(e.clientX)) {
+            const lhs = Number.isFinite(cw?.chartWidget?._lhsAxesWidth) ? cw.chartWidget._lhsAxesWidth : 0;
+            const candidate = e.clientX - rect.left - lhs;
+            if (Number.isFinite(candidate)) {
+              localX = Number.isFinite(tsWidth) && tsWidth > 0
+                ? Math.max(0, Math.min(tsWidth, candidate))
+                : Math.max(0, candidate);
+            }
+          }
+        } catch {}
+        const zoomDelta = Math.max(-1.5, Math.min(1.5, -e.deltaY * 0.14));
+        try { innerModel.zoomTime(localX, zoomDelta, true); } catch {}
+      };
+      doc.addEventListener('wheel', onWheel, { passive: false, capture: true });
+      s.pinchDoc = doc;
+      s.pinchStop = () => {
+        try { doc.removeEventListener('wheel', onWheel, { capture: true }); } catch {}
+        if (s.pinchDoc === doc) s.pinchDoc = null;
+      };
+    } catch {}
+  }
 
   function getInternalTimeScale(s) {
     try {
@@ -253,9 +399,18 @@
     } catch {}
   }
 
-  function applyFeatures(s) {
+  function applyFeatures(s, palette = wantPalette()) {
     unlockMinBarSpacing(s);
-    const wantDensity = root.dataset.xxyyAveChartDensity === 'on';
+    attachPinchHandler(s);
+    const wantZoom = wantChartZoom();
+    if (wantZoom && s.densityUndo) {
+      s.densityUndo();
+      s.densityUndo = null;
+      s.densityChecked = false;
+      s.densityReady = false;
+    }
+    applyViewZoom(s);
+    const wantDensity = !wantZoom && root.dataset.xxyyAveChartDensity === 'on';
     if (wantDensity) {
       defaultDensity(s);
     } else {
@@ -266,21 +421,32 @@
       s.densityChecked = false;
       s.densityReady = false;
     }
-    volume(s);
+    if (palette) {
+      volume(s);
+    } else if (s.volumeUndo) {
+      s.volumeUndo();
+      s.volumeUndo = null;
+      s.volumeId = undefined;
+    }
   }
 
   function drop(frame) {
     const s = sessions.get(frame);
     if (!s) return;
+    clearViewZoomTimer(s);
+    s.pinchStop?.();
+    s.pinchStop = null;
     const reset = restoreView(s);
+    restoreViewZoomSpacing(s);
     if (s.densityUndo) {
       s.densityUndo();
       reset.then(s.densityUndo);
     }
     restoreMinBarSpacing(s);
+    restoreAxisFont(s);
     s.volumeUndo?.();
-    s.undo();
-    s.style.remove();
+    s.undo?.();
+    s.style?.remove?.();
     frame.removeAttribute('data-xxav-chart');
     frame.removeAttribute('data-xxav-preset-active');
     sessions.delete(frame);
@@ -289,7 +455,13 @@
   let timer = 0;
   let lastPresetToken = root.dataset.xxyyAveTriggerPreset || '';
   const forced = typeof matchMedia === 'function' ? matchMedia('(forced-colors: active)') : { matches: false };
-  const isEnabled = () => root.dataset.xxyyAveChart === 'xxyy' && !forced.matches;
+  const wantPalette = () => root.dataset.xxyyAveChart === 'xxyy' && !forced.matches;
+  const getViewZoom = () => {
+    const n = Number(root.dataset.xxyyAveViewZoom);
+    return Number.isFinite(n) && n > 1 ? Math.min(20, Math.max(1, n)) : 1;
+  };
+  const wantChartZoom = () => !forced.matches && root.dataset.xxyyAveViewZoomChart === 'on' && getViewZoom() > 1;
+  const isEnabled = () => wantPalette() || wantChartZoom();
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
 
   function stopTimer() {
@@ -359,6 +531,7 @@
       }, 1800);
     }
 
+    const palette = wantPalette();
     for (const f of document.querySelectorAll(selector)) {
       try {
         const rawSrc = f.getAttribute('src') || '';
@@ -372,42 +545,68 @@
 
         const prev = sessions.get(f);
         if (prev?.doc === doc) {
-          if (prev.api !== api) {
+          const apiChanged = prev.api !== api;
+          if (apiChanged) {
+            clearViewZoomTimer(prev);
+            prev.viewZoomState = null;
+            prev.axisFontUndo = null;
+            prev.axisFontTarget = null;
             prev.api = api;
-            prev.undo = applyChartOverrides(api, series);
             prev.volumeId = undefined;
             prev.volumeUndo = null;
             prev.densityChecked = false;
             prev.densityReady = false;
             prev.densityUndo = null;
           }
-          if (!prev.style) {
-            const style = doc.createElement('style');
-            style.dataset.xxavChartChrome = '';
-            style.textContent = frameCSS;
-            doc.head.append(style);
-            prev.style = style;
-          } else if (prev.style.isConnected === false) {
-            doc.head.append(prev.style);
+          if (palette) {
+            if (apiChanged || !prev.paletteOn) {
+              if (!apiChanged) restoreAxisFont(prev);
+              prev.undo = applyChartOverrides(api, series);
+              prev.paletteOn = true;
+            }
+            if (!prev.style) {
+              const style = doc.createElement('style');
+              style.dataset.xxavChartChrome = '';
+              style.textContent = frameCSS;
+              doc.head.append(style);
+              prev.style = style;
+            } else if (prev.style.isConnected === false) {
+              doc.head.append(prev.style);
+            }
+            if (f.getAttribute('data-xxav-chart') !== 'xxyy') {
+              f.setAttribute('data-xxav-chart', 'xxyy');
+            }
+          } else if (prev.paletteOn) {
+            restoreAxisFont(prev);
+            prev.volumeUndo?.();
+            prev.volumeUndo = null;
+            prev.volumeId = undefined;
+            prev.undo?.();
+            prev.undo = null;
+            prev.style?.remove?.();
+            prev.style = null;
+            f.removeAttribute('data-xxav-chart');
+            prev.paletteOn = false;
           }
-          if (f.getAttribute('data-xxav-chart') !== 'xxyy') {
-            f.setAttribute('data-xxav-chart', 'xxyy');
-          }
-          applyFeatures(prev);
+          applyFeatures(prev, palette);
           continue;
         }
         drop(f);
 
-        const undo = applyChartOverrides(api, series);
-        const style = doc.createElement('style');
-        style.dataset.xxavChartChrome = '';
-        style.textContent = frameCSS;
-        doc.head.append(style);
+        let undo = null;
+        let style = null;
+        if (palette) {
+          undo = applyChartOverrides(api, series);
+          style = doc.createElement('style');
+          style.dataset.xxavChartChrome = '';
+          style.textContent = frameCSS;
+          doc.head.append(style);
+        }
 
-        const s = { api, doc, style, undo, frame: f };
+        const s = { api, doc, style, undo, paletteOn: palette, frame: f };
         sessions.set(f, s);
-        applyFeatures(s);
-        f.setAttribute('data-xxav-chart', 'xxyy');
+        applyFeatures(s, palette);
+        if (palette) f.setAttribute('data-xxav-chart', 'xxyy');
       } catch {}
     }
 
@@ -562,7 +761,7 @@
   window.addEventListener('xxav:spa-nav', onSpaNavEvent);
   new MutationObserver(handleRootMutation).observe(root, {
     attributes: true,
-    attributeFilter: ['data-xxyy-ave-chart', 'data-xxyy-ave-chart-density', 'data-xxyy-ave-trigger-preset', 'data-xxav-spa-nav', 'class']
+    attributeFilter: ['data-xxyy-ave-chart', 'data-xxyy-ave-view-zoom', 'data-xxyy-ave-view-zoom-chart', 'data-xxyy-ave-chart-density', 'data-xxyy-ave-trigger-preset', 'data-xxav-spa-nav', 'class']
   });
   document.addEventListener?.('visibilitychange', () => {
     if (isHidden()) stopTimer();

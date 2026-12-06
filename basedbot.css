@@ -474,4 +474,12 @@
     color: var(--xxbb-muted, #64748b);
     opacity: 0.72;
   }
+
+  html[data-xxyy-basedbot-view-zoom-dashboard="on"] [data-xxbb-dashboard="true"] {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
+
+  html[data-xxyy-basedbot-view-zoom-panels="on"] [data-xxbb-trade-pane="true"] {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
 }

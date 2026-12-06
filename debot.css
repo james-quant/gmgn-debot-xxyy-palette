@@ -475,4 +475,12 @@
     font-size: 11px;
     color: var(--xx-muted, #8D8F9E);
   }
+
+  html[data-xxyy-debot-view-zoom-dashboard="on"] [data-xxdb-dashboard] {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
+
+  html[data-xxyy-debot-view-zoom-panels="on"] :is([data-xxdb-trade-pane], [data-xxdb-token-bar="true"]) {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
 }

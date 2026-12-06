@@ -5880,6 +5880,35 @@
     }
   }
 
+  function syncAsidePriceTop(aside, priceTop) {
+    if (!aside?.dataset) return;
+    if (priceTop) aside.dataset.xxsbPriceTop = 'true';
+    else delete aside.dataset.xxsbPriceTop;
+  }
+
+  function syncRootPriceTopAttr(priceTop) {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    if (!root) return;
+    if (priceTop) root.setAttribute?.('data-xxyy-token-price-top', 'true');
+    else root.removeAttribute?.('data-xxyy-token-price-top');
+  }
+
+  function applyTokenPriceTopChoice(next) {
+    const priceTop = Boolean(next);
+    currentOpts = { ...currentOpts, tokenPriceTop: priceTop };
+    syncRootPriceTopAttr(priceTop);
+    for (const v of colViews.values()) {
+      syncAsidePriceTop(v.aside, priceTop);
+      if (v.cfgOrderRefs) {
+        v.cfgOrderRefs.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
+        v.cfgOrderRefs.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
+      }
+    }
+    const prefs = globalThis.xxPrefs;
+    if (typeof prefs?.setTokenPriceTop === 'function') prefs.setTokenPriceTop(priceTop);
+    else prefs?.opt?.('tokenPriceTop', priceTop);
+  }
+
   function applyColFontPreference(colId, feed, field, rawPx) {
     if (!Object.hasOwn(FONT_FIELDS, feed)) return;
     const resetFeed = field === null;
@@ -7651,7 +7680,7 @@
     const view = {
       id: col.id, aside, headTop, colLabel, tabsRow, tabsWrap, trToggleBtn, actionsWrap, chainBtn, chainMenu, chainMenuSig: '',
       cfgBtn, addBtn, refreshBtn, openLink,
-      collapseBtn, closeBtn, expandBtn, configBox, cfgWpx: null, cfgBgRefs: null, xbar, xbarStat: null, trbar, trRefs: null, trLang: null,
+      collapseBtn, closeBtn, expandBtn, configBox, cfgWpx: null, cfgBgRefs: null, cfgOrderRefs: null, xbar, xbarStat: null, trbar, trRefs: null, trLang: null,
       sortbar, sortRefs: null, sortLang: null,
       body, list, newPill, resizer, isResizing: false, _pendingRender: null,
       lastSig: '', lastFilterSig: '', streamScope: '', renderPrefs: '', unreadCount: 0
@@ -7664,7 +7693,11 @@
       e.preventDefault?.();
       e.stopPropagation?.();
       const startX = e.clientX ?? 0;
-      const rectW = typeof aside.getBoundingClientRect === 'function' ? aside.getBoundingClientRect()?.width : 0;
+      const rawZoom = typeof getComputedStyle === 'function'
+        ? Number.parseFloat(getComputedStyle(dock || aside)?.zoom || '1')
+        : 1;
+      const zoomScale = (Number.isFinite(rawZoom) && rawZoom > 0.25 && rawZoom < 4) ? rawZoom : 1;
+      const rectW = typeof aside.getBoundingClientRect === 'function' ? (aside.getBoundingClientRect()?.width || 0) / zoomScale : 0;
       const startW = clampColWidth(curCol?.width || rectW || 288);
       let liveW = startW;
       let finished = false;
@@ -7675,7 +7708,7 @@
 
       const onMove = ev => {
         if (finished) return;
-        const dx = (ev?.clientX ?? startX) - startX;
+        const dx = ((ev?.clientX ?? startX) - startX) / zoomScale;
         liveW = clampColWidth(startW + dx);
         aside.style.setProperty('--xxsb-w', liveW + 'px');
         aside.style.setProperty('--xxsb-fs-scale', String(fontScaleForWidth(liveW)));
@@ -7686,7 +7719,7 @@
         if (finished) return;
         finished = true;
         if (ev && ev.clientX !== undefined) {
-          liveW = clampColWidth(startW + (ev.clientX - startX));
+          liveW = clampColWidth(startW + ((ev.clientX - startX) / zoomScale));
         }
         view.isResizing = false;
         aside.removeAttribute('data-xxsb-resizing');
@@ -7975,6 +8008,9 @@
     const collapsed = Boolean(col.collapsed);
     const widthPx = clampColWidth(col.width);
     const bgHex = cleanColBg(col.bg);
+    const priceTop = Boolean(currentOpts?.tokenPriceTop);
+    syncAsidePriceTop(view.aside, priceTop);
+    syncRootPriceTopAttr(priceTop);
     view.aside.dataset.xxsbCollapsed = String(collapsed);
     if (!view.isResizing) {
       view.aside.style.setProperty('--xxsb-w', widthPx + 'px');
@@ -8248,7 +8284,39 @@
         view.cfgFontSig = '';
         view.cfgFontRefs = null;
 
-        view.configBox.append(titleRow, checks, bgRow, fontBox, widthRow);
+        const orderRow = document.createElement('div');
+        orderRow.className = 'sb-cfg-order';
+        const orderLbl = document.createElement('span');
+        orderLbl.className = 'sb-cfg-orderlbl';
+        orderLbl.textContent = zh ? '涨跌 / 价格位置：' : 'Metric order:';
+        const orderSeg = document.createElement('div');
+        orderSeg.className = 'sb-cfg-order-seg';
+        orderSeg.setAttribute('data-xxsb-part', 'cfg-metric-order');
+        orderSeg.dataset.xxsbPart = 'cfg-metric-order';
+        orderSeg.setAttribute('role', 'group');
+        orderSeg.setAttribute('aria-label', zh ? '代币涨跌与价格显示顺序' : 'Token change and price order');
+        const mkOrderBtn = (val, text) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'sb-cfg-order-btn';
+          b.setAttribute('data-token-price-top', String(val));
+          b.dataset.tokenPriceTop = String(val);
+          b.textContent = text;
+          b.setAttribute('aria-pressed', String(Boolean(currentOpts?.tokenPriceTop) === val));
+          b.addEventListener('click', e => {
+            if (e?.isTrusted === false) return;
+            e?.stopPropagation?.();
+            applyTokenPriceTopChoice(val);
+          });
+          return b;
+        };
+        const pctTopBtn = mkOrderBtn(false, zh ? '涨幅在上' : 'Change top');
+        const priceTopBtn = mkOrderBtn(true, zh ? '价格在上' : 'Price top');
+        orderSeg.append(pctTopBtn, priceTopBtn);
+        orderRow.append(orderLbl, orderSeg);
+        view.cfgOrderRefs = { pctTopBtn, priceTopBtn };
+
+        view.configBox.append(titleRow, checks, bgRow, fontBox, orderRow, widthRow);
       }
       if (view.cfgBgRefs) {
         for (const sb of view.cfgBgRefs.swatchBtns) {
@@ -8262,6 +8330,10 @@
         }
         view.cfgBgRefs.bgHexLbl.textContent = bgHex ? bgHex.toUpperCase() : (zh ? '默认' : 'Default');
         view.cfgBgRefs.bgResetBtn.disabled = !bgHex;
+      }
+      if (view.cfgOrderRefs) {
+        view.cfgOrderRefs.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
+        view.cfgOrderRefs.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
       }
       syncCfgFontSection(view, col, zh);
     }

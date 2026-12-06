@@ -13,25 +13,25 @@
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', wallet: 'xxyy', sidebar: 'xxyy' },
-      opts: { ...xxPrefs.defaults }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxPrefs.defaults }
     },
     debot: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxDebotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxDebotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     },
     basedbot: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     },
     ave: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxAvePrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxAvePrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     }
   };
 
@@ -265,6 +265,16 @@
     { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (默认 12/11/10px)', tipEn: 'Preset A (Default 12/11/10px)' },
     { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (放大 13/12/11px)', tipEn: 'Preset B (Large 13/12/11px)' }
   ]);
+  const VIEW_ZOOM_MIN = 1;
+  const VIEW_ZOOM_MAX = 20;
+  const VIEW_ZOOM_DEFAULT = 1;
+  const VIEW_ZOOM_PRESETS = Object.freeze([1, 2, 3, 5, 10, 20]);
+  const VIEW_ZOOM_SCOPE_KEYS = Object.freeze(['chart', 'dashboard', 'panels', 'sidebar']);
+  const DEFAULT_VIEW_ZOOM_SCOPES = Object.freeze({ chart: true, dashboard: true, panels: false, sidebar: false });
+  const VIEW_ZOOM_SCOPE_LABELS = Object.freeze({
+    zh: { chart: 'K 线图', dashboard: '成交/活动看板', panels: '信息与交易区', sidebar: '侧边监控分栏' },
+    en: { chart: 'K-line chart', dashboard: 'Trades & tabs', panels: 'Info & trade pane', sidebar: 'Sidebars' }
+  });
 
   let groups = {};
   let chipBtns = {};
@@ -277,6 +287,99 @@
   let colBgRows = [];
   let colFontPresetsEl = null;
   let colFontPresetRows = [];
+  let tokenOrderEl = null;
+  let tokenOrderLabelEl = null;
+  let tokenOrderCtrlEl = null;
+  let tokenOrderBtns = {};
+  let viewZoomEl = null;
+  let viewZoomTitleEl = null;
+  let viewZoomValEl = null;
+  let viewZoomResetEl = null;
+  let viewZoomRangeEl = null;
+  let viewZoomPresetsEl = null;
+  let viewZoomPresetBtns = {};
+  let viewZoomScopesEl = null;
+  let viewZoomScopeLabels = {};
+  let viewZoomScopeInputs = {};
+
+  function localCleanViewZoom(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return VIEW_ZOOM_DEFAULT;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return VIEW_ZOOM_DEFAULT;
+    return Math.round(Math.min(VIEW_ZOOM_MAX, Math.max(VIEW_ZOOM_MIN, n)) * 10) / 10;
+  }
+
+  function localCleanViewZoomScopes(raw) {
+    const out = {};
+    for (const k of VIEW_ZOOM_SCOPE_KEYS) {
+      out[k] = typeof raw?.[k] === 'boolean' ? raw[k] : DEFAULT_VIEW_ZOOM_SCOPES[k];
+    }
+    return out;
+  }
+
+  function localComputeUiZoom(rawZoom) {
+    const z = localCleanViewZoom(rawZoom);
+    if (z <= 1) return 1;
+    return Math.round((1 - 0.40 * (Math.log(z) / Math.log(20))) * 1000) / 1000;
+  }
+
+  function resolveCleanViewZoom(site, raw) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    return typeof prefs?.cleanViewZoom === 'function' ? prefs.cleanViewZoom(raw) : localCleanViewZoom(raw);
+  }
+
+  function resolveCleanViewZoomScopes(site, raw) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    return typeof prefs?.cleanViewZoomScopes === 'function' ? prefs.cleanViewZoomScopes(raw) : localCleanViewZoomScopes(raw);
+  }
+
+  function resolveComputeUiZoom(site, rawZoom) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    return typeof prefs?.computeUiZoom === 'function' ? prefs.computeUiZoom(rawZoom) : localComputeUiZoom(rawZoom);
+  }
+
+  function formatViewZoomVal(site, vz, zh) {
+    const z = resolveCleanViewZoom(site, vz);
+    const zText = z.toFixed(1) + 'x';
+    if (z <= 1) return zText + (zh ? ' · 原生' : ' · Native');
+    const pct = Math.round(resolveComputeUiZoom(site, z) * 100);
+    return zText + (zh ? ` · 列表 ${pct}%` : ` · UI ${pct}%`);
+  }
+
+  function commitViewZoom(site, rawZoom) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    const vz = resolveCleanViewZoom(site, rawZoom);
+    if (states[site]) {
+      states[site].opts = { ...(states[site].opts || {}), viewZoom: vz };
+    }
+    if (!prefs) return;
+    if (typeof prefs.setViewZoom === 'function') return prefs.setViewZoom(vz);
+    if (typeof prefs.opt === 'function') return prefs.opt('viewZoom', vz);
+  }
+
+  function commitViewZoomScope(site, scopeKey, enabled) {
+    if (!VIEW_ZOOM_SCOPE_KEYS.includes(scopeKey)) return;
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    const curScopes = resolveCleanViewZoomScopes(site, states[site]?.opts?.viewZoomScopes);
+    const nextScopes = { ...curScopes, [scopeKey]: Boolean(enabled) };
+    if (states[site]) {
+      states[site].opts = { ...(states[site].opts || {}), viewZoomScopes: nextScopes };
+    }
+    if (!prefs) return;
+    if (typeof prefs.setViewZoomScope === 'function') return prefs.setViewZoomScope(scopeKey, Boolean(enabled));
+    if (typeof prefs.setViewZoomScopes === 'function') return prefs.setViewZoomScopes(nextScopes);
+  }
+
+  function commitTokenPriceTop(site, rawVal) {
+    const val = Boolean(rawVal);
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    if (states[site]) {
+      states[site].opts = { ...(states[site].opts || {}), tokenPriceTop: val };
+    }
+    if (!prefs) return;
+    if (typeof prefs.setTokenPriceTop === 'function') return prefs.setTokenPriceTop(val);
+    if (typeof prefs.opt === 'function') return prefs.opt('tokenPriceTop', val);
+  }
 
   function cleanColBg(raw) {
     if (typeof raw !== 'string') return '';
@@ -463,6 +566,20 @@
     colBgRows = [];
     colFontPresetsEl = null;
     colFontPresetRows = [];
+    tokenOrderEl = null;
+    tokenOrderLabelEl = null;
+    tokenOrderCtrlEl = null;
+    tokenOrderBtns = {};
+    viewZoomEl = null;
+    viewZoomTitleEl = null;
+    viewZoomValEl = null;
+    viewZoomResetEl = null;
+    viewZoomRangeEl = null;
+    viewZoomPresetsEl = null;
+    viewZoomPresetBtns = {};
+    viewZoomScopesEl = null;
+    viewZoomScopeLabels = {};
+    viewZoomScopeInputs = {};
     if (!prefs) return;
 
     for (const key of prefs.parts) {
@@ -532,11 +649,137 @@
         colFontPresetsEl.dataset.part = 'col-font-presets';
         colFontPresetsEl.setAttribute('data-part', 'col-font-presets');
         block.append(colFontPresetsEl);
+
+        tokenOrderEl = document.createElement('div');
+        tokenOrderEl.className = 'token-order';
+        tokenOrderEl.dataset.part = 'token-metric-order';
+        tokenOrderEl.setAttribute('data-part', 'token-metric-order');
+        tokenOrderLabelEl = document.createElement('span');
+        tokenOrderLabelEl.className = 'token-order-label';
+        tokenOrderCtrlEl = document.createElement('div');
+        tokenOrderCtrlEl.className = 'token-order-ctrl';
+        tokenOrderCtrlEl.setAttribute('role', 'group');
+        for (const val of [false, true]) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'token-order-btn';
+          btn.dataset.tokenPriceTop = String(val);
+          btn.setAttribute('data-token-price-top', String(val));
+          btn.setAttribute('aria-pressed', 'false');
+          bindEv(btn, 'click', () => {
+            if (tokenOrderEl?.dataset?.disabled === 'true') return;
+            applyTokenOrderVisuals(val, false);
+            return commitTokenPriceTop(site, val);
+          });
+          tokenOrderCtrlEl.append(btn);
+          tokenOrderBtns[String(val)] = btn;
+        }
+        tokenOrderEl.append(tokenOrderLabelEl, tokenOrderCtrlEl);
+        block.append(tokenOrderEl);
       }
 
       container.append(block);
       groups[key] = [label, group];
     }
+
+    viewZoomEl = document.createElement('div');
+    viewZoomEl.className = 'panel-block view-zoom-block';
+    viewZoomEl.dataset.part = 'view-zoom';
+    viewZoomEl.setAttribute('data-part', 'view-zoom');
+
+    const vzHead = document.createElement('div');
+    vzHead.className = 'view-zoom-head';
+    viewZoomTitleEl = document.createElement('span');
+    viewZoomTitleEl.className = 'view-zoom-title';
+    const vzMeta = document.createElement('div');
+    vzMeta.className = 'view-zoom-meta';
+    viewZoomValEl = document.createElement('span');
+    viewZoomValEl.className = 'view-zoom-val';
+    viewZoomValEl.dataset.viewZoomVal = 'true';
+    viewZoomValEl.setAttribute('data-view-zoom-val', 'true');
+    viewZoomResetEl = document.createElement('button');
+    viewZoomResetEl.type = 'button';
+    viewZoomResetEl.className = 'view-zoom-reset';
+    viewZoomResetEl.dataset.viewZoomReset = 'true';
+    viewZoomResetEl.setAttribute('data-view-zoom-reset', 'true');
+    viewZoomResetEl.textContent = '↺';
+    vzMeta.append(viewZoomValEl, viewZoomResetEl);
+    vzHead.append(viewZoomTitleEl, vzMeta);
+
+    viewZoomRangeEl = document.createElement('input');
+    viewZoomRangeEl.type = 'range';
+    viewZoomRangeEl.className = 'view-zoom-range';
+    viewZoomRangeEl.min = String(VIEW_ZOOM_MIN);
+    viewZoomRangeEl.max = String(VIEW_ZOOM_MAX);
+    viewZoomRangeEl.step = '0.5';
+    viewZoomRangeEl.setAttribute('min', String(VIEW_ZOOM_MIN));
+    viewZoomRangeEl.setAttribute('max', String(VIEW_ZOOM_MAX));
+    viewZoomRangeEl.setAttribute('step', '0.5');
+    viewZoomRangeEl.dataset.viewZoomRange = 'true';
+    viewZoomRangeEl.setAttribute('data-view-zoom-range', 'true');
+
+    const syncZoomFromRange = () => {
+      const vz = resolveCleanViewZoom(site, viewZoomRangeEl.value);
+      applyViewZoomVisuals(site, vz, lang === 'zh', viewZoomRangeEl);
+      return commitViewZoom(site, vz);
+    };
+    bindEv(viewZoomRangeEl, 'input', syncZoomFromRange);
+    bindEv(viewZoomRangeEl, 'change', syncZoomFromRange);
+    bindEv(viewZoomRangeEl, 'dblclick', () => {
+      viewZoomRangeEl.value = String(VIEW_ZOOM_DEFAULT);
+      applyViewZoomVisuals(site, VIEW_ZOOM_DEFAULT, lang === 'zh');
+      return commitViewZoom(site, VIEW_ZOOM_DEFAULT);
+    });
+    bindEv(viewZoomResetEl, 'click', () => {
+      viewZoomRangeEl.value = String(VIEW_ZOOM_DEFAULT);
+      applyViewZoomVisuals(site, VIEW_ZOOM_DEFAULT, lang === 'zh');
+      return commitViewZoom(site, VIEW_ZOOM_DEFAULT);
+    });
+
+    viewZoomPresetsEl = document.createElement('div');
+    viewZoomPresetsEl.className = 'view-zoom-presets';
+    viewZoomPresetsEl.dataset.part = 'view-zoom-presets';
+    viewZoomPresetsEl.setAttribute('data-part', 'view-zoom-presets');
+    viewZoomPresetsEl.setAttribute('role', 'group');
+    for (const presetVal of VIEW_ZOOM_PRESETS) {
+      const pb = document.createElement('button');
+      pb.type = 'button';
+      pb.className = 'view-zoom-preset';
+      pb.dataset.viewZoomPreset = String(presetVal);
+      pb.setAttribute('data-view-zoom-preset', String(presetVal));
+      pb.setAttribute('aria-pressed', 'false');
+      pb.textContent = `${presetVal}x`;
+      bindEv(pb, 'click', () => {
+        viewZoomRangeEl.value = String(presetVal);
+        applyViewZoomVisuals(site, presetVal, lang === 'zh');
+        return commitViewZoom(site, presetVal);
+      });
+      viewZoomPresetsEl.append(pb);
+      viewZoomPresetBtns[presetVal] = pb;
+    }
+
+    viewZoomScopesEl = document.createElement('div');
+    viewZoomScopesEl.className = 'view-zoom-scopes';
+    viewZoomScopesEl.dataset.part = 'view-zoom-scopes';
+    viewZoomScopesEl.setAttribute('data-part', 'view-zoom-scopes');
+    viewZoomScopesEl.setAttribute('role', 'group');
+    for (const sk of VIEW_ZOOM_SCOPE_KEYS) {
+      const lbl = document.createElement('label');
+      lbl.className = 'view-zoom-scope';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.dataset.viewZoomScope = sk;
+      cb.setAttribute('data-view-zoom-scope', sk);
+      bindEv(cb, 'change', () => commitViewZoomScope(site, sk, Boolean(cb.checked)));
+      const txt = document.createElement('span');
+      lbl.append(cb, txt);
+      viewZoomScopesEl.append(lbl);
+      viewZoomScopeInputs[sk] = cb;
+      viewZoomScopeLabels[sk] = txt;
+    }
+
+    viewZoomEl.append(vzHead, viewZoomRangeEl, viewZoomPresetsEl, viewZoomScopesEl);
+    container.append(viewZoomEl);
 
     if (site === 'debot' || site === 'basedbot' || site === 'ave') {
       const navBlock = document.createElement('div');
@@ -645,6 +888,8 @@
     renderColWidths(activeSite, st, zh);
     renderColBgs(activeSite, st, zh);
     renderColFontPresets(activeSite, st, zh);
+    renderTokenMetricOrder(activeSite, st, zh);
+    renderViewZoom(activeSite, st, zh);
 
     $('modules').setAttribute('aria-label', zh ? '分板块外观' : 'Panel appearance');
     $('detail').textContent = st.mode === 'mixed'
@@ -1020,6 +1265,85 @@
     }
   }
 
+  function applyTokenOrderVisuals(priceTop, disabled) {
+    if (tokenOrderEl) {
+      tokenOrderEl.dataset.disabled = String(disabled);
+      tokenOrderEl.setAttribute('data-disabled', String(disabled));
+    }
+    for (const val of [false, true]) {
+      const btn = tokenOrderBtns[String(val)];
+      if (!btn) continue;
+      btn.setAttribute('aria-pressed', String(Boolean(priceTop) === val));
+      btn.disabled = disabled;
+    }
+  }
+
+  function renderTokenMetricOrder(site, st, zh) {
+    if (!tokenOrderEl) return;
+    const disabled = st.parts.sidebar !== 'xxyy';
+    const priceTop = Boolean(st.opts?.tokenPriceTop);
+    const title = zh ? '代币卡片指标顺序' : 'Token metric order';
+    const changeTopText = zh ? '涨幅在上 / 价格在下' : 'Change top / Price bottom';
+    const priceTopText = zh ? '价格在上 / 涨幅在下' : 'Price top / Change bottom';
+
+    if (tokenOrderLabelEl && tokenOrderLabelEl.textContent !== title) tokenOrderLabelEl.textContent = title;
+    tokenOrderCtrlEl?.setAttribute('aria-label', title);
+    const btnFalse = tokenOrderBtns['false'];
+    const btnTrue = tokenOrderBtns['true'];
+    if (btnFalse && btnFalse.textContent !== changeTopText) btnFalse.textContent = changeTopText;
+    if (btnTrue && btnTrue.textContent !== priceTopText) btnTrue.textContent = priceTopText;
+    applyTokenOrderVisuals(priceTop, disabled);
+  }
+
+  function applyViewZoomVisuals(site, vz, zh, sourceEl = null) {
+    const cleanVz = resolveCleanViewZoom(site, vz);
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (viewZoomRangeEl && sourceEl !== viewZoomRangeEl && activeEl !== viewZoomRangeEl) {
+      viewZoomRangeEl.value = String(cleanVz);
+    }
+    if (viewZoomValEl) {
+      const valText = formatViewZoomVal(site, cleanVz, zh);
+      if (viewZoomValEl.textContent !== valText) viewZoomValEl.textContent = valText;
+    }
+    if (viewZoomResetEl) {
+      viewZoomResetEl.disabled = cleanVz <= VIEW_ZOOM_MIN;
+    }
+    for (const presetVal of VIEW_ZOOM_PRESETS) {
+      const pb = viewZoomPresetBtns[presetVal];
+      if (pb) pb.setAttribute('aria-pressed', String(cleanVz === presetVal));
+    }
+  }
+
+  function renderViewZoom(site, st, zh) {
+    if (!viewZoomEl) return;
+    const vz = resolveCleanViewZoom(site, st.opts?.viewZoom);
+    const sc = resolveCleanViewZoomScopes(site, st.opts?.viewZoomScopes);
+    const title = zh ? '视图缩放' : 'View zoom';
+    const resetTip = zh ? '恢复默认 1.0x' : 'Reset to 1.0x';
+    const presetsLabel = zh ? '快捷缩放预设' : 'Zoom presets';
+    const scopesLabel = zh ? '缩放区域' : 'Zoom regions';
+    const scopeDict = VIEW_ZOOM_SCOPE_LABELS[zh ? 'zh' : 'en'];
+
+    if (viewZoomTitleEl && viewZoomTitleEl.textContent !== title) viewZoomTitleEl.textContent = title;
+    viewZoomRangeEl?.setAttribute('aria-label', title);
+    viewZoomResetEl?.setAttribute('title', resetTip);
+    viewZoomResetEl?.setAttribute('aria-label', resetTip);
+    viewZoomPresetsEl?.setAttribute('aria-label', presetsLabel);
+    viewZoomScopesEl?.setAttribute('aria-label', scopesLabel);
+
+    applyViewZoomVisuals(site, vz, zh);
+    for (const sk of VIEW_ZOOM_SCOPE_KEYS) {
+      const cb = viewZoomScopeInputs[sk];
+      const lbl = viewZoomScopeLabels[sk];
+      const text = scopeDict[sk] || sk;
+      if (lbl && lbl.textContent !== text) lbl.textContent = text;
+      if (cb) {
+        cb.checked = Boolean(sc[sk]);
+        cb.setAttribute('aria-label', text);
+      }
+    }
+  }
+
   function selectSite(next) {
     if (!SITES.includes(next)) return;
     activeSite = next;
@@ -1032,7 +1356,7 @@
     if (tab) tab.onclick = () => selectSite(s);
   }
 
-  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.4.4');
+  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.5.0');
   $('language').onclick = () => SITE_CONFIG[activeSite].prefs()?.lang(lang === 'zh' ? 'en' : 'zh');
   $('reset').onclick = () => SITE_CONFIG[activeSite].prefs()?.reset();
   $('xxyy').onclick = () => SITE_CONFIG[activeSite].prefs()?.mode('xxyy');
@@ -1057,14 +1381,14 @@
 
   xxPrefs.watch((mode, language, parts, opts) => {
     lang = language;
-    states.gmgn = { mode, lang: language, parts, opts: opts || { ...xxPrefs.defaults } };
+    states.gmgn = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxPrefs.defaults } };
     render();
   });
 
   if (globalThis.xxDebotPrefs) {
     globalThis.xxDebotPrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.debot = { mode, lang: language, parts, opts: opts || { ...xxDebotPrefs.defaults } };
+      states.debot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxDebotPrefs.defaults } };
       render();
     });
   }
@@ -1072,7 +1396,7 @@
   if (globalThis.xxBasedbotPrefs) {
     globalThis.xxBasedbotPrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.basedbot = { mode, lang: language, parts, opts: opts || { ...xxBasedbotPrefs.defaults } };
+      states.basedbot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxBasedbotPrefs.defaults } };
       render();
     });
   }
@@ -1080,7 +1404,7 @@
   if (globalThis.xxAvePrefs) {
     globalThis.xxAvePrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.ave = { mode, lang: language, parts, opts: opts || { ...xxAvePrefs.defaults } };
+      states.ave = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxAvePrefs.defaults } };
       render();
     });
   }

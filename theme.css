@@ -200,6 +200,12 @@
     }
     .gmgn-table-container .gmgn-table-row:hover > td {background-color:var(--xx-panel);}
   }
+  html[data-xxyy-view-zoom-dashboard="on"] :is([data-xx-dashboard], [data-sentry-component="TokenCenter"] .pi-tabs) {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
+  html[data-xxyy-view-zoom-panels="on"] :is([data-sentry-component="BaseInfoBar"], [data-sentry-component="TokenRight"], [data-sentry-component="TradeBox"]) {
+    zoom: var(--xx-view-ui-zoom, 1);
+  }
 }
 
 html[data-xxyy-mode="xxyy"] [data-sentry-component="RiskBar"][data-xx-risk-moved="true"],

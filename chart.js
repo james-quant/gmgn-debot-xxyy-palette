@@ -297,7 +297,108 @@
   // 21px bodies; plot width ~1808 (about 68.4 slots), not the site's default 6px.
   const screenshotSpacing=t=>{const w=t.width?.();return Math.round((Number.isFinite(w)&&w>0?w/68.4:26.45)*100)/100;};
   const getZh=()=>root.dataset.xxyyLang?root.dataset.xxyyLang==='zh':/^zh/i.test(root.lang||navigator.language||'');
-  const MIN_BAR_SPACING=0.02;
+  const MIN_BAR_SPACING=0.02,BASE_ZOOM_BAR_SPACING=6;
+  const computeTargetBarSpacing=vz=>Math.max(MIN_BAR_SPACING,Math.round((BASE_ZOOM_BAR_SPACING/vz)*1000)/1000);
+  const computeAxisFontSize=vz=>{if(vz<=1)return 14;const uiZoom=1-0.40*(Math.log(vz)/Math.log(20));return Math.max(10,Math.round(14-(1-uiZoom)*10));};
+  function restoreAxisFont(s){try{s?.axisFontUndo?.();}catch{}if(s){s.axisFontUndo=null;s.axisFontTarget=null;}}
+  function clearViewZoomTimer(s){if(s?.viewZoomRefitTimer){clearTimeout(s.viewZoomRefitTimer);s.viewZoomRefitTimer=0;}}
+  function restoreViewZoomSpacing(s){
+    try{
+      const st=s?.viewZoomState;if(!st)return;
+      const t=s.api?.getTimeScale?.(),cur=t?.barSpacing?.();
+      if(t&&typeof t.setBarSpacing==='function'&&Number.isFinite(st.origSpacing)&&Number.isFinite(cur)&&Math.abs(cur-st.applied)<0.08){
+        t.setBarSpacing(st.origSpacing);
+      }
+    }catch{}
+    if(s)s.viewZoomState=null;
+  }
+  function applyViewZoom(s){
+    try{
+      const wantZoom=wantChartZoom(),vz=getViewZoom();
+      if(!wantZoom){
+        clearViewZoomTimer(s);
+        restoreAxisFont(s);
+        restoreViewZoomSpacing(s);
+        return;
+      }
+      const targetFont=computeAxisFontSize(vz);
+      if((wantPalette()||wantZoom)&&s.axisFontTarget!==targetFont){
+        restoreAxisFont(s);
+        const readFont=k=>k.split('.').reduce((o,n)=>o?.[n],s.api?.properties?.())?.value?.();
+        s.axisFontUndo=roundTrip(s.api,readFont,{'scalesProperties.fontSize':targetFont});
+        s.axisFontTarget=targetFont;
+      }
+      const t=s.api?.getTimeScale?.();
+      if(!t||typeof t.setBarSpacing!=='function')return;
+      if(typeof t.width==='function'&&!(t.width()>0))return;
+      const sym=s.api?.symbol?.()||'';
+      if(s.viewZoomState&&sym!==s.viewZoomState.sym)clearViewZoomTimer(s);
+      const barsObj=s.frame?.contentWindow?.chartWidget?.model?.()?.mainSeries?.()?.bars?.();
+      if(typeof barsObj?.size==='function'&&!(barsObj.size()>0))return;
+      const target=computeTargetBarSpacing(vz);
+      const prev=s.viewZoomState;
+      const zoomChanged=!prev||vz!==prev.zoom;
+      const symChanged=!prev||sym!==prev.sym;
+      if(zoomChanged||symChanged){
+        clearViewZoomTimer(s);
+        const origSpacing=Number.isFinite(prev?.origSpacing)?prev.origSpacing:t.barSpacing?.();
+        t.setBarSpacing(target);
+        const applied=t.barSpacing?.();
+        s.viewZoomState={zoom:vz,sym,applied,origSpacing,refitPending:true};
+      }
+      if(!s.viewZoomRefitTimer&&s.viewZoomState?.refitPending){
+        s.viewZoomRefitTimer=setTimeout(()=>{
+          s.viewZoomRefitTimer=0;
+          if(sessions.get(s.frame)!==s)return;
+          if(!wantChartZoom()||getViewZoom()!==vz)return;
+          const curSym=s.api?.symbol?.()||'';
+          if(curSym!==sym)return;
+          const curT=s.api?.getTimeScale?.(),cur=curT?.barSpacing?.();
+          if(Number.isFinite(cur)&&Math.abs(cur-6)<0.25&&Math.abs(cur-target)>0.25){
+            unlockMinBarSpacing(s);
+            curT.setBarSpacing(target);
+            if(s.viewZoomState){s.viewZoomState.applied=curT.barSpacing?.();s.viewZoomState.refitPending=false;}
+          }else if(s.viewZoomState){
+            s.viewZoomState.refitPending=false;
+          }
+        },320);
+      }
+    }catch{}
+  }
+  function attachPinchHandler(s){
+    try{
+      if(!s?.doc?.addEventListener)return;
+      if(s.pinchDoc===s.doc&&s.pinchStop)return;
+      s.pinchStop?.();
+      const doc=s.doc;
+      const onWheel=e=>{
+        if(!e.ctrlKey||e.shiftKey||e.altKey||!Number.isFinite(e.deltaY)||e.deltaY===0)return;
+        const cw=s.frame?.contentWindow,ts=getInternalTimeScale(s);
+        const innerModel=cw?.chartWidget?.model?.()?.model?.()||cw?.chartWidget?._model||ts?._model||null;
+        if(!innerModel||typeof innerModel.zoomTime!=='function')return;
+        e.preventDefault();e.stopPropagation();
+        unlockMinBarSpacing(s);
+        const mainDiv=cw?.chartWidget?._mainDiv;
+        const tsWidth=typeof ts?.width==='function'?ts.width():ts?._width;
+        let localX=Number.isFinite(tsWidth)&&tsWidth>0?tsWidth/2:0;
+        try{
+          const rect=mainDiv?.getBoundingClientRect?.();
+          if(rect&&Number.isFinite(rect.left)&&Number.isFinite(e.clientX)){
+            const lhs=Number.isFinite(cw?.chartWidget?._lhsAxesWidth)?cw.chartWidget._lhsAxesWidth:0;
+            const candidate=e.clientX-rect.left-lhs;
+            if(Number.isFinite(candidate)){
+              localX=Number.isFinite(tsWidth)&&tsWidth>0?Math.max(0,Math.min(tsWidth,candidate)):Math.max(0,candidate);
+            }
+          }
+        }catch{}
+        const zoomDelta=Math.max(-1.5,Math.min(1.5,-e.deltaY*0.14));
+        try{innerModel.zoomTime(localX,zoomDelta,true);}catch{}
+      };
+      doc.addEventListener('wheel',onWheel,{passive:false,capture:true});
+      s.pinchDoc=doc;
+      s.pinchStop=()=>{try{doc.removeEventListener('wheel',onWheel,{capture:true});}catch{}if(s.pinchDoc===doc)s.pinchDoc=null;};
+    }catch{}
+  }
   function getInternalTimeScale(s){
     try{
       const cw=s?.frame?.contentWindow;
@@ -356,7 +457,14 @@
     }catch{}}
   function drop(frame){
     const s=sessions.get(frame);if(!s)return;
-    const reset=restoreView(s);if(s.densityUndo){s.densityUndo();reset.then(s.densityUndo);}restoreMinBarSpacing(s);s.brand?.stop();s.marker?.stop();s.volumeUndo?.();s.undoFont();s.undo();s.style.remove();frame.removeAttribute('data-xx-chart');frame.removeAttribute('data-xx-preset-active');sessions.delete(frame);
+    clearViewZoomTimer(s);
+    s.pinchStop?.();s.pinchStop=null;
+    const reset=restoreView(s);
+    restoreViewZoomSpacing(s);
+    if(s.densityUndo){s.densityUndo();reset.then(s.densityUndo);}
+    restoreMinBarSpacing(s);
+    restoreAxisFont(s);
+    s.brand?.stop();s.marker?.stop();s.volumeUndo?.();s.undoFont?.();s.undo?.();s.style?.remove();frame.removeAttribute('data-xx-chart');frame.removeAttribute('data-xx-preset-active');sessions.delete(frame);
   }
   const vp={'volume.color.0':v=>v.palettes.volumePalette.colors[0].color,'volume.color.1':v=>v.palettes.volumePalette.colors[1].color,'volume.transparency':v=>v.styles.vol.transparency};
   function volume(session){try{
@@ -400,17 +508,22 @@
       location.assign(target);
     }catch{}
   }
-  function applyFeatures(s){
+  function applyFeatures(s,palette=wantPalette()){
     unlockMinBarSpacing(s);
+    attachPinchHandler(s);
+    const wantZoom=wantChartZoom();
+    if(wantZoom&&s.densityUndo){s.densityUndo();s.densityUndo=null;s.densityChecked=false;s.densityReady=false;}
+    applyViewZoom(s);
     const wantMarks=root.dataset.xxyyChartMarks==='on';
-    const wantDensity=root.dataset.xxyyChartDensity==='on';
-    const wantWatermark=root.dataset.xxyyChartWatermark==='on';
+    const wantDensity=!wantZoom&&root.dataset.xxyyChartDensity==='on';
+    const wantWatermark=palette&&root.dataset.xxyyChartWatermark==='on';
     const nextZh=getZh();
     const langChanged=s.zh!==nextZh;
     s.zh=nextZh;
     if(wantDensity)defaultDensity(s);
     else{if(s.densityUndo){s.densityUndo();s.densityUndo=null;}s.densityChecked=false;s.densityReady=false;}
-    volume(s);
+    if(palette)volume(s);
+    else if(s.volumeUndo){s.volumeUndo();s.volumeUndo=null;s.volumeId=undefined;}
     if(wantMarks){markLayer(s);if(langChanged&&s.marker)s.api.getBarsMarksSources?.()[0]?.updateAllViewsAndRepaint?.();}
     else if(s.marker){s.marker.stop();s.marker=null;}
     if(wantWatermark)brandLayer(s);
@@ -592,7 +705,11 @@
   }
   globalThis.xxChartHelpers={syncGmgnFiberMetrics,extractMetricsFromObj};
   function sidebarOn(){return root.dataset?.xxyySidebar==='xxyy';}
-  function on(){return root.dataset?.xxyyChart==='xxyy'&&!(typeof matchMedia==='function'&&matchMedia('(forced-colors: active)').matches);}
+  const forced=typeof matchMedia==='function'?matchMedia('(forced-colors: active)'):{matches:false};
+  const wantPalette=()=>root.dataset?.xxyyChart==='xxyy'&&!forced.matches;
+  const getViewZoom=()=>{const n=Number(root.dataset?.xxyyViewZoom);return Number.isFinite(n)&&n>1?Math.min(20,Math.max(1,n)):1;};
+  const wantChartZoom=()=>!forced.matches&&root.dataset?.xxyyViewZoomChart==='on'&&getViewZoom()>1;
+  const isEnabled=()=>wantPalette()||wantChartZoom();
   function applyChartTheme(api,series,rev){
     const up=rev?'#F33546':'#0A9982',down=rev?'#0A9982':'#F33546';
     const overrides={...base},cp='mainSeriesProperties.candleStyle.';
@@ -602,11 +719,11 @@
   }
   function sync(arg){
     handleSpaNav();
-    const hidden=isHidden(),firstBoot=lastMetricsAt===0;
-    if(!hidden&&(sidebarOn()||on()||firstBoot||(root.dataset?.xxyySyncMetrics&&root.dataset.xxyySyncMetrics!==lastMetricsReq))){
+    const hidden=isHidden(),firstBoot=lastMetricsAt===0,enabled=isEnabled(),palette=wantPalette();
+    if(!hidden&&(sidebarOn()||enabled||firstBoot||(root.dataset?.xxyySyncMetrics&&root.dataset.xxyySyncMetrics!==lastMetricsReq))){
       try{syncGmgnFiberMetrics(firstBoot||arg===true);}catch{}
     }
-    if(!on()){
+    if(!enabled){
       for(const f of [...sessions.keys()])drop(f);
       if(sidebarOn()&&!hidden){if(!timer)timer=setInterval(()=>{if(!isHidden())sync();},1600);}
       else{stopTimer();}
@@ -620,27 +737,53 @@
       const sameOrigin=!rawSrc||rawSrc==='about:blank'||rawSrc.startsWith('blob:')||new URL(rawSrc,location.href).origin===location.origin;
       if(!sameOrigin)continue;
       const doc=f.contentDocument,api=f.contentWindow?.tradingViewApi?.activeChart?.()||f.contentWindow?.tvWidget?.activeChart?.(),series=api?.getSeries?.();
-      if(!doc?.head||!series?.chartStyleProperties||!api?.applyOverrides||!api?.properties)continue;
+      if(!doc?.head||(!series?.chartStyleProperties&&palette)||!api?.applyOverrides||!api?.properties)continue;
       const rev=root.dataset.xxyyColors==='reverse',prev=sessions.get(f);
       if(prev?.doc===doc){
-        if(prev.api!==api||prev.rev!==rev){
-          const apiChanged=prev.api!==api;
-          if(!apiChanged&&prev.rev!==rev){prev.volumeUndo?.();}
-          const applied=applyChartTheme(api,series,rev);
-          prev.api=api;prev.rev=rev;prev.up=applied.up;prev.down=applied.down;prev.undo=applied.undo;
-          prev.volumeId=undefined;prev.volumeUndo=null;
-          if(apiChanged){prev.densityChecked=false;prev.densityReady=false;prev.densityUndo=null;}
+        const apiChanged=prev.api!==api;
+        if(apiChanged){
+          clearViewZoomTimer(prev);prev.viewZoomState=null;
+          prev.axisFontUndo=null;prev.axisFontTarget=null;
+          prev.api=api;prev.volumeId=undefined;prev.volumeUndo=null;
+          prev.densityChecked=false;prev.densityReady=false;prev.densityUndo=null;
         }
-        if(!prev.style?.isConnected){
-          const style=doc.createElement('style');style.dataset.xxChartChrome='';style.textContent=frameCSS;doc.head.append(style);
-          prev.style=style;
+        if(palette){
+          if(apiChanged||!prev.paletteOn||prev.rev!==rev){
+            if(!apiChanged)restoreAxisFont(prev);
+            if(!apiChanged&&prev.paletteOn){prev.volumeUndo?.();prev.volumeUndo=null;prev.volumeId=undefined;prev.undo?.();prev.undo=null;}
+            const applied=applyChartTheme(api,series,rev);
+            prev.rev=rev;prev.up=applied.up;prev.down=applied.down;prev.undo=applied.undo;
+            prev.paletteOn=true;
+          }
+          if(!prev.undoFont)prev.undoFont=chartTypeface(f);
+          if(!prev.style?.isConnected){
+            const style=doc.createElement('style');style.dataset.xxChartChrome='';style.textContent=frameCSS;doc.head.append(style);
+            prev.style=style;
+          }
+          if(f.getAttribute('data-xx-chart')!=='xxyy')f.setAttribute('data-xx-chart','xxyy');
+        }else if(prev.paletteOn){
+          restoreAxisFont(prev);
+          prev.brand?.stop();prev.brand=null;
+          prev.volumeUndo?.();prev.volumeUndo=null;prev.volumeId=undefined;
+          prev.undoFont?.();prev.undoFont=null;
+          prev.undo?.();prev.undo=null;
+          prev.style?.remove();prev.style=null;
+          f.removeAttribute('data-xx-chart');
+          prev.paletteOn=false;prev.rev=rev;
+        }else{
+          prev.rev=rev;
         }
-        if(f.getAttribute('data-xx-chart')!=='xxyy')f.setAttribute('data-xx-chart','xxyy');
-        applyFeatures(prev);continue;
+        applyFeatures(prev,palette);continue;
       }
       drop(f);
-      const undoFont=chartTypeface(f),applied=applyChartTheme(api,series,rev),style=doc.createElement('style');style.dataset.xxChartChrome='';style.textContent=frameCSS;doc.head.append(style);
-      const s={api,doc,rev,up:applied.up,down:applied.down,style,undo:applied.undo,undoFont,frame:f,zh:getZh()};sessions.set(f,s);applyFeatures(s);f.setAttribute('data-xx-chart','xxyy');
+      let undoFont=null,applied=null,style=null;
+      if(palette){
+        undoFont=chartTypeface(f);applied=applyChartTheme(api,series,rev);
+        style=doc.createElement('style');style.dataset.xxChartChrome='';style.textContent=frameCSS;doc.head.append(style);
+      }
+      const s={api,doc,rev,up:applied?.up??null,down:applied?.down??null,style,undo:applied?.undo??null,undoFont,paletteOn:palette,frame:f,zh:getZh()};
+      sessions.set(f,s);applyFeatures(s,palette);
+      if(palette)f.setAttribute('data-xx-chart','xxyy');
     }catch{/* Removed frame or unsupported library build: leave the native chart alone. */}
     const token=root.dataset.xxyyTriggerPreset||'';
     if(token&&token!==lastPresetToken){
@@ -649,7 +792,7 @@
       if(first)togglePreset(first);
     }
   }
-  new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['data-xxyy-chart','data-xxyy-sidebar','data-xxyy-sync-metrics','data-xxyy-chart-marks','data-xxyy-chart-density','data-xxyy-chart-watermark','data-xxyy-colors','data-xxyy-lang','data-xxyy-trigger-preset','data-xxyy-spa-nav','class']});
+  new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['data-xxyy-chart','data-xxyy-view-zoom','data-xxyy-view-zoom-chart','data-xxyy-sidebar','data-xxyy-sync-metrics','data-xxyy-chart-marks','data-xxyy-chart-density','data-xxyy-chart-watermark','data-xxyy-colors','data-xxyy-lang','data-xxyy-trigger-preset','data-xxyy-spa-nav','class']});
   document.addEventListener?.('visibilitychange',()=>{if(isHidden())stopTimer();else sync();});
   window.addEventListener('pagehide',()=>{stopTimer();for(const f of [...sessions.keys()])drop(f);});
   window.addEventListener('pageshow',sync);sync();

@@ -6773,6 +6773,35 @@
     }
   }
 
+  function syncAsidePriceTop(aside, priceTop) {
+    if (!aside?.dataset) return;
+    if (priceTop) aside.dataset.xxdbPriceTop = 'true';
+    else delete aside.dataset.xxdbPriceTop;
+  }
+
+  function syncRootPriceTopAttr(priceTop) {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    if (!root) return;
+    if (priceTop) root.setAttribute?.('data-xxyy-debot-token-price-top', 'true');
+    else root.removeAttribute?.('data-xxyy-debot-token-price-top');
+  }
+
+  function applyTokenPriceTopChoice(next) {
+    const priceTop = Boolean(next);
+    currentOpts = { ...currentOpts, tokenPriceTop: priceTop };
+    syncRootPriceTopAttr(priceTop);
+    for (const v of colViews.values()) {
+      syncAsidePriceTop(v.aside, priceTop);
+      if (v.cfgControls?.orderBtns) {
+        v.cfgControls.orderBtns.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
+        v.cfgControls.orderBtns.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
+      }
+    }
+    const prefs = globalThis.xxDebotPrefs;
+    if (typeof prefs?.setTokenPriceTop === 'function') prefs.setTokenPriceTop(priceTop);
+    else prefs?.opt?.('tokenPriceTop', priceTop);
+  }
+
   function buildTokenLinkNode(item, zh, newTab, curPath, period = '24h') {
     const row = part('a', 'row');
     row._xxItem = item;
@@ -8241,10 +8270,11 @@
     let startX = 0;
     let startWidth = 288;
     let lastW = 288;
+    let zoomScale = 1;
 
     const onMove = ev => {
       if (!dragging) return;
-      const nextW = clampColWidth(startWidth + (ev.clientX - startX), startWidth);
+      const nextW = clampColWidth(startWidth + ((ev.clientX - startX) / zoomScale), startWidth);
       lastW = nextW;
       view.aside.style.setProperty('--xxdb-sb-w', nextW + 'px');
       setAsideFontScale(view.aside, nextW);
@@ -8269,8 +8299,13 @@
       if (ev.button !== 0 || view.aside.dataset.xxdbSbCollapsed === 'true') return;
       ev.preventDefault();
       ev.stopPropagation();
+      const rawZoom = typeof getComputedStyle === 'function'
+        ? Number.parseFloat(getComputedStyle(dock || view.aside)?.zoom || '1')
+        : 1;
+      zoomScale = (Number.isFinite(rawZoom) && rawZoom > 0.25 && rawZoom < 4) ? rawZoom : 1;
       const curCol = getCols().find(c => c.id === colId);
-      startWidth = clampColWidth(curCol?.width ?? view.aside.getBoundingClientRect?.().width, 288);
+      const rectW = view.aside.getBoundingClientRect ? (view.aside.getBoundingClientRect()?.width || 0) / zoomScale : undefined;
+      startWidth = clampColWidth(curCol?.width ?? rectW, 288);
       lastW = startWidth;
       startX = ev.clientX;
       dragging = true;
@@ -8773,9 +8808,9 @@
     view.trClrBtn.title = zh ? '清除金额筛选' : 'Clear amount filter';
   }
 
-  function syncConfigDrawerInPlace(view, col, width, bg, zh) {
+  function syncConfigDrawerInPlace(view, col, width, bg, zh, priceTop = Boolean(currentOpts?.tokenPriceTop)) {
     if (!view?.cfgControls) return;
-    const { widthBtns, pxBadge, swatchBtns, colorPicker, bgHexBadge, resetBgBtn } = view.cfgControls;
+    const { widthBtns, pxBadge, swatchBtns, colorPicker, bgHexBadge, resetBgBtn, orderBtns } = view.cfgControls;
     for (const [w, btn] of widthBtns) {
       btn.setAttribute('aria-pressed', String(width === w));
     }
@@ -8799,6 +8834,10 @@
     }
     if (resetBgBtn) {
       resetBgBtn.disabled = !bg;
+    }
+    if (orderBtns) {
+      orderBtns.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
+      orderBtns.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
     }
   }
 
@@ -9020,6 +9059,9 @@
     const collapsed = Boolean(col.collapsed);
     const width = clampColWidth(col.width, 288);
     const bg = applyColBgToAside(view.aside, col.bg);
+    const priceTop = Boolean(currentOpts?.tokenPriceTop);
+    syncAsidePriceTop(view.aside, priceTop);
+    syncRootPriceTopAttr(priceTop);
     view.aside.dataset.xxdbSbCollapsed = String(collapsed);
     if (view.aside.dataset.xxdbSbResizing !== 'true') {
       view.aside.style.setProperty('--xxdb-sb-w', width + 'px');
@@ -9304,10 +9346,41 @@
         });
         bgRow.append(bgLabel, swatchesWrap, colorPicker, bgHexBadge, resetBgBtn);
 
-        view.cfgControls = { widthBtns, pxBadge, swatchBtns, colorPicker, bgHexBadge, resetBgBtn };
-        view.configBox.append(titleRow, checks, widthRow, bgRow);
+        const orderRow = document.createElement('div');
+        orderRow.className = 'xxdb-sb-cfg-order';
+        const orderLbl = document.createElement('span');
+        orderLbl.className = 'xxdb-sb-cfg-order-lbl';
+        orderLbl.textContent = zh ? '涨跌 / 价格位置：' : 'Metric order:';
+        const orderSeg = document.createElement('div');
+        orderSeg.className = 'xxdb-sb-cfg-order-seg';
+        orderSeg.setAttribute('data-xxdb-sb-part', 'cfg-metric-order');
+        orderSeg.dataset.xxdbSbPart = 'cfg-metric-order';
+        orderSeg.setAttribute('role', 'group');
+        orderSeg.setAttribute('aria-label', zh ? '代币涨跌与价格显示顺序' : 'Token change and price order');
+        const mkOrderBtn = (val, text) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'xxdb-sb-cfg-order-btn';
+          b.setAttribute('data-token-price-top', String(val));
+          b.dataset.tokenPriceTop = String(val);
+          b.textContent = text;
+          b.setAttribute('aria-pressed', String(Boolean(currentOpts?.tokenPriceTop) === val));
+          b.addEventListener('click', e => {
+            if (e?.isTrusted === false) return;
+            e?.stopPropagation?.();
+            applyTokenPriceTopChoice(val);
+          });
+          return b;
+        };
+        const pctTopBtn = mkOrderBtn(false, zh ? '涨幅在上' : 'Change top');
+        const priceTopBtn = mkOrderBtn(true, zh ? '价格在上' : 'Price top');
+        orderSeg.append(pctTopBtn, priceTopBtn);
+        orderRow.append(orderLbl, orderSeg);
+
+        view.cfgControls = { widthBtns, pxBadge, swatchBtns, colorPicker, bgHexBadge, resetBgBtn, orderBtns: { pctTopBtn, priceTopBtn } };
+        view.configBox.append(titleRow, checks, widthRow, bgRow, orderRow);
       }
-      syncConfigDrawerInPlace(view, col, width, bg, zh);
+      syncConfigDrawerInPlace(view, col, width, bg, zh, priceTop);
       const fontFeed = fontFeedForCol(col);
       const fontSig = JSON.stringify([fontFeed, zh]);
       if (view.cfgFontSig !== fontSig || !view.cfgFontBox || view.cfgFontBox.parentElement !== view.configBox) {

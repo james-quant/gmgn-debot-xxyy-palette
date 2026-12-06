@@ -5509,6 +5509,35 @@
     }
   }
 
+  function syncAsidePriceTop(aside, priceTop) {
+    if (!aside?.dataset) return;
+    if (priceTop) aside.dataset.xxbbPriceTop = 'true';
+    else delete aside.dataset.xxbbPriceTop;
+  }
+
+  function syncRootPriceTopAttr(priceTop) {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    if (!root) return;
+    if (priceTop) root.setAttribute?.('data-xxyy-basedbot-token-price-top', 'true');
+    else root.removeAttribute?.('data-xxyy-basedbot-token-price-top');
+  }
+
+  function applyTokenPriceTopChoice(next) {
+    const priceTop = Boolean(next);
+    currentOpts = { ...currentOpts, tokenPriceTop: priceTop };
+    syncRootPriceTopAttr(priceTop);
+    for (const v of colViews.values()) {
+      syncAsidePriceTop(v.aside, priceTop);
+      if (v.cfgOrderRefs) {
+        v.cfgOrderRefs.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
+        v.cfgOrderRefs.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
+      }
+    }
+    const prefs = globalThis.xxBasedbotPrefs;
+    if (typeof prefs?.setTokenPriceTop === 'function') prefs.setTokenPriceTop(priceTop);
+    else prefs?.opt?.('tokenPriceTop', priceTop);
+  }
+
   function syncCfgBgControls(view, cleanBg, zh) {
     if (!view) return;
     const effective = cleanColBg(cleanBg);
@@ -6745,10 +6774,11 @@
     let startX = 0;
     let startWidth = 288;
     let lastW = 288;
+    let zoomScale = 1;
 
     const onMove = ev => {
       if (!dragging) return;
-      const nextW = clampColWidth(startWidth + (ev.clientX - startX), startWidth);
+      const nextW = clampColWidth(startWidth + ((ev.clientX - startX) / zoomScale), startWidth);
       lastW = nextW;
       view.aside.style.setProperty('--xxbb-sb-w', nextW + 'px');
       applyColFontScale(view, nextW);
@@ -6773,8 +6803,13 @@
       if (ev.button !== 0 || view.aside.dataset.xxbbSbCollapsed === 'true') return;
       ev.preventDefault();
       ev.stopPropagation();
+      const rawZoom = typeof getComputedStyle === 'function'
+        ? Number.parseFloat(getComputedStyle(dock || view.aside)?.zoom || '1')
+        : 1;
+      zoomScale = (Number.isFinite(rawZoom) && rawZoom > 0.25 && rawZoom < 4) ? rawZoom : 1;
       const curCol = getCols().find(c => c.id === colId);
-      startWidth = clampColWidth(curCol?.width ?? view.aside.getBoundingClientRect?.().width, 288);
+      const rectW = view.aside.getBoundingClientRect ? (view.aside.getBoundingClientRect()?.width || 0) / zoomScale : undefined;
+      startWidth = clampColWidth(curCol?.width ?? rectW, 288);
       lastW = startWidth;
       startX = ev.clientX;
       dragging = true;
@@ -6913,7 +6948,7 @@
     const view = {
       id: col.id, aside, headTop, colLabel, chainBtn, chainMenu, chainMenuOpen: false, chainMenuSig: '',
       tabsRow, tabsWrap, trToggleBtn, trDrawerOpen: false, actionsWrap, cfgBtn, addBtn, refreshBtn, openLink,
-      collapseBtn, closeBtn, expandBtn, configBox, trbar, sortbar, xbar, xbarStat: null, body, list, footer, newPill,
+      collapseBtn, closeBtn, expandBtn, configBox, cfgOrderRefs: null, trbar, sortbar, xbar, xbarStat: null, body, list, footer, newPill,
       rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0
     };
 
@@ -7254,6 +7289,9 @@
     const collapsed = Boolean(col.collapsed);
     const width = clampColWidth(col.width, 288);
     const cleanBg = cleanColBg(col.bg);
+    const priceTop = Boolean(currentOpts?.tokenPriceTop);
+    syncAsidePriceTop(view.aside, priceTop);
+    syncRootPriceTopAttr(priceTop);
     view.aside.dataset.xxbbSbCollapsed = String(collapsed);
     if (view.aside.dataset.xxbbSbResizing !== 'true') {
       view.aside.style.setProperty('--xxbb-sb-w', width + 'px');
@@ -7525,10 +7563,46 @@
         view.cfgBgHex = hexLbl;
         view.cfgBgReset = resetBtn;
 
-        view.configBox.append(titleRow, checks, widthRow, bgRow, buildCfgFontBox(view));
+        const orderRow = document.createElement('div');
+        orderRow.className = 'xxbb-sb-cfg-order';
+        const orderLbl = document.createElement('span');
+        orderLbl.className = 'xxbb-sb-cfg-order-lbl';
+        orderLbl.textContent = zh ? '涨跌 / 价格位置：' : 'Metric order:';
+        const orderSeg = document.createElement('div');
+        orderSeg.className = 'xxbb-sb-cfg-order-seg';
+        orderSeg.setAttribute('data-xxbb-sb-part', 'cfg-metric-order');
+        orderSeg.dataset.xxbbSbPart = 'cfg-metric-order';
+        orderSeg.setAttribute('role', 'group');
+        orderSeg.setAttribute('aria-label', zh ? '代币涨跌与价格显示顺序' : 'Token change and price order');
+        const mkOrderBtn = (val, text) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'xxbb-sb-cfg-order-btn';
+          b.setAttribute('data-token-price-top', String(val));
+          b.dataset.tokenPriceTop = String(val);
+          b.textContent = text;
+          b.setAttribute('aria-pressed', String(Boolean(currentOpts?.tokenPriceTop) === val));
+          b.addEventListener('click', e => {
+            if (e?.isTrusted === false) return;
+            e?.stopPropagation?.();
+            applyTokenPriceTopChoice(val);
+          });
+          return b;
+        };
+        const pctTopBtn = mkOrderBtn(false, zh ? '涨幅在上' : 'Change top');
+        const priceTopBtn = mkOrderBtn(true, zh ? '价格在上' : 'Price top');
+        orderSeg.append(pctTopBtn, priceTopBtn);
+        orderRow.append(orderLbl, orderSeg);
+        view.cfgOrderRefs = { pctTopBtn, priceTopBtn };
+
+        view.configBox.append(titleRow, checks, widthRow, bgRow, buildCfgFontBox(view), orderRow);
       }
       syncCfgBgControls(view, cleanBg, zh);
       syncCfgFontControls(view, col, zh);
+      if (view.cfgOrderRefs) {
+        view.cfgOrderRefs.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
+        view.cfgOrderRefs.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
+      }
     }
 
     const isTrackActive = !collapsed && col.active === 'track';

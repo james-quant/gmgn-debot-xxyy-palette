@@ -833,6 +833,71 @@ aside[data-xxdb-sb] {
     color: #FFFFFF;
   }
 
+  aside[data-xxdb-sb] .xxdb-sb-cfg-order {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    color: #B7BAC9;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+
+  aside[data-xxdb-sb] .xxdb-sb-cfg-order-lbl {
+    font-size: 11px;
+    color: #B7BAC9;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  aside[data-xxdb-sb] .xxdb-sb-cfg-order-seg,
+  aside[data-xxdb-sb] [data-xxdb-sb-part="cfg-metric-order"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.32);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  aside[data-xxdb-sb] .xxdb-sb-cfg-order-seg [data-token-price-top] {
+    appearance: none;
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 999px;
+    padding: 2px 5px;
+    background: transparent;
+    color: var(--xxdb-muted);
+    font: 600 10.5px/15px var(--xxdb-font);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  aside[data-xxdb-sb] .xxdb-sb-cfg-order-seg [data-token-price-top]:hover {
+    color: var(--xxdb-ink);
+  }
+
+  aside[data-xxdb-sb] .xxdb-sb-cfg-order-seg [data-token-price-top][aria-pressed="true"] {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.10));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 4px rgba(0, 0, 0, 0.35);
+    color: #FFFFFF;
+  }
+
   aside[data-xxdb-sb] .xxdb-sb-cfg-fonts-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
@@ -1645,6 +1710,45 @@ aside[data-xxdb-sb] {
     align-self: center;
   }
 
+  html[data-xxyy-debot-token-price-top="true"] aside[data-xxdb-sb] a[data-xxdb-sb-kind="token"],
+  aside[data-xxdb-sb][data-xxdb-price-top="true"] a[data-xxdb-sb-kind="token"] {
+    grid-template-areas:
+      "av top price"
+      "av mc pct";
+  }
+
+  html[data-xxyy-debot-token-price-top="true"] aside[data-xxdb-sb] a[data-xxdb-sb-kind="token"]:has(> .xxdb-sb-tok-val:not(:empty)),
+  aside[data-xxdb-sb][data-xxdb-price-top="true"] a[data-xxdb-sb-kind="token"]:has(> .xxdb-sb-tok-val:not(:empty)) {
+    grid-template-areas:
+      "av top price"
+      "av mc pct"
+      "av val val";
+  }
+
+  html[data-xxyy-debot-token-price-top="true"] aside[data-xxdb-sb] .xxdb-sb-tok-price,
+  aside[data-xxdb-sb][data-xxdb-price-top="true"] .xxdb-sb-tok-price {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  html[data-xxyy-debot-token-price-top="true"] aside[data-xxdb-sb] .xxdb-sb-tok-pct,
+  aside[data-xxdb-sb][data-xxdb-price-top="true"] .xxdb-sb-tok-pct {
+    grid-row: 2;
+    grid-column: 3;
+  }
+
+  html[data-xxyy-debot-token-price-top="true"] aside[data-xxdb-sb] a[data-xxdb-sb-kind="token"]:not(:has(.xxdb-sb-tok-price:not([hidden]):not(:empty))) > .xxdb-sb-tok-pct,
+  aside[data-xxdb-sb][data-xxdb-price-top="true"] a[data-xxdb-sb-kind="token"]:not(:has(.xxdb-sb-tok-price:not([hidden]):not(:empty))) > .xxdb-sb-tok-pct {
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+
+  html[data-xxyy-debot-token-price-top="true"] aside[data-xxdb-sb] a[data-xxdb-sb-kind="token"]:has(.xxdb-sb-tok-pct:empty) .xxdb-sb-tok-price,
+  aside[data-xxdb-sb][data-xxdb-price-top="true"] a[data-xxdb-sb-kind="token"]:has(.xxdb-sb-tok-pct:empty) .xxdb-sb-tok-price {
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+
   /* Monitor Token-Based Aggregation Card + Participating Wallets */
   aside[data-xxdb-sb] div[data-xxdb-sb-kind="monitor"] {
     display: flex;
@@ -2408,5 +2512,11 @@ aside[data-xxdb-sb] {
     aside[data-xxdb-sb] .xxdb-sb-tw-body {
       -webkit-line-clamp: 6;
     }
+  }
+
+  html[data-xxyy-debot-view-zoom-sidebar="on"] [data-xxdb-sb-dock] {
+    zoom: var(--xx-view-ui-zoom, 1);
+    align-self: stretch;
+    height: 100%;
   }
 }

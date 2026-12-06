@@ -2,7 +2,7 @@
 (() => {
   if (globalThis.xxUiSync) return;
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.4';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.0';
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
   const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
   const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
@@ -94,7 +94,7 @@
     mode: 'xxyy',
     language: 'zh',
     parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', wallet: 'xxyy', sidebar: 'xxyy' },
-    opts: { ...globalThis.xxPrefs?.defaults },
+    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...globalThis.xxPrefs?.defaults },
     allowed: true
   };
 
@@ -144,6 +144,79 @@
     { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (默认 12/11/10px)', tipEn: 'Preset A (Default 12/11/10px)' },
     { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (放大 13/12/11px)', tipEn: 'Preset B (Large 13/12/11px)' }
   ]);
+  const VIEW_ZOOM_MIN = 1;
+  const VIEW_ZOOM_MAX = 20;
+  const VIEW_ZOOM_DEFAULT = 1;
+  const VIEW_ZOOM_PRESETS = Object.freeze([1, 2, 3, 5, 10, 20]);
+  const VIEW_ZOOM_SCOPE_KEYS = Object.freeze(['chart', 'dashboard', 'panels', 'sidebar']);
+  const DEFAULT_VIEW_ZOOM_SCOPES = Object.freeze({ chart: true, dashboard: true, panels: false, sidebar: false });
+  const VIEW_ZOOM_SCOPE_LABELS = Object.freeze({
+    zh: { chart: 'K 线图', dashboard: '成交/活动看板', panels: '信息与交易区', sidebar: '侧边监控分栏' },
+    en: { chart: 'K-line chart', dashboard: 'Trades & tabs', panels: 'Info & trade pane', sidebar: 'Sidebars' }
+  });
+  function localCleanViewZoom(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return VIEW_ZOOM_DEFAULT;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return VIEW_ZOOM_DEFAULT;
+    return Math.round(Math.min(VIEW_ZOOM_MAX, Math.max(VIEW_ZOOM_MIN, n)) * 10) / 10;
+  }
+  function localCleanViewZoomScopes(raw) {
+    const out = {};
+    for (const k of VIEW_ZOOM_SCOPE_KEYS) {
+      out[k] = typeof raw?.[k] === 'boolean' ? raw[k] : DEFAULT_VIEW_ZOOM_SCOPES[k];
+    }
+    return out;
+  }
+  function localComputeUiZoom(rawZoom) {
+    const z = localCleanViewZoom(rawZoom);
+    if (z <= 1) return 1;
+    return Math.round((1 - 0.40 * (Math.log(z) / Math.log(20))) * 1000) / 1000;
+  }
+  function resolveCleanViewZoom(raw) {
+    const p = globalThis.xxPrefs;
+    return typeof p?.cleanViewZoom === 'function' ? p.cleanViewZoom(raw) : localCleanViewZoom(raw);
+  }
+  function resolveCleanViewZoomScopes(raw) {
+    const p = globalThis.xxPrefs;
+    return typeof p?.cleanViewZoomScopes === 'function' ? p.cleanViewZoomScopes(raw) : localCleanViewZoomScopes(raw);
+  }
+  function resolveComputeUiZoom(rawZoom) {
+    const p = globalThis.xxPrefs;
+    return typeof p?.computeUiZoom === 'function' ? p.computeUiZoom(rawZoom) : localComputeUiZoom(rawZoom);
+  }
+  function formatViewZoomVal(vz, zh) {
+    const z = resolveCleanViewZoom(vz);
+    const zText = z.toFixed(1) + 'x';
+    if (z <= 1) return zText + (zh ? ' · 原生' : ' · Native');
+    const pct = Math.round(resolveComputeUiZoom(z) * 100);
+    return zText + (zh ? ` · 列表 ${pct}%` : ` · UI ${pct}%`);
+  }
+  function commitViewZoom(rawZoom) {
+    const p = globalThis.xxPrefs;
+    const vz = resolveCleanViewZoom(rawZoom);
+    state.opts = { ...(state.opts || {}), viewZoom: vz };
+    if (!p) return;
+    if (typeof p.setViewZoom === 'function') return p.setViewZoom(vz);
+    if (typeof p.opt === 'function') return p.opt('viewZoom', vz);
+  }
+  function commitViewZoomScope(scopeKey, enabled) {
+    if (!VIEW_ZOOM_SCOPE_KEYS.includes(scopeKey)) return;
+    const p = globalThis.xxPrefs;
+    const curScopes = resolveCleanViewZoomScopes(state.opts?.viewZoomScopes);
+    const nextScopes = { ...curScopes, [scopeKey]: Boolean(enabled) };
+    state.opts = { ...(state.opts || {}), viewZoomScopes: nextScopes };
+    if (!p) return;
+    if (typeof p.setViewZoomScope === 'function') return p.setViewZoomScope(scopeKey, Boolean(enabled));
+    if (typeof p.setViewZoomScopes === 'function') return p.setViewZoomScopes(nextScopes);
+  }
+  function commitTokenPriceTop(rawVal) {
+    const val = Boolean(rawVal);
+    const p = globalThis.xxPrefs;
+    state.opts = { ...(state.opts || {}), tokenPriceTop: val };
+    if (!p) return;
+    if (typeof p.setTokenPriceTop === 'function') return p.setTokenPriceTop(val);
+    if (typeof p.opt === 'function') return p.opt('tokenPriceTop', val);
+  }
   function cleanColBg(raw) {
     if (typeof raw !== 'string') return '';
     const v = raw.trim();
@@ -823,6 +896,30 @@
       .col-font-preset-btn:hover:not(:disabled){border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fdfbfc}
       .col-font-preset-btn[aria-pressed="true"]{background:rgba(86,138,250,.22);border-color:rgba(116,162,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#dce6ff;font-weight:600}
       .col-font-preset-btn:disabled{opacity:.42;cursor:not-allowed}
+      .token-order{display:flex;flex-direction:column;gap:5px;margin-top:7px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.08)}
+      .token-order[data-disabled="true"]{opacity:.52}
+      .token-order-label{font-size:11px;color:#a5a7b1}
+      .token-order-ctrl{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+      .token-order-btn{padding:3px 5px;border-radius:6px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#8d8f9e;font-size:10px;line-height:14px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .token-order-btn:hover:not(:disabled){border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fdfbfc}
+      .token-order-btn[aria-pressed="true"]{background:rgba(86,138,250,.22);border-color:rgba(116,162,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#dce6ff;font-weight:600}
+      .token-order-btn:disabled{opacity:.42;cursor:not-allowed}
+      .view-zoom-mod{display:flex;flex-direction:column;gap:6px}
+      .view-zoom-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+      .view-zoom-meta{display:inline-flex;align-items:center;gap:4px;flex:none}
+      .view-zoom-val{padding:1px 5px;border-radius:4px;border:1px solid rgba(255,255,255,.1);background:rgba(0,0,0,.32);color:#ccced6;font:500 10px/15px ${FONT_MONO};font-variant-numeric:tabular-nums}
+      .view-zoom-reset{width:18px;height:18px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#8d8f9e;font-size:11px;line-height:1}
+      .view-zoom-reset:hover:not(:disabled){border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fdfbfc}
+      .view-zoom-reset:disabled{opacity:.42;cursor:not-allowed}
+      .view-zoom-range{width:100%;height:14px;margin:0;accent-color:#568afa;cursor:pointer}
+      .view-zoom-presets{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+      .view-zoom-preset{padding:2px 0;border-radius:5px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#8d8f9e;font:500 10px/15px ${FONT_MONO};text-align:center}
+      .view-zoom-preset:hover:not(:disabled){border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fdfbfc}
+      .view-zoom-preset[aria-pressed="true"]{background:rgba(86,138,250,.22);border-color:rgba(116,162,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:#dce6ff;font-weight:600}
+      .view-zoom-scopes{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}
+      .view-zoom-scope{display:inline-flex;align-items:center;gap:5px;min-width:0;font-size:11px;color:#a5a7b1;cursor:pointer;user-select:none}
+      .view-zoom-scope input[type="checkbox"]{margin:0;width:13px;height:13px;accent-color:#568afa;cursor:pointer;flex:none}
+      .view-zoom-scope span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#8d8f9e;font-size:11px}
     `;
     popoverBox = document.createElement('section');
@@ -882,12 +979,34 @@
           commitColFontPreset(colId, presetKey);
         }
       }
+      else if (action === 'viewZoomReset' || btn.dataset.viewZoomReset !== undefined) {
+        syncPopoverViewZoomControls(VIEW_ZOOM_DEFAULT);
+        commitViewZoom(VIEW_ZOOM_DEFAULT);
+      }
+      else if (action === 'viewZoomPreset' || btn.dataset.viewZoomPreset !== undefined) {
+        const vz = resolveCleanViewZoom(btn.dataset.viewZoomPreset ?? btn.getAttribute?.('data-view-zoom-preset'));
+        syncPopoverViewZoomControls(vz);
+        commitViewZoom(vz);
+      }
+      else if (action === 'tokenPriceTop' || btn.dataset.tokenPriceTop !== undefined) {
+        const raw = btn.dataset.tokenPriceTop ?? btn.getAttribute?.('data-token-price-top');
+        const next = raw === 'true' || raw === true;
+        syncPopoverMetricOrderControls(next);
+        commitTokenPriceTop(next);
+      }
       else if (action === 'preset1m') triggerPreset();
       else if (action === 'reset') globalThis.xxPrefs?.reset();
     });
 
     popoverBox.addEventListener('input', e => {
       if (!e.isTrusted) return;
+      const zoomRange = e.target?.closest?.('[data-view-zoom-range]');
+      if (zoomRange) {
+        const vz = resolveCleanViewZoom(zoomRange.value);
+        syncPopoverViewZoomControls(vz, zoomRange);
+        commitViewZoom(vz);
+        return;
+      }
       const range = e.target?.closest?.('[data-col-width-range]');
       if (range) {
         const colId = range.dataset.colId || range.dataset.colWidthRange;
@@ -908,6 +1027,23 @@
 
     popoverBox.addEventListener('change', e => {
       if (!e.isTrusted) return;
+      const zoomRange = e.target?.closest?.('[data-view-zoom-range]');
+      if (zoomRange) {
+        const vz = resolveCleanViewZoom(zoomRange.value);
+        syncPopoverViewZoomControls(vz, zoomRange);
+        commitViewZoom(vz);
+        return;
+      }
+      const zoomScope = e.target?.closest?.('[data-view-zoom-scope]');
+      if (zoomScope) {
+        const scopeKey = zoomScope.dataset?.viewZoomScope ?? zoomScope.getAttribute?.('data-view-zoom-scope') ?? '';
+        if (VIEW_ZOOM_SCOPE_KEYS.includes(scopeKey)) {
+          const checked = Boolean(zoomScope.checked);
+          syncPopoverViewZoomScopeControl(scopeKey, checked, zoomScope);
+          commitViewZoomScope(scopeKey, checked);
+        }
+        return;
+      }
       const range = e.target?.closest?.('[data-col-width-range]');
       if (range) {
         const colId = range.dataset.colId || range.dataset.colWidthRange;
@@ -942,6 +1078,12 @@
 
     popoverBox.addEventListener('dblclick', e => {
       if (!e.isTrusted) return;
+      const zoomRange = e.target?.closest?.('[data-view-zoom-range]');
+      if (zoomRange) {
+        syncPopoverViewZoomControls(VIEW_ZOOM_DEFAULT);
+        commitViewZoom(VIEW_ZOOM_DEFAULT);
+        return;
+      }
       const range = e.target?.closest?.('[data-col-width-range]');
       if (!range) return;
       const colId = range.dataset.colId || range.dataset.colWidthRange;
@@ -1072,6 +1214,72 @@
     }
   }
 
+  function syncPopoverViewZoomControls(vz, sourceEl = null) {
+    if (!popoverBox?.querySelectorAll) return;
+    const cleanVz = resolveCleanViewZoom(vz);
+    const zh = state.language === 'zh';
+    const valText = formatViewZoomVal(cleanVz, zh);
+    for (const el of popoverBox.querySelectorAll('[data-view-zoom-range]') || []) {
+      if (el !== sourceEl) el.value = String(cleanVz);
+    }
+    for (const el of popoverBox.querySelectorAll('[data-view-zoom-val]') || []) {
+      el.textContent = valText;
+    }
+    for (const el of popoverBox.querySelectorAll('[data-view-zoom-reset]') || []) {
+      el.disabled = cleanVz <= VIEW_ZOOM_MIN;
+    }
+    for (const el of popoverBox.querySelectorAll('[data-view-zoom-preset]') || []) {
+      const pv = resolveCleanViewZoom(el.dataset?.viewZoomPreset ?? el.getAttribute?.('data-view-zoom-preset'));
+      el.setAttribute?.('aria-pressed', String(cleanVz === pv));
+    }
+  }
+
+  function syncPopoverViewZoomScopeControl(scopeKey, checked, sourceEl = null) {
+    if (!popoverBox?.querySelectorAll) return;
+    for (const el of popoverBox.querySelectorAll('[data-view-zoom-scope]') || []) {
+      const k = el.dataset?.viewZoomScope ?? el.getAttribute?.('data-view-zoom-scope') ?? '';
+      if (k === scopeKey && el !== sourceEl) el.checked = Boolean(checked);
+    }
+  }
+
+  function syncPopoverViewZoomControlsInPlace(activeInput) {
+    if (!popoverBox?.querySelectorAll) return;
+    const vz = resolveCleanViewZoom(state.opts?.viewZoom);
+    const sc = resolveCleanViewZoomScopes(state.opts?.viewZoomScopes);
+    syncPopoverViewZoomControls(vz, activeInput);
+    for (const el of popoverBox.querySelectorAll('[data-view-zoom-scope]') || []) {
+      if (el === activeInput) continue;
+      const k = el.dataset?.viewZoomScope ?? el.getAttribute?.('data-view-zoom-scope') ?? '';
+      if (VIEW_ZOOM_SCOPE_KEYS.includes(k)) el.checked = Boolean(sc[k]);
+    }
+  }
+
+  function syncPopoverMetricOrderControls(priceTop) {
+    if (!popoverBox?.querySelectorAll) return;
+    const next = Boolean(priceTop);
+    for (const el of popoverBox.querySelectorAll('[data-token-price-top]') || []) {
+      const raw = el.dataset?.tokenPriceTop ?? el.getAttribute?.('data-token-price-top');
+      const btnVal = raw === 'true';
+      el.setAttribute?.('aria-pressed', String(next === btnVal));
+    }
+  }
+
+  function syncPopoverMetricOrderControlsInPlace(sidebarOn) {
+    if (!popoverBox?.querySelectorAll) return;
+    const wrap = popoverBox.querySelector?.('[data-part="token-metric-order"]');
+    if (wrap) {
+      if (wrap.dataset) wrap.dataset.disabled = String(!sidebarOn);
+      wrap.setAttribute?.('data-disabled', String(!sidebarOn));
+    }
+    const priceTop = Boolean(state.opts?.tokenPriceTop);
+    for (const el of popoverBox.querySelectorAll('[data-token-price-top]') || []) {
+      const raw = el.dataset?.tokenPriceTop ?? el.getAttribute?.('data-token-price-top');
+      const btnVal = raw === 'true';
+      el.disabled = !sidebarOn;
+      el.setAttribute?.('aria-pressed', String(priceTop === btnVal));
+    }
+  }
+
   function commitPopoverNumberInput(numEl) {
     const colId = numEl?.dataset?.colId || numEl?.dataset?.colWidthNum;
     if (!colId) return;
@@ -1105,6 +1313,8 @@
       syncPopoverWidthInputsInPlace(cols, sidebarOn, activeInput);
       syncPopoverBgControlsInPlace(cols, sidebarOn, activeInput);
       syncPopoverFontPresetControlsInPlace(cols, sidebarOn);
+      syncPopoverMetricOrderControlsInPlace(sidebarOn);
+      syncPopoverViewZoomControlsInPlace(activeInput);
       syncChartStateUI();
       return false;
     }
@@ -1152,6 +1362,19 @@
       }).join('');
       return `<div class="col-font-preset-row" data-col-id="${safeId}"><span class="col-font-preset-label">${label}</span><div class="col-font-preset-ctrl" role="group" aria-label="${label} · ${fontGroupSuffix}">${pillsHtml}</div></div>`;
     }).join('')}</div>`;
+    const priceTop = Boolean(state.opts?.tokenPriceTop);
+    const orderTitle = escHtml(zh ? '代币卡片指标顺序' : 'Token metric order');
+    const orderChangeTop = escHtml(zh ? '涨幅在上 / 价格在下' : 'Change top / Price bottom');
+    const orderPriceTop = escHtml(zh ? '价格在上 / 涨幅在下' : 'Price top / Change bottom');
+    const tokenOrderHtml = `<div class="token-order" data-part="token-metric-order" data-disabled="${!sidebarOn}"><span class="token-order-label">${orderTitle}</span><div class="token-order-ctrl" role="group" aria-label="${orderTitle}"><button type="button" class="token-order-btn" data-action="tokenPriceTop" data-token-price-top="false" aria-pressed="${!priceTop}" ${sidebarOn ? '' : 'disabled'}>${orderChangeTop}</button><button type="button" class="token-order-btn" data-action="tokenPriceTop" data-token-price-top="true" aria-pressed="${priceTop}" ${sidebarOn ? '' : 'disabled'}>${orderPriceTop}</button></div></div>`;
+    const vz = resolveCleanViewZoom(state.opts?.viewZoom);
+    const sc = resolveCleanViewZoomScopes(state.opts?.viewZoomScopes);
+    const zoomTitle = escHtml(zh ? '视图缩放' : 'View zoom');
+    const zoomResetTip = escHtml(zh ? '恢复默认 1.0x' : 'Reset to 1.0x');
+    const zoomPresetsLabel = escHtml(zh ? '快捷缩放预设' : 'Zoom presets');
+    const zoomScopesLabel = escHtml(zh ? '缩放区域' : 'Zoom regions');
+    const scopeDict = VIEW_ZOOM_SCOPE_LABELS[zh ? 'zh' : 'en'];
+    const viewZoomHtml = `<div class="mod view-zoom-mod" data-part="view-zoom"><div class="view-zoom-head"><span class="mod-name">${zoomTitle}</span><div class="view-zoom-meta"><span class="view-zoom-val" data-view-zoom-val="true">${escHtml(formatViewZoomVal(vz, zh))}</span><button type="button" class="view-zoom-reset" data-action="viewZoomReset" data-view-zoom-reset="true" title="${zoomResetTip}" aria-label="${zoomResetTip}" ${vz <= VIEW_ZOOM_MIN ? 'disabled' : ''}>↺</button></div></div><input type="range" class="view-zoom-range" data-action="viewZoom" data-view-zoom-range="true" min="${VIEW_ZOOM_MIN}" max="${VIEW_ZOOM_MAX}" step="0.5" value="${vz}" aria-label="${zoomTitle}"><div class="view-zoom-presets" data-part="view-zoom-presets" role="group" aria-label="${zoomPresetsLabel}">${VIEW_ZOOM_PRESETS.map(p => `<button type="button" class="view-zoom-preset" data-action="viewZoomPreset" data-view-zoom-preset="${p}" aria-pressed="${vz === p}">${p}x</button>`).join('')}</div><div class="view-zoom-scopes" data-part="view-zoom-scopes" role="group" aria-label="${zoomScopesLabel}">${VIEW_ZOOM_SCOPE_KEYS.map(k => `<label class="view-zoom-scope"><input type="checkbox" data-view-zoom-scope="${k}" ${sc[k] ? 'checked' : ''} aria-label="${escHtml(scopeDict[k])}"><span>${escHtml(scopeDict[k])}</span></label>`).join('')}</div></div>`;
     const mountedCols = document.querySelectorAll('aside[data-xxsb]').length;
     const diagItems = [
       [zh ? '底色' : 'Surface', root.hasAttribute('data-xxyy-surface') ? 'yes' : 'no', root.hasAttribute('data-xxyy-surface') ? '✓' : '—'],
@@ -1208,7 +1431,9 @@
           ${colWidthsHtml}
           ${colBgsHtml}
           ${colFontPresetsHtml}
+          ${tokenOrderHtml}
         </div>
+        ${viewZoomHtml}
       </div>
       <div class="diag" aria-label="${c.diagTitle}">
         <span>${c.diagTitle}:</span>
