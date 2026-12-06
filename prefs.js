@@ -42,9 +42,9 @@ globalThis.xxPrefs = (() => {
     track: Object.freeze(['maker', 'side', 'amount', 'symbol', 'mc', 'time']),
     twitter: Object.freeze(['author', 'body', 'meta'])
   });
-  const FONT_DEFAULTS = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
   const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
-  const FONT_PRESET_B = FONT_DEFAULTS;
+  const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_DEFAULTS = FONT_PRESET_A;
   const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
 
   function cleanFontPx(raw) {
@@ -168,6 +168,45 @@ globalThis.xxPrefs = (() => {
     return null;
   }
 
+  let lastColsTs = 0;
+  function nextColsTs(floor = 0) {
+    const now = Date.now();
+    lastColsTs = Math.max(now, lastColsTs + 1, Number(floor) || 0);
+    return lastColsTs;
+  }
+  function observeColsTs(ts) {
+    const n = Number(ts);
+    if (Number.isFinite(n) && n > lastColsTs && n < Number.MAX_SAFE_INTEGER) {
+      lastColsTs = n;
+    }
+  }
+
+  let colOpChain = Promise.resolve();
+  let chromeColsWriteChain = Promise.resolve();
+  let latestColsSnapshot = null;
+
+  function updateLatestColsSnapshot(cols, ts) {
+    if (!Array.isArray(cols) || !cols.length) return;
+    const t = Number(ts) || nextColsTs();
+    observeColsTs(t);
+    if (!latestColsSnapshot || t >= latestColsSnapshot.t) {
+      latestColsSnapshot = { t, cols: cleanCols(cols) };
+    }
+  }
+
+  function enqueueColMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = colOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistColsPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistColsPatch(patch);
+    });
+    colOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
   function readLsColsMeta() {
     const ls = getLs();
     if (!ls) return null;
@@ -179,15 +218,17 @@ globalThis.xxPrefs = (() => {
       const cols = Array.isArray(data) ? data : (Array.isArray(data.cols) ? data.cols : null);
       if (!cols || !cols.length) return null;
       const t = Number(data.t) || 0;
+      observeColsTs(t);
       return { t, cols: cleanCols(cols) };
     } catch {
       return null;
     }
   }
 
-  function writeLsCols(cols, ts = Date.now()) {
+  function writeLsCols(cols, ts = nextColsTs()) {
     const ls = getLs();
     if (!ls) return;
+    observeColsTs(ts);
     try {
       ls.setItem(LS_COLS_KEY, JSON.stringify({ v: 1, t: ts, cols }));
     } catch {}
@@ -209,16 +250,46 @@ globalThis.xxPrefs = (() => {
   const watchers = new Set();
 
   function writeLsPrefsPatch(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    let cleanedCols = null;
+    let colsTs = 0;
+    if (Object.hasOwn(patch, 'sidebarCols') && Array.isArray(patch.sidebarCols)) {
+      cleanedCols = cleanCols(patch.sidebarCols);
+      colsTs = Number(patch.sidebarColsTs) || nextColsTs();
+      updateLatestColsSnapshot(cleanedCols, colsTs);
+    }
     const ls = getLs();
-    if (!ls || !patch || typeof patch !== 'object') return;
+    if (!ls) return;
     try {
       const cur = readLsPrefs() || {};
       const next = { ...cur, ...patch };
       ls.setItem(LS_PREFS_KEY, JSON.stringify(next));
-      if (Object.hasOwn(patch, 'sidebarCols') && Array.isArray(patch.sidebarCols)) {
-        writeLsCols(cleanCols(patch.sidebarCols), Number(patch.sidebarColsTs) || Date.now());
+      if (cleanedCols) {
+        writeLsCols(cleanedCols, colsTs);
       }
     } catch {}
+  }
+
+  function persistColsPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    writeLsPrefsPatch(patch);
+    if (Object.hasOwn(patch, 'sidebarCols') && Array.isArray(patch.sidebarCols)) {
+      updateLatestColsSnapshot(patch.sidebarCols, Number(patch.sidebarColsTs) || nextColsTs());
+    }
+    if (hasChromeStorage()) {
+      const runWrite = async () => {
+        try {
+          await chrome.storage.local.set(patch);
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeColsWriteChain.then(runWrite, runWrite);
+      chromeColsWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
   }
 
   function hasChromeStorage() {
@@ -254,6 +325,12 @@ globalThis.xxPrefs = (() => {
         merged.sidebarColsTs = lsCols.t;
       }
     }
+    const mergedHasCols = Array.isArray(merged.sidebarCols) && merged.sidebarCols.length > 0;
+    if (latestColsSnapshot && (!mergedHasCols || latestColsSnapshot.t > (Number(merged.sidebarColsTs) || 0))) {
+      merged.sidebarCols = latestColsSnapshot.cols;
+      merged.sidebarColsTs = latestColsSnapshot.t;
+    }
+    observeColsTs(merged.sidebarColsTs);
     return merged;
   }
 
@@ -281,6 +358,7 @@ globalThis.xxPrefs = (() => {
 
   async function watch(fn) {
     let state = {};
+    let liveUpdates = {};
     let ready = false;
     let migrationEcho = '';
     let lastEmitSig = '';
@@ -294,34 +372,48 @@ globalThis.xxPrefs = (() => {
     function applyChanges(ch) {
       let hit = false;
       const patchForLs = {};
-      if ('sidebarColsVer' in ch) {
+      const hasIncomingTs = 'sidebarColsTs' in ch;
+      const rawTs = hasIncomingTs
+        ? (ch.sidebarColsTs && typeof ch.sidebarColsTs === 'object' && 'newValue' in ch.sidebarColsTs
+          ? ch.sidebarColsTs.newValue
+          : ch.sidebarColsTs)
+        : 0;
+      const incomingTs = Number(rawTs) || 0;
+      const staleColsUpdate = hasIncomingTs && latestColsSnapshot && incomingTs > 0 && incomingTs < latestColsSnapshot.t;
+      if ('sidebarColsVer' in ch && !staleColsUpdate) {
         const verVal = ch.sidebarColsVer && typeof ch.sidebarColsVer === 'object' && 'newValue' in ch.sidebarColsVer
           ? ch.sidebarColsVer.newValue
           : ch.sidebarColsVer;
         state.sidebarColsVer = verVal;
+        liveUpdates.sidebarColsVer = verVal;
         patchForLs.sidebarColsVer = verVal;
       }
-      if ('sidebarColsTs' in ch) {
-        const tsVal = ch.sidebarColsTs && typeof ch.sidebarColsTs === 'object' && 'newValue' in ch.sidebarColsTs
-          ? ch.sidebarColsTs.newValue
-          : ch.sidebarColsTs;
-        state.sidebarColsTs = tsVal;
-        patchForLs.sidebarColsTs = tsVal;
+      if ('sidebarColsTs' in ch && !staleColsUpdate) {
+        observeColsTs(rawTs);
+        state.sidebarColsTs = rawTs;
+        liveUpdates.sidebarColsTs = rawTs;
+        patchForLs.sidebarColsTs = rawTs;
       }
       for (const key of keys) {
         if (key in ch) {
           const nextVal = ch[key] && typeof ch[key] === 'object' && 'newValue' in ch[key] ? ch[key].newValue : ch[key];
           if (key === 'sidebarColsVer' || key === 'sidebarColsTs') continue;
+          if (staleColsUpdate && (key === 'sidebarCols' || key === 'sidebarCollapsed' || key === 'sidebar')) continue;
           if (key === 'sidebarCols' && migrationEcho && JSON.stringify(nextVal) === migrationEcho) {
             migrationEcho = '';
             state[key] = nextVal;
+            liveUpdates[key] = nextVal;
             patchForLs[key] = nextVal;
+            updateLatestColsSnapshot(nextVal, Number(state.sidebarColsTs) || nextColsTs());
             continue;
           }
           if (key === 'sidebarCols' && Array.isArray(nextVal)) {
-            writeLsCols(cleanCols(nextVal), Number(state.sidebarColsTs) || Date.now());
+            const snapTs = hasIncomingTs ? (Number(state.sidebarColsTs) || nextColsTs()) : nextColsTs();
+            writeLsCols(cleanCols(nextVal), snapTs);
+            updateLatestColsSnapshot(nextVal, snapTs);
           }
           state[key] = nextVal;
+          liveUpdates[key] = nextVal;
           patchForLs[key] = nextVal;
           hit = true;
         }
@@ -342,7 +434,7 @@ globalThis.xxPrefs = (() => {
     const lsPrefs = readLsPrefs();
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsPrefs && Object.keys(lsPrefs).length > 0) || lsCols) {
+    if ((lsPrefs && Object.keys(lsPrefs).length > 0) || lsCols || latestColsSnapshot) {
       if (lsPrefs) state = { ...lsPrefs };
       if (lsCols) {
         const stateTs = Number(state.sidebarColsTs) || 0;
@@ -353,29 +445,71 @@ globalThis.xxPrefs = (() => {
           state.sidebarColsVer = 3;
         }
       }
+      if (latestColsSnapshot) {
+        const stateTs = Number(state.sidebarColsTs) || 0;
+        const hasCols = Array.isArray(state.sidebarCols) && state.sidebarCols.length > 0;
+        if (!hasCols || latestColsSnapshot.t > stateTs) {
+          state.sidebarCols = latestColsSnapshot.cols;
+          state.sidebarColsTs = latestColsSnapshot.t;
+          state.sidebarColsVer = 3;
+        }
+      }
+      observeColsTs(state.sidebarColsTs);
       ready = true;
       hadSyncEmit = true;
       emit(true);
     }
 
-    const loaded = hasChromeStorage() ? ((await chrome.storage.local.get(keys)) || {}) : {};
+    let loaded = {};
+    let hadChrome = false;
+    if (hasChromeStorage()) {
+      hadChrome = true;
+      try {
+        loaded = (await chrome.storage.local.get(keys)) || {};
+      } catch {
+        loaded = {};
+        hadChrome = false;
+      }
+    }
+    const lsPrefsAfter = readLsPrefs();
     const lsColsAfter = readLsColsMeta();
-    const baseLoaded = { ...(lsPrefs || {}), ...loaded };
+    const baseLoaded = { ...(lsPrefsAfter || {}), ...loaded };
     if (lsColsAfter) {
       const storeHasCols = Array.isArray(loaded.sidebarCols) && loaded.sidebarCols.length > 0;
       const storeTs = Number(loaded.sidebarColsTs) || 0;
-      if (!storeHasCols || (lsColsAfter.t > storeTs && lsColsAfter.t > 0)) {
+      if (!hadChrome || !storeHasCols || (lsColsAfter.t > storeTs && lsColsAfter.t > 0)) {
         baseLoaded.sidebarCols = lsColsAfter.cols;
         baseLoaded.sidebarColsTs = lsColsAfter.t;
         baseLoaded.sidebarColsVer = 3;
       }
     }
+    {
+      const baseHasCols = Array.isArray(baseLoaded.sidebarCols) && baseLoaded.sidebarCols.length > 0;
+      if (latestColsSnapshot && (!baseHasCols || latestColsSnapshot.t > (Number(baseLoaded.sidebarColsTs) || 0))) {
+        baseLoaded.sidebarCols = latestColsSnapshot.cols;
+        baseLoaded.sidebarColsTs = latestColsSnapshot.t;
+        baseLoaded.sidebarColsVer = 3;
+      }
+    }
+    observeColsTs(baseLoaded.sidebarColsTs);
     // Preserve any newer storage changes or in-session edits that landed while get() was awaiting
-    const mergedState = { ...baseLoaded };
-    if ((Number(state.sidebarColsTs) || 0) > (Number(baseLoaded.sidebarColsTs) || 0)) {
+    const mergedState = { ...baseLoaded, ...liveUpdates };
+    const liveHasCols = Array.isArray(liveUpdates.sidebarCols) && liveUpdates.sidebarCols.length > 0;
+    const baseHasCols = Array.isArray(baseLoaded.sidebarCols) && baseLoaded.sidebarCols.length > 0;
+    const liveColsTs = Number(liveUpdates.sidebarColsTs) || 0;
+    const baseColsTs = Number(baseLoaded.sidebarColsTs) || 0;
+    if (liveHasCols && liveColsTs >= baseColsTs) {
+      mergedState.sidebarCols = liveUpdates.sidebarCols;
+      mergedState.sidebarColsTs = liveUpdates.sidebarColsTs;
+      if ('sidebarColsVer' in liveUpdates) mergedState.sidebarColsVer = liveUpdates.sidebarColsVer;
+    } else if (baseHasCols) {
+      mergedState.sidebarCols = baseLoaded.sidebarCols;
+      mergedState.sidebarColsTs = baseLoaded.sidebarColsTs;
+      if ('sidebarColsVer' in baseLoaded) mergedState.sidebarColsVer = baseLoaded.sidebarColsVer;
+    } else if (Array.isArray(state.sidebarCols) && state.sidebarCols.length > 0) {
       mergedState.sidebarCols = state.sidebarCols;
       mergedState.sidebarColsTs = state.sidebarColsTs;
-      mergedState.sidebarColsVer = state.sidebarColsVer || 3;
+      if ('sidebarColsVer' in state) mergedState.sidebarColsVer = state.sidebarColsVer || 3;
     }
     state = mergedState;
     if (state.sidebarColsVer !== 3 && Array.isArray(state.sidebarCols) && state.sidebarCols.length) {
@@ -384,18 +518,20 @@ globalThis.xxPrefs = (() => {
       const isLegacy4 = Array.isArray(t0) && t0.length === 4 && t0[0] === 'monitor' && t0[1] === 'track' && t0[2] === 'fav' && t0[3] === 'trending';
       if (isLegacy3 || isLegacy4) {
         const upgraded = state.sidebarCols.map((c, idx) => (idx === 0 ? { ...c, tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'] } : c));
-        const ts = Date.now();
+        const prevTs = Number(state.sidebarColsTs) || 0;
+        const ts = nextColsTs(prevTs ? prevTs + 1 : 0);
         state.sidebarCols = upgraded;
         state.sidebarColsVer = 3;
         state.sidebarColsTs = ts;
         migrationEcho = JSON.stringify(upgraded);
         writeLsCols(upgraded, ts);
+        updateLatestColsSnapshot(upgraded, ts);
         try {
           await chrome.storage.local.set({ sidebarCols: upgraded, sidebarColsVer: 3, sidebarColsTs: ts });
         } catch {}
       }
     }
-    writeLsPrefsPatch(state);
+    if (Object.keys(state).length) writeLsPrefsPatch(state);
     ready = true;
     emit(!hadSyncEmit);
     return () => {
@@ -406,90 +542,116 @@ globalThis.xxPrefs = (() => {
     };
   }
 
-  async function getCols() {
+  async function readColsState() {
     const s = await storageGet(['sidebarCols', 'sidebarCollapsed', 'sidebarColsTs']);
-    return cleanCols(s.sidebarCols, s.sidebarCollapsed);
+    const prevTs = Number(s.sidebarColsTs) || 0;
+    observeColsTs(prevTs);
+    return {
+      cols: cleanCols(s.sidebarCols, s.sidebarCollapsed),
+      prevTs
+    };
   }
 
-  async function setOpt(k, v) {
-    if (!Object.hasOwn(defaults, k)) return;
+  function getCols() {
+    return colOpChain.then(
+      () => readColsState().then(s => s.cols),
+      () => readColsState().then(s => s.cols)
+    );
+  }
+
+  function setOpt(k, v) {
+    if (!Object.hasOwn(defaults, k)) return Promise.resolve();
     const val = Boolean(v);
     if (k === 'sidebarCollapsed') {
-      const s = await storageGet(['sidebarCols', 'sidebarCollapsed', 'sidebarColsTs']);
-      const cols = cleanCols(s.sidebarCols, s.sidebarCollapsed).map(c => ({ ...c, collapsed: val }));
-      const ts = Date.now();
-      const patch = { sidebarCollapsed: val, sidebarCols: cols, sidebarColsTs: ts };
-      writeLsCols(cols, ts);
-      return storageSet(patch);
+      return enqueueColMutation(async () => {
+        const { cols, prevTs } = await readColsState();
+        const nextCols = cols.map(c => ({ ...c, collapsed: val }));
+        const ts = nextColsTs(prevTs ? prevTs + 1 : 0);
+        return {
+          sidebarCollapsed: val,
+          sidebarCols: nextCols,
+          sidebarColsTs: ts
+        };
+      });
     }
     return storageSet({ [k]: val });
   }
 
-  async function setCols(cols) {
+  function buildColsPatch(cols, floorTs = 0, extra = null) {
     const cleaned = cleanCols(cols);
-    const ts = Date.now();
-    const patch = {
+    const ts = nextColsTs(floorTs);
+    return {
       sidebar: 'xxyy',
       sidebarCollapsed: cleaned.every(c => c.collapsed),
       sidebarCols: cleaned,
       sidebarColsVer: 3,
-      sidebarColsTs: ts
+      sidebarColsTs: ts,
+      ...(extra && typeof extra === 'object' ? extra : null)
     };
-    writeLsCols(cleaned, ts);
-    return storageSet(patch);
   }
 
-  async function addCol(preferredFeed) {
-    const cols = await getCols();
-    if (cols.length >= 3) return;
-    const used = new Set(cols.map(c => c.active));
-    const feed = (preferredFeed && feeds.includes(preferredFeed))
-      ? preferredFeed
-      : (['twitter', 'track', 'monitor', 'fav', 'trending', 'recent'].find(f => !used.has(f)) || 'twitter');
-    cols.push({
-      id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
-      tabs: [...feeds],
-      active: feed,
-      collapsed: false,
-      width: cols[0]?.width || DEFAULT_COL_WIDTH,
-      bg: DEFAULT_COL_BG,
-      fonts: {},
-      xSub: 'all',
-      cfg: false,
-      chainFilter: 'auto',
-      trFilter: cleanTrFilter(null),
-      tokSort: { period: '24h', dir: 'none' }
+  function setCols(cols) {
+    const patch = buildColsPatch(cols);
+    return persistColsPatch(patch);
+  }
+
+  function addCol(preferredFeed) {
+    return enqueueColMutation(async () => {
+      const { cols, prevTs } = await readColsState();
+      if (cols.length >= 3) return;
+      const used = new Set(cols.map(c => c.active));
+      const feed = (preferredFeed && feeds.includes(preferredFeed))
+        ? preferredFeed
+        : (['twitter', 'track', 'monitor', 'fav', 'trending', 'recent'].find(f => !used.has(f)) || 'twitter');
+      cols.push({
+        id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+        tabs: [...feeds],
+        active: feed,
+        collapsed: false,
+        width: cols[0]?.width || DEFAULT_COL_WIDTH,
+        bg: DEFAULT_COL_BG,
+        fonts: {},
+        xSub: 'all',
+        cfg: false,
+        chainFilter: 'auto',
+        trFilter: cleanTrFilter(null),
+        tokSort: { period: '24h', dir: 'none' }
+      });
+      return buildColsPatch(cols, prevTs ? prevTs + 1 : 0);
     });
-    return setCols(cols);
   }
 
-  async function removeCol(colIdOrIndex) {
-    const cols = await getCols();
-    if (cols.length <= 1) return;
-    const next = typeof colIdOrIndex === 'number'
-      ? cols.filter((_, idx) => idx !== colIdOrIndex)
-      : cols.filter(c => c.id !== colIdOrIndex);
-    if (next.length === cols.length || !next.length) return;
-    return setCols(next);
-  }
-
-  async function updateCol(colIdOrIndex, patch) {
-    if (!patch || (typeof patch !== 'object' && typeof patch !== 'function')) return;
-    const cols = await getCols();
-    let changed = false;
-    const next = cols.map((c, idx) => {
-      const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
-      if (!hit) return c;
-      const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
-      if (!upd || typeof upd !== 'object') return c;
-      changed = true;
-      const nextCol = { ...c, ...upd, id: c.id };
-      if ('bg' in upd) nextCol.bg = cleanBg(upd.bg);
-      if ('fonts' in upd) nextCol.fonts = cleanFonts(upd.fonts);
-      return nextCol;
+  function removeCol(colIdOrIndex) {
+    return enqueueColMutation(async () => {
+      const { cols, prevTs } = await readColsState();
+      if (cols.length <= 1) return;
+      const next = typeof colIdOrIndex === 'number'
+        ? cols.filter((_, idx) => idx !== colIdOrIndex)
+        : cols.filter(c => c.id !== colIdOrIndex);
+      if (next.length === cols.length || !next.length) return;
+      return buildColsPatch(next, prevTs ? prevTs + 1 : 0);
     });
-    if (!changed) return;
-    return setCols(next);
+  }
+
+  function updateCol(colIdOrIndex, patch) {
+    if (!patch || (typeof patch !== 'object' && typeof patch !== 'function')) return Promise.resolve();
+    return enqueueColMutation(async () => {
+      const { cols, prevTs } = await readColsState();
+      let changed = false;
+      const next = cols.map((c, idx) => {
+        const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
+        if (!hit) return c;
+        const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
+        if (!upd || typeof upd !== 'object') return c;
+        changed = true;
+        const nextCol = { ...c, ...upd, id: c.id };
+        if ('bg' in upd) nextCol.bg = cleanBg(upd.bg);
+        if ('fonts' in upd) nextCol.fonts = cleanFonts(upd.fonts);
+        return nextCol;
+      });
+      if (!changed) return;
+      return buildColsPatch(next, prevTs ? prevTs + 1 : 0);
+    });
   }
 
   function setColWidth(colIdOrIndex, width) {
@@ -526,9 +688,9 @@ globalThis.xxPrefs = (() => {
     });
   }
 
-  function buildFeedPresetA(feed) {
+  function buildFeedPresetB(feed) {
     const fields = {};
-    for (const field of FONT_FIELDS[feed]) fields[field] = FONT_PRESET_A[field];
+    for (const field of FONT_FIELDS[feed]) fields[field] = FONT_PRESET_B[field];
     return fields;
   }
 
@@ -564,16 +726,16 @@ globalThis.xxPrefs = (() => {
     const key = String(presetKey || '').trim().toLowerCase();
     if (key !== 'a' && key !== 'b') return Promise.resolve();
     if (feed === undefined || feed === null || feed === '' || feed === 'all') {
-      if (key === 'b') return updateCol(colIdOrIndex, { fonts: {} });
+      if (key === 'a') return updateCol(colIdOrIndex, { fonts: {} });
       const nextFonts = {};
-      for (const f of Object.keys(FONT_FIELDS)) nextFonts[f] = buildFeedPresetA(f);
+      for (const f of Object.keys(FONT_FIELDS)) nextFonts[f] = buildFeedPresetB(f);
       return updateCol(colIdOrIndex, { fonts: nextFonts });
     }
     if (typeof feed !== 'string' || !Object.hasOwn(FONT_FIELDS, feed)) return Promise.resolve();
     return updateCol(colIdOrIndex, c => {
       const nextFonts = cleanFonts(c.fonts);
-      if (key === 'b') delete nextFonts[feed];
-      else nextFonts[feed] = buildFeedPresetA(feed);
+      if (key === 'a') delete nextFonts[feed];
+      else nextFonts[feed] = buildFeedPresetB(feed);
       return { fonts: nextFonts };
     });
   }
@@ -626,21 +788,16 @@ globalThis.xxPrefs = (() => {
     setColFont,
     resetColFonts,
     lang: v => storageSet({ language: v === 'zh' ? 'zh' : 'en' }),
-    reset: () => {
-      const cols = defaultCols();
-      const ts = Date.now();
-      const patch = {
+    reset: () => enqueueColMutation(() => {
+      latestColsSnapshot = null;
+      lastColsTs = 0;
+      return buildColsPatch(defaultCols(), 0, {
         mode: 'xxyy',
         language: defaultLang(),
         ...Object.fromEntries(parts.map(k => [k, 'xxyy'])),
-        ...defaults,
-        sidebarCols: cols,
-        sidebarColsVer: 3,
-        sidebarColsTs: ts
-      };
-      writeLsCols(cols, ts);
-      return storageSet(patch);
-    }
+        ...defaults
+      });
+    })
   };
 })();
 

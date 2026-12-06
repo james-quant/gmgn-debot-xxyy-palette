@@ -262,8 +262,8 @@
   const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
   const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
   const FONT_PRESET_ITEMS = Object.freeze([
-    { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (紧凑 12/11/10px)', tipEn: 'Preset A (Compact 12/11/10px)' },
-    { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (默认 13/12/11px)', tipEn: 'Preset B (Default 13/12/11px)' }
+    { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (默认 12/11/10px)', tipEn: 'Preset A (Default 12/11/10px)' },
+    { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (放大 13/12/11px)', tipEn: 'Preset B (Large 13/12/11px)' }
   ]);
 
   let groups = {};
@@ -294,23 +294,31 @@
   function getSiteCols(site) {
     const raw = states[site]?.opts?.sidebarCols;
     if (!Array.isArray(raw) || !raw.length) {
-      return [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH, bg: '' }];
+      return [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH, bg: '', fonts: {} }];
     }
     return raw.slice(0, 3);
+  }
+
+  function patchSiteColOpts(site, colId, patch) {
+    const nextCols = getSiteCols(site).map((c, idx) => {
+      const id = (typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1));
+      return id === colId ? { ...c, id, ...patch } : c;
+    });
+    if (states[site]) {
+      states[site].opts = { ...(states[site].opts || {}), sidebarCols: nextCols };
+    }
+    return nextCols;
   }
 
   function commitColWidth(site, colId, rawWidth) {
     const prefs = SITE_CONFIG[site]?.prefs?.();
     if (!prefs) return;
     const w = clampColWidth(rawWidth, prefs.DEFAULT_COL_WIDTH || DEFAULT_COL_WIDTH);
+    const nextCols = patchSiteColOpts(site, colId, { width: w });
     if (typeof prefs.setColWidth === 'function') {
       return prefs.setColWidth(colId, w);
     }
     if (typeof prefs.setCols === 'function') {
-      const nextCols = getSiteCols(site).map((c, idx) => {
-        const id = (typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1));
-        return id === colId ? { ...c, id, width: w } : c;
-      });
       return prefs.setCols(nextCols);
     }
     if (typeof prefs.updateCol === 'function') {
@@ -322,6 +330,7 @@
     const prefs = SITE_CONFIG[site]?.prefs?.();
     if (!prefs) return;
     const bg = cleanColBg(rawBg);
+    const nextCols = patchSiteColOpts(site, colId, { bg });
     if (typeof prefs.setColBg === 'function') {
       return prefs.setColBg(colId, bg);
     }
@@ -329,10 +338,6 @@
       return prefs.updateCol(colId, { bg });
     }
     if (typeof prefs.setCols === 'function') {
-      const nextCols = getSiteCols(site).map((c, idx) => {
-        const id = (typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1));
-        return id === colId ? { ...c, id, bg } : c;
-      });
       return prefs.setCols(nextCols);
     }
   }
@@ -371,7 +376,7 @@
     for (const feed of Object.keys(FONT_FIELDS)) {
       const fMap = cleaned[feed] || {};
       for (const field of FONT_FIELDS[feed]) {
-        const eff = Object.hasOwn(fMap, field) ? fMap[field] : FONT_PRESET_B[field];
+        const eff = Object.hasOwn(fMap, field) ? fMap[field] : FONT_PRESET_A[field];
         if (eff !== FONT_PRESET_B[field]) allB = false;
         if (eff !== FONT_PRESET_A[field]) allA = false;
       }
@@ -388,13 +393,13 @@
 
   function buildColPresetFonts(presetKey) {
     const key = String(presetKey || '').trim().toLowerCase();
-    if (key === 'b') return {};
-    if (key !== 'a') return null;
+    if (key === 'a') return {};
+    if (key !== 'b') return null;
     const out = {};
     for (const feed of Object.keys(FONT_FIELDS)) {
       const fields = {};
       for (const field of FONT_FIELDS[feed]) {
-        fields[field] = FONT_PRESET_A[field];
+        fields[field] = FONT_PRESET_B[field];
       }
       out[feed] = fields;
     }
@@ -407,6 +412,7 @@
     const key = String(rawPreset || '').trim().toLowerCase();
     const fonts = buildColPresetFonts(key);
     if (!fonts) return;
+    const nextCols = patchSiteColOpts(site, colId, { fonts });
     if (typeof prefs.applyColFontPreset === 'function') {
       return prefs.applyColFontPreset(colId, key);
     }
@@ -414,10 +420,6 @@
       return prefs.updateCol(colId, { fonts });
     }
     if (typeof prefs.setCols === 'function') {
-      const nextCols = getSiteCols(site).map((c, idx) => {
-        const id = (typeof c?.id === 'string' && c.id) ? c.id : ('c' + (idx + 1));
-        return id === colId ? { ...c, id, fonts } : c;
-      });
       return prefs.setCols(nextCols);
     }
   }
@@ -1030,7 +1032,7 @@
     if (tab) tab.onclick = () => selectSite(s);
   }
 
-  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.4.3');
+  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.4.4');
   $('language').onclick = () => SITE_CONFIG[activeSite].prefs()?.lang(lang === 'zh' ? 'en' : 'zh');
   $('reset').onclick = () => SITE_CONFIG[activeSite].prefs()?.reset();
   $('xxyy').onclick = () => SITE_CONFIG[activeSite].prefs()?.mode('xxyy');

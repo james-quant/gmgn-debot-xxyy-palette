@@ -6289,9 +6289,9 @@
     track: ['maker', 'side', 'amount', 'symbol', 'mc', 'time'],
     twitter: ['author', 'body', 'meta']
   });
-  const DEBOT_FONT_DEFAULTS = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
   const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
-  const FONT_PRESET_B = DEBOT_FONT_DEFAULTS;
+  const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const DEBOT_FONT_DEFAULTS = FONT_PRESET_A;
   const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
   const DEBOT_FONT_LABELS = Object.freeze({
     title: ['代币名', 'Symbol'], mc: ['市值', 'MC'], price: ['价格', 'Price'], pct: ['涨跌', 'Change'], age: ['时间', 'Age'],
@@ -6371,11 +6371,11 @@
   }
 
   function buildColPresetFonts(presetKey) {
-    if (presetKey !== 'a') return {};
+    if (presetKey !== 'b') return {};
     const out = {};
     for (const f of Object.keys(DEBOT_FONT_FIELDS)) {
       const feedMap = {};
-      for (const field of DEBOT_FONT_FIELDS[f]) feedMap[field] = FONT_PRESET_A[field];
+      for (const field of DEBOT_FONT_FIELDS[f]) feedMap[field] = FONT_PRESET_B[field];
       out[f] = feedMap;
     }
     return out;
@@ -8848,12 +8848,12 @@
     const presetA = mkPresetBtn(
       'a',
       zh ? '快速设置 A' : 'Preset A',
-      zh ? '快速设置 A · 原生紧凑 (12/11/10px)' : 'Preset A · Native compact (12/11/10px)'
+      zh ? '快速设置 A · 默认原生 (12/11/10px)' : 'Preset A · Default native (12/11/10px)'
     );
     const presetB = mkPresetBtn(
       'b',
       zh ? '快速设置 B' : 'Preset B',
-      zh ? '快速设置 B · 默认字号 (13/12/11px)' : 'Preset B · Default (13/12/11px)'
+      zh ? '快速设置 B · 舒适放大 (13/12/11px)' : 'Preset B · Large (13/12/11px)'
     );
     presetRow.append(presetA, presetB);
     const grid = document.createElement('div');
@@ -8916,7 +8916,7 @@
       minus.disabled = cur <= DEBOT_FONT_MIN;
       plus.disabled = cur >= DEBOT_FONT_MAX;
     }
-    ctl.resetBtn.disabled = !(customized || Object.keys(overrides).length > 0);
+    ctl.resetBtn.disabled = !customized;
     const activePreset = detectColFontPreset(col, ctl.feed);
     if (ctl.presetA) ctl.presetA.setAttribute('aria-pressed', String(activePreset === 'a'));
     if (ctl.presetB) ctl.presetB.setAttribute('aria-pressed', String(activePreset === 'b'));
@@ -9001,7 +9001,18 @@
       if ((col.active === 'recent' || col.active === 'trending')
         && (col.tokSort?.dir !== 'none' || col.tokSort?.period !== '24h')) {
         const resetSort = { period: '24h', dir: 'none' };
-        mutateCol(col.id, c => { c.tokSort = { ...resetSort }; });
+        const prefs = globalThis.xxDebotPrefs;
+        if (typeof prefs?.updateCol === 'function') {
+          if (Array.isArray(currentOpts.sidebarCols)) {
+            currentOpts = {
+              ...currentOpts,
+              sidebarCols: currentOpts.sidebarCols.map(c => (c.id === col.id ? { ...c, tokSort: { ...resetSort } } : c))
+            };
+          }
+          prefs.updateCol(col.id, { tokSort: resetSort });
+        } else {
+          mutateCol(col.id, c => { c.tokSort = { ...resetSort }; });
+        }
         col = { ...col, tokSort: resetSort };
       }
     }

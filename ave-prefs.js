@@ -45,9 +45,9 @@ globalThis.xxAvePrefs = (() => {
     track: Object.freeze(['maker', 'side', 'amount', 'symbol', 'mc', 'time']),
     twitter: Object.freeze(['author', 'body', 'meta'])
   });
-  const FONT_DEFAULTS = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
   const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
-  const FONT_PRESET_B = FONT_DEFAULTS;
+  const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_DEFAULTS = FONT_PRESET_A;
   const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
 
   function cleanFontPx(raw) {
@@ -219,9 +219,49 @@ globalThis.xxAvePrefs = (() => {
     }
   }
 
-  function writeLsCols(cols, ts = Date.now()) {
+  let lastColsTs = 0;
+  function nextColsTs(floor = 0) {
+    const now = Date.now();
+    lastColsTs = Math.max(now, lastColsTs + 1, Number(floor) || 0);
+    return lastColsTs;
+  }
+  function observeColsTs(ts) {
+    const n = Number(ts);
+    if (Number.isFinite(n) && n > lastColsTs && n < Number.MAX_SAFE_INTEGER) {
+      lastColsTs = n;
+    }
+  }
+
+  let colOpChain = Promise.resolve();
+  let chromeColsWriteChain = Promise.resolve();
+  let latestColsSnapshot = null;
+
+  function updateLatestColsSnapshot(cols, ts) {
+    if (!Array.isArray(cols) || !cols.length) return;
+    const t = Number(ts) || nextColsTs();
+    observeColsTs(t);
+    if (!latestColsSnapshot || t >= latestColsSnapshot.t) {
+      latestColsSnapshot = { t, cols: cleanCols(cols) };
+    }
+  }
+
+  function enqueueColMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = colOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistColsPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistColsPatch(patch);
+    });
+    colOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function writeLsCols(cols, ts = nextColsTs()) {
     const ls = getLs();
     if (!ls) return;
+    observeColsTs(ts);
     try {
       ls.setItem(LS_COLS_KEY, JSON.stringify({ v: 1, t: ts, cols }));
     } catch {}
@@ -233,20 +273,51 @@ globalThis.xxAvePrefs = (() => {
     const cols = Array.isArray(data) ? data : (Array.isArray(data.cols) ? data.cols : null);
     if (!cols || !cols.length) return null;
     const t = Number(data.t) || 0;
+    observeColsTs(t);
     return { t, cols: cleanCols(cols) };
   }
 
   function writeLsPrefsPatch(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    let cleanedCols = null;
+    let colsTs = 0;
+    if (Object.hasOwn(patch, 'ave_sidebarCols') && Array.isArray(patch.ave_sidebarCols)) {
+      cleanedCols = cleanCols(patch.ave_sidebarCols);
+      colsTs = Number(patch.ave_sidebarColsTs) || nextColsTs();
+      updateLatestColsSnapshot(cleanedCols, colsTs);
+    }
     const ls = getLs();
-    if (!ls || !patch || typeof patch !== 'object') return;
+    if (!ls) return;
     try {
       const cur = readLsJson(LS_PREFS_KEY);
       const next = { ...(cur && typeof cur === 'object' ? cur : {}), ...patch };
       ls.setItem(LS_PREFS_KEY, JSON.stringify(next));
-      if (Object.hasOwn(patch, 'ave_sidebarCols') && Array.isArray(patch.ave_sidebarCols)) {
-        writeLsCols(cleanCols(patch.ave_sidebarCols), Number(patch.ave_sidebarColsTs) || Date.now());
+      if (cleanedCols) {
+        writeLsCols(cleanedCols, colsTs);
       }
     } catch {}
+  }
+
+  function persistColsPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    writeLsPrefsPatch(patch);
+    if (Object.hasOwn(patch, 'ave_sidebarCols') && Array.isArray(patch.ave_sidebarCols)) {
+      updateLatestColsSnapshot(patch.ave_sidebarCols, Number(patch.ave_sidebarColsTs) || nextColsTs());
+    }
+    if (hasChromeStorage()) {
+      const runWrite = async () => {
+        try {
+          await chrome.storage.local.set(patch);
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeColsWriteChain.then(runWrite, runWrite);
+      chromeColsWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
   }
 
   function hasChromeStorage() {
@@ -282,6 +353,12 @@ globalThis.xxAvePrefs = (() => {
         merged.ave_sidebarColsTs = lsCols.t;
       }
     }
+    const mergedHasCols = Array.isArray(merged.ave_sidebarCols) && merged.ave_sidebarCols.length > 0;
+    if (latestColsSnapshot && (!mergedHasCols || latestColsSnapshot.t > (Number(merged.ave_sidebarColsTs) || 0))) {
+      merged.ave_sidebarCols = latestColsSnapshot.cols;
+      merged.ave_sidebarColsTs = latestColsSnapshot.t;
+    }
+    observeColsTs(merged.ave_sidebarColsTs);
     return merged;
   }
 
@@ -326,7 +403,15 @@ globalThis.xxAvePrefs = (() => {
     function applyChanges(ch) {
       let hit = false;
       const patchForLs = {};
-      if ('ave_sidebarColsVer' in ch) {
+      const hasIncomingTs = 'ave_sidebarColsTs' in ch;
+      const rawTs = hasIncomingTs
+        ? (ch.ave_sidebarColsTs && typeof ch.ave_sidebarColsTs === 'object' && 'newValue' in ch.ave_sidebarColsTs
+          ? ch.ave_sidebarColsTs.newValue
+          : ch.ave_sidebarColsTs)
+        : 0;
+      const incomingTs = Number(rawTs) || 0;
+      const staleColsUpdate = hasIncomingTs && latestColsSnapshot && incomingTs > 0 && incomingTs < latestColsSnapshot.t;
+      if ('ave_sidebarColsVer' in ch && !staleColsUpdate) {
         const verVal = ch.ave_sidebarColsVer && typeof ch.ave_sidebarColsVer === 'object' && 'newValue' in ch.ave_sidebarColsVer
           ? ch.ave_sidebarColsVer.newValue
           : ch.ave_sidebarColsVer;
@@ -334,20 +419,21 @@ globalThis.xxAvePrefs = (() => {
         liveUpdates.ave_sidebarColsVer = verVal;
         patchForLs.ave_sidebarColsVer = verVal;
       }
-      if ('ave_sidebarColsTs' in ch) {
-        const tsVal = ch.ave_sidebarColsTs && typeof ch.ave_sidebarColsTs === 'object' && 'newValue' in ch.ave_sidebarColsTs
-          ? ch.ave_sidebarColsTs.newValue
-          : ch.ave_sidebarColsTs;
-        state.ave_sidebarColsTs = tsVal;
-        liveUpdates.ave_sidebarColsTs = tsVal;
-        patchForLs.ave_sidebarColsTs = tsVal;
+      if ('ave_sidebarColsTs' in ch && !staleColsUpdate) {
+        observeColsTs(rawTs);
+        state.ave_sidebarColsTs = rawTs;
+        liveUpdates.ave_sidebarColsTs = rawTs;
+        patchForLs.ave_sidebarColsTs = rawTs;
       }
       for (const key of keys) {
         if (key in ch) {
           const val = ch[key] && typeof ch[key] === 'object' && 'newValue' in ch[key] ? ch[key].newValue : ch[key];
           if (key === 'ave_sidebarColsVer' || key === 'ave_sidebarColsTs') continue;
+          if (staleColsUpdate && (key === 'ave_sidebarCols' || key === 'ave_sidebarCollapsed' || key === 'ave_sidebar')) continue;
           if (key === 'ave_sidebarCols' && Array.isArray(val)) {
-            writeLsCols(cleanCols(val), Number(state.ave_sidebarColsTs) || Date.now());
+            const snapTs = hasIncomingTs ? (Number(state.ave_sidebarColsTs) || nextColsTs()) : nextColsTs();
+            writeLsCols(cleanCols(val), snapTs);
+            updateLatestColsSnapshot(val, snapTs);
           }
           state[key] = val;
           liveUpdates[key] = val;
@@ -373,7 +459,7 @@ globalThis.xxAvePrefs = (() => {
     const lsAll = readLsJson(LS_PREFS_KEY);
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols) {
+    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot) {
       if (lsAll && typeof lsAll === 'object') {
         for (const k of keys) {
           if (k in lsAll) state[k] = lsAll[k];
@@ -387,6 +473,15 @@ globalThis.xxAvePrefs = (() => {
           state.ave_sidebarColsTs = lsCols.t;
         }
       }
+      if (latestColsSnapshot) {
+        const curTs = Number(state.ave_sidebarColsTs) || 0;
+        const hasCols = Array.isArray(state.ave_sidebarCols) && state.ave_sidebarCols.length > 0;
+        if (!hasCols || latestColsSnapshot.t > curTs) {
+          state.ave_sidebarCols = latestColsSnapshot.cols;
+          state.ave_sidebarColsTs = latestColsSnapshot.t;
+        }
+      }
+      observeColsTs(state.ave_sidebarColsTs);
       ready = true;
       hadSyncEmit = true;
       emit(true);
@@ -394,12 +489,17 @@ globalThis.xxAvePrefs = (() => {
 
     const loaded = await storageGet(keys);
     const mergedState = { ...loaded, ...liveUpdates };
-    if ((Number(liveUpdates.ave_sidebarColsTs) || 0) >= (Number(loaded.ave_sidebarColsTs) || 0)
-      && Array.isArray(liveUpdates.ave_sidebarCols)
-      && liveUpdates.ave_sidebarCols.length) {
+    const liveHasCols = Array.isArray(liveUpdates.ave_sidebarCols) && liveUpdates.ave_sidebarCols.length > 0;
+    const loadedHasCols = Array.isArray(loaded.ave_sidebarCols) && loaded.ave_sidebarCols.length > 0;
+    if (liveHasCols && (Number(liveUpdates.ave_sidebarColsTs) || 0) >= (Number(loaded.ave_sidebarColsTs) || 0)) {
       mergedState.ave_sidebarCols = liveUpdates.ave_sidebarCols;
       mergedState.ave_sidebarColsTs = liveUpdates.ave_sidebarColsTs;
-    } else if (!Array.isArray(mergedState.ave_sidebarCols) && Array.isArray(state.ave_sidebarCols)) {
+      if ('ave_sidebarColsVer' in liveUpdates) mergedState.ave_sidebarColsVer = liveUpdates.ave_sidebarColsVer;
+    } else if (loadedHasCols) {
+      mergedState.ave_sidebarCols = loaded.ave_sidebarCols;
+      mergedState.ave_sidebarColsTs = loaded.ave_sidebarColsTs;
+      if ('ave_sidebarColsVer' in loaded) mergedState.ave_sidebarColsVer = loaded.ave_sidebarColsVer;
+    } else if (Array.isArray(state.ave_sidebarCols) && state.ave_sidebarCols.length) {
       mergedState.ave_sidebarCols = state.ave_sidebarCols;
       mergedState.ave_sidebarColsTs = state.ave_sidebarColsTs;
     }
@@ -416,90 +516,117 @@ globalThis.xxAvePrefs = (() => {
     };
   }
 
-  async function getCols() {
+  async function readColsState() {
     const s = await storageGet(['ave_sidebarCols', 'ave_sidebarCollapsed', 'ave_sidebarColsTs']);
-    return cleanCols(s.ave_sidebarCols, s.ave_sidebarCollapsed);
+    const prevTs = Number(s.ave_sidebarColsTs) || 0;
+    observeColsTs(prevTs);
+    return {
+      cols: cleanCols(s.ave_sidebarCols, s.ave_sidebarCollapsed),
+      prevTs
+    };
   }
 
-  async function setOpt(k, v) {
-    if (!Object.hasOwn(defaults, k)) return;
+  function getCols() {
+    return colOpChain.then(
+      () => readColsState().then(s => s.cols),
+      () => readColsState().then(s => s.cols)
+    );
+  }
+
+  function setOpt(k, v) {
+    if (!Object.hasOwn(defaults, k)) return Promise.resolve();
     const val = Boolean(v);
     if (k === 'sidebarCollapsed') {
-      const cols = (await getCols()).map(c => ({ ...c, collapsed: val }));
-      const ts = Date.now();
-      return storageSet({
-        ave_sidebarCollapsed: val,
-        ave_sidebarCols: cols,
-        ave_sidebarColsVer: 1,
-        ave_sidebarColsTs: ts
+      return enqueueColMutation(async () => {
+        const { cols, prevTs } = await readColsState();
+        const nextCols = cols.map(c => ({ ...c, collapsed: val }));
+        const ts = nextColsTs(prevTs ? prevTs + 1 : 0);
+        return {
+          ave_sidebarCollapsed: val,
+          ave_sidebarCols: nextCols,
+          ave_sidebarColsVer: 1,
+          ave_sidebarColsTs: ts
+        };
       });
     }
     return storageSet({ ['ave_' + k]: val });
   }
 
-  async function setCols(cols) {
+  function buildColsPatch(cols, floorTs = 0, extra = null) {
     const cleaned = cleanCols(cols);
-    const ts = Date.now();
-    return storageSet({
+    const ts = nextColsTs(floorTs);
+    return {
       ave_sidebar: 'xxyy',
       ave_sidebarCollapsed: cleaned.every(c => c.collapsed),
       ave_sidebarCols: cleaned,
       ave_sidebarColsVer: 1,
-      ave_sidebarColsTs: ts
+      ave_sidebarColsTs: ts,
+      ...(extra && typeof extra === 'object' ? extra : null)
+    };
+  }
+
+  function setCols(cols) {
+    const patch = buildColsPatch(cols);
+    return persistColsPatch(patch);
+  }
+
+  function addCol(preferredFeed) {
+    return enqueueColMutation(async () => {
+      const { cols, prevTs } = await readColsState();
+      if (cols.length >= 3) return;
+      const used = new Set(cols.map(c => c.active));
+      const feed = (preferredFeed && feeds.includes(preferredFeed))
+        ? preferredFeed
+        : (['twitter', 'track', 'monitor', 'fav', 'trending', 'recent'].find(f => !used.has(f)) || 'twitter');
+      cols.push({
+        id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+        tabs: [...feeds],
+        active: feed,
+        collapsed: false,
+        width: cols[0]?.width || 288,
+        bg: DEFAULT_COL_BG,
+        fonts: {},
+        xSub: 'all',
+        cfg: false,
+        chainFilter: 'auto',
+        trFilter: cleanTrFilter(null),
+        tokSort: { period: '24h', dir: 'none' }
+      });
+      return buildColsPatch(cols, prevTs ? prevTs + 1 : 0);
     });
   }
 
-  async function addCol(preferredFeed) {
-    const cols = await getCols();
-    if (cols.length >= 3) return;
-    const used = new Set(cols.map(c => c.active));
-    const feed = (preferredFeed && feeds.includes(preferredFeed))
-      ? preferredFeed
-      : (['twitter', 'track', 'monitor', 'fav', 'trending', 'recent'].find(f => !used.has(f)) || 'twitter');
-    cols.push({
-      id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
-      tabs: [...feeds],
-      active: feed,
-      collapsed: false,
-      width: cols[0]?.width || 288,
-      bg: DEFAULT_COL_BG,
-      fonts: {},
-      xSub: 'all',
-      cfg: false,
-      chainFilter: 'auto',
-      trFilter: cleanTrFilter(null),
-      tokSort: { period: '24h', dir: 'none' }
+  function removeCol(colId) {
+    return enqueueColMutation(async () => {
+      const { cols, prevTs } = await readColsState();
+      if (cols.length <= 1) return;
+      const next = typeof colId === 'number'
+        ? cols.filter((_, idx) => idx !== colId)
+        : cols.filter(c => c.id !== colId);
+      if (next.length === cols.length || !next.length) return;
+      return buildColsPatch(next, prevTs ? prevTs + 1 : 0);
     });
-    return setCols(cols);
   }
 
-  async function removeCol(colId) {
-    const cols = await getCols();
-    if (cols.length <= 1) return;
-    const next = typeof colId === 'number'
-      ? cols.filter((_, idx) => idx !== colId)
-      : cols.filter(c => c.id !== colId);
-    if (next.length === cols.length || !next.length) return;
-    return setCols(next);
-  }
-
-  async function updateCol(colIdOrIndex, patch) {
-    if (!patch || (typeof patch !== 'object' && typeof patch !== 'function')) return;
-    const cols = await getCols();
-    let changed = false;
-    const next = cols.map((c, idx) => {
-      const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
-      if (!hit) return c;
-      const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
-      if (!upd || typeof upd !== 'object') return c;
-      changed = true;
-      const nextCol = { ...c, ...upd, id: c.id };
-      if ('bg' in upd) nextCol.bg = cleanBg(upd.bg);
-      if ('fonts' in upd) nextCol.fonts = cleanFonts(upd.fonts);
-      return nextCol;
+  function updateCol(colIdOrIndex, patch) {
+    if (!patch || (typeof patch !== 'object' && typeof patch !== 'function')) return Promise.resolve();
+    return enqueueColMutation(async () => {
+      const { cols, prevTs } = await readColsState();
+      let changed = false;
+      const next = cols.map((c, idx) => {
+        const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
+        if (!hit) return c;
+        const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
+        if (!upd || typeof upd !== 'object') return c;
+        changed = true;
+        const nextCol = { ...c, ...upd, id: c.id };
+        if ('bg' in upd) nextCol.bg = cleanBg(upd.bg);
+        if ('fonts' in upd) nextCol.fonts = cleanFonts(upd.fonts);
+        return nextCol;
+      });
+      if (!changed) return;
+      return buildColsPatch(next, prevTs ? prevTs + 1 : 0);
     });
-    if (!changed) return;
-    return setCols(next);
   }
 
   function setColWidth(colIdOrIndex, width) {
@@ -536,9 +663,9 @@ globalThis.xxAvePrefs = (() => {
     });
   }
 
-  function buildFeedPresetA(feed) {
+  function buildFeedPresetB(feed) {
     const fields = {};
-    for (const field of FONT_FIELDS[feed]) fields[field] = FONT_PRESET_A[field];
+    for (const field of FONT_FIELDS[feed]) fields[field] = FONT_PRESET_B[field];
     return fields;
   }
 
@@ -574,16 +701,16 @@ globalThis.xxAvePrefs = (() => {
     const key = String(presetKey || '').trim().toLowerCase();
     if (key !== 'a' && key !== 'b') return Promise.resolve();
     if (feed === undefined || feed === null || feed === '' || feed === 'all') {
-      if (key === 'b') return updateCol(colIdOrIndex, { fonts: {} });
+      if (key === 'a') return updateCol(colIdOrIndex, { fonts: {} });
       const nextFonts = {};
-      for (const f of Object.keys(FONT_FIELDS)) nextFonts[f] = buildFeedPresetA(f);
+      for (const f of Object.keys(FONT_FIELDS)) nextFonts[f] = buildFeedPresetB(f);
       return updateCol(colIdOrIndex, { fonts: nextFonts });
     }
     if (typeof feed !== 'string' || !Object.hasOwn(FONT_FIELDS, feed)) return Promise.resolve();
     return updateCol(colIdOrIndex, c => {
       const nextFonts = cleanFonts(c.fonts);
-      if (key === 'b') delete nextFonts[feed];
-      else nextFonts[feed] = buildFeedPresetA(feed);
+      if (key === 'a') delete nextFonts[feed];
+      else nextFonts[feed] = buildFeedPresetB(feed);
       return { fonts: nextFonts };
     });
   }
@@ -591,20 +718,17 @@ globalThis.xxAvePrefs = (() => {
   const setPart = (k, v) => parts.includes(k) && storageSet({ ['ave_' + k]: cleanMode(v) });
   const setMode = v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['ave_' + k, cleanMode(v)])));
   const setLanguage = v => storageSet({ language: v === 'zh' ? 'zh' : 'en' });
-  const reset = () => {
-    const cols = defaultCols();
-    const ts = Date.now();
-    return storageSet({
+  const reset = () => enqueueColMutation(() => {
+    latestColsSnapshot = null;
+    lastColsTs = 0;
+    return buildColsPatch(defaultCols(), 0, {
       ave_mode: 'xxyy',
       language: defaultLang(),
       ...Object.fromEntries(parts.map(k => ['ave_' + k, 'xxyy'])),
       ...Object.fromEntries(optKeys.map(k => ['ave_' + k, defaults[k]])),
-      ave_navItems: [...defaultNavItems],
-      ave_sidebarCols: cols,
-      ave_sidebarColsVer: 1,
-      ave_sidebarColsTs: ts
+      ave_navItems: [...defaultNavItems]
     });
-  };
+  });
 
   return {
     watch,

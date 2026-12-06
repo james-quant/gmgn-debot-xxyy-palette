@@ -167,7 +167,7 @@
   const XX_UI_FONT = '"XXYY Inter","Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif';
 
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.3';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.4.4';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };
@@ -320,8 +320,8 @@
   const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
   const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
   const FONT_PRESET_ITEMS = Object.freeze([
-    { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (紧凑 12/11/10px)', tipEn: 'Preset A (Compact 12/11/10px)' },
-    { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (默认 13/12/11px)', tipEn: 'Preset B (Default 13/12/11px)' }
+    { key: 'a', zh: '快速设置 A', en: 'Preset A', tipZh: '快速设置 A (默认 12/11/10px)', tipEn: 'Preset A (Default 12/11/10px)' },
+    { key: 'b', zh: '快速设置 B', en: 'Preset B', tipZh: '快速设置 B (放大 13/12/11px)', tipEn: 'Preset B (Large 13/12/11px)' }
   ]);
   function cleanColBg(raw) {
     if (typeof raw !== 'string') return '';
@@ -336,32 +336,33 @@
   }
   function getSidebarCols() {
     const raw = state.opts?.sidebarCols;
-    return (Array.isArray(raw) && raw.length ? raw : [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH }]).slice(0, 3);
+    return (Array.isArray(raw) && raw.length ? raw : [{ id: 'c1', active: 'monitor', width: DEFAULT_COL_WIDTH, fonts: {} }]).slice(0, 3);
   }
   function getColId(col, idx) {
     return (typeof col?.id === 'string' && col.id) ? col.id : ('c' + (idx + 1));
+  }
+  function patchSidebarColOpts(colId, patch) {
+    const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, ...patch } : c));
+    state.opts = { ...(state.opts || {}), sidebarCols: nextCols };
+    return nextCols;
   }
   function commitColWidth(colId, rawWidth) {
     const p = globalThis.xxAvePrefs;
     if (!p) return;
     const w = clampColWidth(rawWidth, p.DEFAULT_COL_WIDTH || DEFAULT_COL_WIDTH);
+    const nextCols = patchSidebarColOpts(colId, { width: w });
     if (typeof p.setColWidth === 'function') return p.setColWidth(colId, w);
-    if (typeof p.setCols === 'function') {
-      const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, width: w } : c));
-      return p.setCols(nextCols);
-    }
+    if (typeof p.setCols === 'function') return p.setCols(nextCols);
     if (typeof p.updateCol === 'function') return p.updateCol(colId, { width: w });
   }
   function commitColBg(colId, rawBg) {
     const p = globalThis.xxAvePrefs;
     if (!p) return;
     const bg = cleanColBg(rawBg);
+    const nextCols = patchSidebarColOpts(colId, { bg });
     if (typeof p.setColBg === 'function') return p.setColBg(colId, bg);
     if (typeof p.updateCol === 'function') return p.updateCol(colId, { bg });
-    if (typeof p.setCols === 'function') {
-      const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, bg } : c));
-      return p.setCols(nextCols);
-    }
+    if (typeof p.setCols === 'function') return p.setCols(nextCols);
   }
   function cleanColFontPx(raw) {
     if (typeof raw === 'string' ? raw.trim() === '' : typeof raw !== 'number') return null;
@@ -395,7 +396,7 @@
     for (const feed of Object.keys(FONT_FIELDS)) {
       const fMap = cleaned[feed] || {};
       for (const field of FONT_FIELDS[feed]) {
-        const eff = Object.hasOwn(fMap, field) ? fMap[field] : FONT_PRESET_B[field];
+        const eff = Object.hasOwn(fMap, field) ? fMap[field] : FONT_PRESET_A[field];
         if (eff !== FONT_PRESET_B[field]) allB = false;
         if (eff !== FONT_PRESET_A[field]) allA = false;
       }
@@ -409,13 +410,13 @@
   }
   function buildColPresetFonts(presetKey) {
     const key = String(presetKey || '').trim().toLowerCase();
-    if (key === 'b') return {};
-    if (key !== 'a') return null;
+    if (key === 'a') return {};
+    if (key !== 'b') return null;
     const out = {};
     for (const feed of Object.keys(FONT_FIELDS)) {
       const fields = {};
       for (const field of FONT_FIELDS[feed]) {
-        fields[field] = FONT_PRESET_A[field];
+        fields[field] = FONT_PRESET_B[field];
       }
       out[feed] = fields;
     }
@@ -427,12 +428,10 @@
     const key = String(rawPreset || '').trim().toLowerCase();
     const fonts = buildColPresetFonts(key);
     if (!fonts) return;
+    const nextCols = patchSidebarColOpts(colId, { fonts });
     if (typeof p.applyColFontPreset === 'function') return p.applyColFontPreset(colId, key);
     if (typeof p.updateCol === 'function') return p.updateCol(colId, { fonts });
-    if (typeof p.setCols === 'function') {
-      const nextCols = getSidebarCols().map((c, idx) => (getColId(c, idx) === colId ? { ...c, id: colId, fonts } : c));
-      return p.setCols(nextCols);
-    }
+    if (typeof p.setCols === 'function') return p.setCols(nextCols);
   }
 
   const OWN_MUT_SEL = '[data-xxav-sb-dock],[data-xxav-sb],[data-xxav-sb-frame],[data-xxav-frame],[data-xxyy-ave-trigger],[data-xxyy-ave-ui],[data-xxyy-ave-popover-host],[data-xxyy-ave-chart-bar],[data-xxav-spa-temp],[data-xxav-footer-switch],[data-xxav-quicknav],[data-xxav-quicknav-pop]';

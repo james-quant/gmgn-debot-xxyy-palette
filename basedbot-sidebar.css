@@ -1442,13 +1442,13 @@ aside[data-xxbb-sb] {
     flex-shrink: 0;
     content-visibility: auto;
     contain-intrinsic-size: auto 64px;
-    contain-intrinsic-size: auto max(64px, calc((var(--xxbb-fs-title, 13px) * 1.3 + var(--xxbb-fs-mc, 12px) * 1.35) * var(--xxbb-fs-scale, 1) + 22px));
+    contain-intrinsic-size: auto max(64px, calc((var(--xxbb-fs-title, 12px) * 1.3 + var(--xxbb-fs-mc, 11px) * 1.35) * var(--xxbb-fs-scale, 1) + 22px));
   }
 
   aside[data-xxbb-sb] div[data-xxbb-sb-kind="track"],
   aside[data-xxbb-sb] div[data-xxbb-sb-kind="twitter"] {
     contain-intrinsic-size: auto 100px;
-    contain-intrinsic-size: auto max(100px, calc((var(--xxbb-fs-time, 11px) + var(--xxbb-fs-maker, 13px) + var(--xxbb-fs-amount, 13px) + var(--xxbb-fs-mc, 12px)) * 1.45 * var(--xxbb-fs-scale, 1) + 24px));
+    contain-intrinsic-size: auto max(100px, calc((var(--xxbb-fs-time, 10px) + var(--xxbb-fs-maker, 12px) + var(--xxbb-fs-amount, 12px) + var(--xxbb-fs-mc, 11px)) * 1.45 * var(--xxbb-fs-scale, 1) + 24px));
   }
 
   /* Token card: avatar | symbol / MC | pct (top) / price (bottom); sizes from --xxbb-fs-* x --xxbb-fs-scale */
@@ -1576,13 +1576,13 @@ aside[data-xxbb-sb] {
   }
 
   aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="title"] {
-    font-size: calc(var(--xxbb-fs-title, 13px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-title, 12px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
   }
 
   aside[data-xxbb-sb] .xxbb-sb-tok-age {
     font-family: var(--xxbb-mono);
-    font-size: calc(var(--xxbb-fs-age, 11px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-age, 10px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     color: var(--xxbb-muted);
     flex: 0 0 auto;
@@ -1598,7 +1598,7 @@ aside[data-xxbb-sb] {
     text-overflow: ellipsis;
     font-family: var(--xxbb-mono);
     font-weight: 700;
-    font-size: calc(var(--xxbb-fs-value, 13px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-value, 12px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     color: var(--xxbb-up);
     white-space: nowrap;
@@ -1627,7 +1627,7 @@ aside[data-xxbb-sb] {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: calc(var(--xxbb-fs-mc, 12px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-mc, 11px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     color: var(--xxbb-muted);
   }
@@ -1640,7 +1640,7 @@ aside[data-xxbb-sb] {
     overflow: hidden;
     text-overflow: ellipsis;
     font-family: var(--xxbb-mono);
-    font-size: calc(var(--xxbb-fs-price, 12px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-price, 11px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     font-weight: 600;
     color: #C5C8D6;
@@ -1661,7 +1661,7 @@ aside[data-xxbb-sb] {
     overflow: hidden;
     text-overflow: ellipsis;
     font-family: var(--xxbb-mono);
-    font-size: calc(var(--xxbb-fs-pct, 12px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-pct, 11px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     font-weight: 700;
     color: var(--xxbb-up);
@@ -1801,7 +1801,7 @@ aside[data-xxbb-sb] {
     align-items: center;
     min-height: 18px;
     font-family: var(--xxbb-mono);
-    font-size: calc(var(--xxbb-fs-time, 11px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-time, 10px) * var(--xxbb-fs-scale, 1));
     line-height: 1.4;
     color: var(--xxbb-muted);
   }
@@ -1815,8 +1815,8 @@ aside[data-xxbb-sb] {
   }
 
   aside[data-xxbb-sb] .xxbb-sb-av-wallet {
-    width: calc(var(--xxbb-fs-maker, 13px) * var(--xxbb-fs-scale, 1) * 1.35);
-    height: calc(var(--xxbb-fs-maker, 13px) * var(--xxbb-fs-scale, 1) * 1.35);
+    width: calc(var(--xxbb-fs-maker, 12px) * var(--xxbb-fs-scale, 1) * 1.35);
+    height: calc(var(--xxbb-fs-maker, 12px) * var(--xxbb-fs-scale, 1) * 1.35);
     min-width: 14px;
     min-height: 14px;
     border-radius: 50%;
@@ -1834,7 +1834,7 @@ aside[data-xxbb-sb] {
 
   aside[data-xxbb-sb] .xxbb-sb-av-emoji {
     display: block;
-    font-size: calc(var(--xxbb-fs-maker, 13px) * var(--xxbb-fs-scale, 1) * 0.82);
+    font-size: calc(var(--xxbb-fs-maker, 12px) * var(--xxbb-fs-scale, 1) * 0.82);
     line-height: 1;
     font-style: normal;
     text-align: center;
@@ -1868,7 +1868,7 @@ aside[data-xxbb-sb] {
     background: transparent;
     color: var(--xxbb-ink);
     font: 400 12.5px/1.4 var(--xxbb-font);
-    font-size: calc(var(--xxbb-fs-maker, 13px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-maker, 12px) * var(--xxbb-fs-scale, 1));
     flex: 1 1 0%;
     min-width: 0;
     overflow: hidden;
@@ -1955,7 +1955,7 @@ aside[data-xxbb-sb] {
   }
 
   aside[data-xxbb-sb] .xxbb-sb-side {
-    font-size: calc(var(--xxbb-fs-side, 12px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-side, 11px) * var(--xxbb-fs-scale, 1));
     line-height: 1.4;
     font-weight: 600;
     color: var(--xxbb-muted);
@@ -1985,7 +1985,7 @@ aside[data-xxbb-sb] {
   aside[data-xxbb-sb] .xxbb-sb-amt {
     font-style: normal;
     font-family: var(--xxbb-mono);
-    font-size: calc(var(--xxbb-fs-amount, 13px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-amount, 12px) * var(--xxbb-fs-scale, 1));
     line-height: 1.4;
     font-weight: 600;
     color: var(--xxbb-ink);
@@ -2072,7 +2072,7 @@ aside[data-xxbb-sb] {
 
   aside[data-xxbb-sb] .xxbb-sb-tok-pill em {
     font-style: normal;
-    font-size: calc(var(--xxbb-fs-symbol, 13px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-symbol, 12px) * var(--xxbb-fs-scale, 1));
     line-height: 1.4;
     font-weight: 700;
     color: var(--xxbb-ink);
@@ -2089,7 +2089,7 @@ aside[data-xxbb-sb] {
     gap: 4px;
     min-height: 18px;
     font-family: var(--xxbb-mono);
-    font-size: calc(var(--xxbb-fs-mc, 12px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-mc, 11px) * var(--xxbb-fs-scale, 1));
     line-height: 1.4;
     color: var(--xxbb-muted);
     min-width: 0;
@@ -2148,7 +2148,7 @@ aside[data-xxbb-sb] {
 
   aside[data-xxbb-sb] .xxbb-sb-tw-name {
     color: var(--xxbb-ink);
-    font-size: calc(var(--xxbb-fs-author, 13px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-author, 12px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     font-weight: 700;
     white-space: nowrap;
@@ -2158,7 +2158,7 @@ aside[data-xxbb-sb] {
 
   aside[data-xxbb-sb] .xxbb-sb-tw-handle {
     color: var(--xxbb-muted);
-    font-size: calc(var(--xxbb-fs-meta, 11px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-meta, 10px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     white-space: nowrap;
     overflow: hidden;
@@ -2178,7 +2178,7 @@ aside[data-xxbb-sb] {
   aside[data-xxbb-sb] .xxbb-sb-tw-ago {
     flex: none;
     font-family: var(--xxbb-mono);
-    font-size: calc(var(--xxbb-fs-meta, 11px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-meta, 10px) * var(--xxbb-fs-scale, 1));
     line-height: 1.3;
     color: var(--xxbb-muted);
   }
@@ -2197,7 +2197,7 @@ aside[data-xxbb-sb] {
 
   aside[data-xxbb-sb] .xxbb-sb-tw-body {
     margin: 0;
-    font-size: calc(var(--xxbb-fs-body, 13px) * var(--xxbb-fs-scale, 1));
+    font-size: calc(var(--xxbb-fs-body, 12px) * var(--xxbb-fs-scale, 1));
     line-height: 1.45;
     color: #DCDEE6;
     white-space: pre-line;

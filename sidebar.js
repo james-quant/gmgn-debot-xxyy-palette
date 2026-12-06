@@ -5232,9 +5232,9 @@
     track: ['maker', 'side', 'amount', 'symbol', 'mc', 'time'],
     twitter: ['author', 'body', 'meta']
   });
-  const FONT_DEFAULTS = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
   const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
-  const FONT_PRESET_B = FONT_DEFAULTS;
+  const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_DEFAULTS = FONT_PRESET_A;
   const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
   const ALL_FONT_FIELDS = Object.keys(FONT_DEFAULTS);
   const FONT_FIELD_LABELS = Object.freeze({
@@ -5318,11 +5318,11 @@
   }
 
   function buildColPresetFonts(presetKey) {
-    if (presetKey !== 'a') return {};
+    if (presetKey !== 'b') return {};
     const out = {};
     for (const f of Object.keys(FONT_FIELDS)) {
       const feedMap = {};
-      for (const field of FONT_FIELDS[f]) feedMap[field] = FONT_PRESET_A[field];
+      for (const field of FONT_FIELDS[f]) feedMap[field] = FONT_PRESET_B[field];
       out[f] = feedMap;
     }
     return out;
@@ -5993,12 +5993,12 @@
       const presetA = mkPresetBtn(
         'a',
         zh ? '快速设置 A' : 'Preset A',
-        zh ? '快速设置 A · 原生紧凑 (12/11/10px)' : 'Preset A · Native compact (12/11/10px)'
+        zh ? '快速设置 A · 默认原生 (12/11/10px)' : 'Preset A · Default native (12/11/10px)'
       );
       const presetB = mkPresetBtn(
         'b',
         zh ? '快速设置 B' : 'Preset B',
-        zh ? '快速设置 B · 默认字号 (13/12/11px)' : 'Preset B · Default (13/12/11px)'
+        zh ? '快速设置 B · 舒适放大 (13/12/11px)' : 'Preset B · Large (13/12/11px)'
       );
       presetRow.append(presetA, presetB);
       const grid = document.createElement('div');
@@ -6047,18 +6047,21 @@
       box.append(head, presetRow, grid);
       view.cfgFontRefs = { resetBtn, presetA, presetB, rows };
     }
+    let hasCustom = false;
     for (const field of fields) {
       const refs = view.cfgFontRefs.rows.get(field);
       if (!refs) continue;
-      const custom = Object.hasOwn(overrides, field);
-      const px = custom ? overrides[field] : FONT_DEFAULTS[field];
+      const hasOverride = Object.hasOwn(overrides, field);
+      const custom = hasOverride && overrides[field] !== FONT_DEFAULTS[field];
+      if (custom) hasCustom = true;
+      const px = hasOverride ? overrides[field] : FONT_DEFAULTS[field];
       const text = px + 'px';
       if (refs.val.textContent !== text) refs.val.textContent = text;
       refs.row.dataset.custom = String(custom);
       refs.minus.disabled = px <= FONT_MIN;
       refs.plus.disabled = px >= FONT_MAX;
     }
-    view.cfgFontRefs.resetBtn.disabled = !Object.keys(overrides).length;
+    view.cfgFontRefs.resetBtn.disabled = !hasCustom;
     const activePreset = detectColFontPreset(col, feed);
     view.cfgFontRefs.presetA.setAttribute('aria-pressed', String(activePreset === 'a'));
     view.cfgFontRefs.presetB.setAttribute('aria-pressed', String(activePreset === 'b'));
@@ -7953,7 +7956,18 @@
       if ((col.active === 'recent' || col.active === 'trending')
         && (col.tokSort?.dir !== 'none' || col.tokSort?.period !== '24h')) {
         const resetSort = { period: '24h', dir: 'none' };
-        mutateCol(col.id, c => { c.tokSort = { ...resetSort }; });
+        const prefs = globalThis.xxPrefs;
+        if (typeof prefs?.updateCol === 'function') {
+          if (Array.isArray(currentOpts.sidebarCols)) {
+            currentOpts = {
+              ...currentOpts,
+              sidebarCols: currentOpts.sidebarCols.map(c => (c.id === col.id ? { ...c, tokSort: { ...resetSort } } : c))
+            };
+          }
+          prefs.updateCol(col.id, { tokSort: resetSort });
+        } else {
+          mutateCol(col.id, c => { c.tokSort = { ...resetSort }; });
+        }
         col = { ...col, tokSort: resetSort };
       }
     }

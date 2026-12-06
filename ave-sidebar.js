@@ -3753,9 +3753,9 @@
     track: ['maker', 'side', 'amount', 'symbol', 'mc', 'time'],
     twitter: ['author', 'body', 'meta']
   });
-  const FONT_DEFAULTS_LOCAL = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
   const FONT_PRESET_A = Object.freeze({ title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12, maker: 12, side: 11, amount: 12, symbol: 12, time: 10, author: 12, body: 12, meta: 10 });
-  const FONT_PRESET_B = FONT_DEFAULTS_LOCAL;
+  const FONT_PRESET_B = Object.freeze({ title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13, maker: 13, side: 12, amount: 13, symbol: 13, time: 11, author: 13, body: 13, meta: 11 });
+  const FONT_DEFAULTS_LOCAL = FONT_PRESET_A;
   const FONT_PRESETS = Object.freeze({ a: FONT_PRESET_A, b: FONT_PRESET_B });
   const FONT_FIELD_LABELS = Object.freeze({
     title: ['名称', 'Symbol'], mc: ['市值', 'MC'], price: ['价格', 'Price'], pct: ['涨跌', 'Change'],
@@ -3832,12 +3832,12 @@
   }
 
   function buildColPresetFonts(presetKey) {
-    if (presetKey !== 'a') return {};
+    if (presetKey !== 'b') return {};
     const { fields } = fontSpec();
     const out = {};
     for (const f of Object.keys(fields)) {
       const feedMap = {};
-      for (const field of fields[f]) feedMap[field] = FONT_PRESET_A[field];
+      for (const field of fields[f]) feedMap[field] = FONT_PRESET_B[field];
       out[f] = feedMap;
     }
     return out;
@@ -3867,15 +3867,19 @@
     const { defs, min, max } = fontSpec();
     const feed = fontFeedForCol(col);
     const over = cleanColFonts(col?.fonts)[feed] || {};
+    let hasCustom = false;
     for (const [field, r] of Object.entries(view.cfgFontRows)) {
-      const px = Number.isFinite(over[field]) ? over[field] : defs[field];
+      const hasOverride = Object.hasOwn(over, field) && Number.isFinite(over[field]);
+      const custom = hasOverride && over[field] !== defs[field];
+      if (custom) hasCustom = true;
+      const px = hasOverride ? over[field] : defs[field];
       const txt = px + 'px';
       if (r.val.textContent !== txt) r.val.textContent = txt;
-      r.val.dataset.custom = String(Number.isFinite(over[field]) && over[field] !== defs[field]);
+      r.val.dataset.custom = String(custom);
       r.dec.disabled = px <= min;
       r.inc.disabled = px >= max;
     }
-    if (view.cfgFontReset) view.cfgFontReset.disabled = !Object.keys(over).length;
+    if (view.cfgFontReset) view.cfgFontReset.disabled = !hasCustom;
     if (view.cfgFontPresets) {
       const activePreset = detectColFontPreset(col, feed);
       view.cfgFontPresets.a?.setAttribute('aria-pressed', String(activePreset === 'a'));
@@ -3992,12 +3996,12 @@
       const presetA = mkPresetBtn(
         'a',
         zh ? '快速设置 A' : 'Preset A',
-        zh ? '快速设置 A · 原生紧凑 (12/11/10px)' : 'Preset A · Native compact (12/11/10px)'
+        zh ? '快速设置 A · 默认原生 (12/11/10px)' : 'Preset A · Default native (12/11/10px)'
       );
       const presetB = mkPresetBtn(
         'b',
         zh ? '快速设置 B' : 'Preset B',
-        zh ? '快速设置 B · 默认字号 (13/12/11px)' : 'Preset B · Default (13/12/11px)'
+        zh ? '快速设置 B · 舒适放大 (13/12/11px)' : 'Preset B · Large (13/12/11px)'
       );
       presetRow.append(presetA, presetB);
       const grid = document.createElement('div');
@@ -5664,8 +5668,22 @@
     if (!view.sortSessionInit) {
       view.sortSessionInit = true;
       if ((col.active === 'recent' || col.active === 'trending') && (col.tokSort?.dir !== 'none' || col.tokSort?.period !== '24h')) {
-        col = { ...col, tokSort: { period: '24h', dir: 'none' } };
-        mutateCol(col.id, c => { c.tokSort = { period: '24h', dir: 'none' }; });
+        const resetSort = { period: '24h', dir: 'none' };
+        const prefs = globalThis.xxAvePrefs;
+        if (typeof prefs?.updateCol === 'function') {
+          const patchSort = list => list.map(c => (c.id === col.id ? { ...c, tokSort: { ...resetSort } } : c));
+          if (Array.isArray(currentOpts.sidebarCols) || Array.isArray(currentOpts.cols)) {
+            currentOpts = {
+              ...currentOpts,
+              ...(Array.isArray(currentOpts.sidebarCols) ? { sidebarCols: patchSort(currentOpts.sidebarCols) } : {}),
+              ...(Array.isArray(currentOpts.cols) ? { cols: patchSort(currentOpts.cols) } : {})
+            };
+          }
+          prefs.updateCol(col.id, { tokSort: resetSort });
+        } else {
+          mutateCol(col.id, c => { c.tokSort = { ...resetSort }; });
+        }
+        col = { ...col, tokSort: resetSort };
       }
     }
     const zh = isZh();

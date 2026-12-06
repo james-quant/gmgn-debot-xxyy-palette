@@ -1402,13 +1402,13 @@ aside[data-xxdb-sb] {
     flex-shrink: 0;
     content-visibility: auto;
     contain-intrinsic-size: auto 62px;
-    contain-intrinsic-size: auto max(62px, calc((var(--xxdb-fs-title, 13px) * 1.3 + var(--xxdb-fs-mc, 12px) * 1.35) * var(--xxdb-fs-scale, 1) + 22px));
+    contain-intrinsic-size: auto max(62px, calc((var(--xxdb-fs-title, 12px) * 1.3 + var(--xxdb-fs-mc, 11px) * 1.35) * var(--xxdb-fs-scale, 1) + 22px));
   }
 
   aside[data-xxdb-sb] div[data-xxdb-sb-kind="track"],
   aside[data-xxdb-sb] div[data-xxdb-sb-kind="twitter"] {
     contain-intrinsic-size: auto 100px;
-    contain-intrinsic-size: auto max(100px, calc((var(--xxdb-fs-time, 11px) + var(--xxdb-fs-maker, 13px) + var(--xxdb-fs-amount, 13px) + var(--xxdb-fs-mc, 12px)) * 1.45 * var(--xxdb-fs-scale, 1) + 24px));
+    contain-intrinsic-size: auto max(100px, calc((var(--xxdb-fs-time, 10px) + var(--xxdb-fs-maker, 12px) + var(--xxdb-fs-amount, 12px) + var(--xxdb-fs-mc, 11px)) * 1.45 * var(--xxdb-fs-scale, 1) + 24px));
   }
 
   /* Token card: avatar | symbol over MC | pct over price (sub row flattened into the grid) */
@@ -1534,7 +1534,7 @@ aside[data-xxdb-sb] {
     min-width: 0;
     overflow: hidden;
     color: var(--xxdb-ink);
-    font-size: calc(var(--xxdb-fs-title, 13px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-title, 12px) * var(--xxdb-fs-scale, 1));
     line-height: 1.3;
     font-weight: 700;
     white-space: nowrap;
@@ -1542,7 +1542,7 @@ aside[data-xxdb-sb] {
   }
 
   aside[data-xxdb-sb] .xxdb-sb-tok-age {
-    font-size: calc(var(--xxdb-fs-age, 11px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-age, 10px) * var(--xxdb-fs-scale, 1));
     line-height: 1.3;
     color: var(--xxdb-muted);
     flex: 0 0 auto;
@@ -1558,7 +1558,7 @@ aside[data-xxdb-sb] {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    font: 700 calc(var(--xxdb-fs-value, 13px) * var(--xxdb-fs-scale, 1))/1.3 var(--xxdb-font);
+    font: 700 calc(var(--xxdb-fs-value, 12px) * var(--xxdb-fs-scale, 1))/1.3 var(--xxdb-font);
     color: var(--xxdb-up);
     white-space: nowrap;
   }
@@ -1595,7 +1595,7 @@ aside[data-xxdb-sb] {
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--xxdb-muted);
-    font-size: calc(var(--xxdb-fs-mc, 12px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-mc, 11px) * var(--xxdb-fs-scale, 1));
     line-height: 1.3;
   }
 
@@ -1609,7 +1609,7 @@ aside[data-xxdb-sb] {
     text-overflow: ellipsis;
     white-space: nowrap;
     color: #C8CBD8;
-    font-size: calc(var(--xxdb-fs-price, 12px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-price, 11px) * var(--xxdb-fs-scale, 1));
     line-height: 1.3;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -1623,7 +1623,7 @@ aside[data-xxdb-sb] {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: calc(var(--xxdb-fs-pct, 12px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-pct, 11px) * var(--xxdb-fs-scale, 1));
     line-height: 1.3;
     font-weight: 700;
     color: var(--xxdb-up);
@@ -1729,7 +1729,7 @@ aside[data-xxdb-sb] {
   }
 
   aside[data-xxdb-sb] .xxdb-sb-mon-inflow {
-    font-size: calc((var(--xxdb-fs-value, 13px) - 1px) * var(--xxdb-fs-scale, 1));
+    font-size: calc((var(--xxdb-fs-value, 12px) - 1px) * var(--xxdb-fs-scale, 1));
     line-height: 1.35;
     font-weight: 600;
     color: var(--xxdb-up);
@@ -1764,7 +1764,7 @@ aside[data-xxdb-sb] {
     justify-content: space-between;
     align-items: center;
     min-height: 18px;
-    font-size: calc(var(--xxdb-fs-time, 11px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-time, 10px) * var(--xxdb-fs-scale, 1));
     line-height: 1.4;
     color: var(--xxdb-muted);
   }
@@ -1805,7 +1805,7 @@ aside[data-xxdb-sb] {
     margin: 0;
     background: transparent;
     color: var(--xxdb-ink);
-    font: 400 calc(var(--xxdb-fs-maker, 13px) * var(--xxdb-fs-scale, 1))/1.4 var(--xxdb-font);
+    font: 400 calc(var(--xxdb-fs-maker, 12px) * var(--xxdb-fs-scale, 1))/1.4 var(--xxdb-font);
     flex: 1 1 0%;
     min-width: 0;
     overflow: hidden;
@@ -1879,7 +1879,7 @@ aside[data-xxdb-sb] {
   }
 
   aside[data-xxdb-sb] .xxdb-sb-side {
-    font-size: calc(var(--xxdb-fs-side, 12px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-side, 11px) * var(--xxdb-fs-scale, 1));
     font-weight: 600;
     color: var(--xxdb-muted);
     flex: 0 0 auto;
@@ -1907,7 +1907,7 @@ aside[data-xxdb-sb] {
 
   aside[data-xxdb-sb] .xxdb-sb-amt {
     font-style: normal;
-    font-size: calc(var(--xxdb-fs-amount, 13px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-amount, 12px) * var(--xxdb-fs-scale, 1));
     font-weight: 600;
     color: var(--xxdb-ink);
     flex: 0 0 auto;
@@ -1944,7 +1944,7 @@ aside[data-xxdb-sb] {
 
   aside[data-xxdb-sb] .xxdb-sb-tok-pill em {
     font-style: normal;
-    font-size: calc(var(--xxdb-fs-symbol, 13px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-symbol, 12px) * var(--xxdb-fs-scale, 1));
     line-height: 1.4;
     font-weight: 700;
     color: var(--xxdb-ink);
@@ -1960,7 +1960,7 @@ aside[data-xxdb-sb] {
     align-items: center;
     gap: 4px;
     min-height: 18px;
-    font-size: calc(var(--xxdb-fs-mc, 12px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-mc, 11px) * var(--xxdb-fs-scale, 1));
     line-height: 1.4;
     color: var(--xxdb-muted);
     min-width: 0;
@@ -2019,7 +2019,7 @@ aside[data-xxdb-sb] {
 
   aside[data-xxdb-sb] .xxdb-sb-tw-name {
     color: var(--xxdb-ink);
-    font-size: calc(var(--xxdb-fs-author, 13px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-author, 12px) * var(--xxdb-fs-scale, 1));
     font-weight: 700;
     white-space: nowrap;
     overflow: hidden;
@@ -2028,7 +2028,7 @@ aside[data-xxdb-sb] {
 
   aside[data-xxdb-sb] .xxdb-sb-tw-handle {
     color: var(--xxdb-muted);
-    font-size: calc(var(--xxdb-fs-meta, 11px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-meta, 10px) * var(--xxdb-fs-scale, 1));
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2040,13 +2040,13 @@ aside[data-xxdb-sb] {
     border-radius: 3px;
     background: var(--xxdb-chip);
     color: #B7BAC9;
-    font-size: calc((var(--xxdb-fs-meta, 11px) - 1px) * var(--xxdb-fs-scale, 1));
+    font-size: calc((var(--xxdb-fs-meta, 10px) - 1px) * var(--xxdb-fs-scale, 1));
     line-height: 1.5;
   }
 
   aside[data-xxdb-sb] .xxdb-sb-tw-ago {
     flex: none;
-    font-size: calc(var(--xxdb-fs-meta, 11px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-meta, 10px) * var(--xxdb-fs-scale, 1));
     color: var(--xxdb-muted);
   }
 
@@ -2064,7 +2064,7 @@ aside[data-xxdb-sb] {
 
   aside[data-xxdb-sb] .xxdb-sb-tw-body {
     margin: 0;
-    font-size: calc(var(--xxdb-fs-body, 13px) * var(--xxdb-fs-scale, 1));
+    font-size: calc(var(--xxdb-fs-body, 12px) * var(--xxdb-fs-scale, 1));
     line-height: 1.45;
     color: #DCDEE6;
     white-space: pre-line;
@@ -2080,7 +2080,7 @@ aside[data-xxdb-sb] {
     border-radius: 5px;
     background: var(--xxdb-panel);
     border-left: 2px solid var(--xxdb-selected);
-    font-size: calc((var(--xxdb-fs-body, 13px) - 1px) * var(--xxdb-fs-scale, 1));
+    font-size: calc((var(--xxdb-fs-body, 12px) - 1px) * var(--xxdb-fs-scale, 1));
     line-height: 1.45;
     color: #B7C3DF;
     white-space: pre-line;
@@ -2108,7 +2108,7 @@ aside[data-xxdb-sb] {
   }
 
   aside[data-xxdb-sb] .xxdb-sb-tw-quote-author {
-    font-size: calc((var(--xxdb-fs-author, 13px) - 2px) * var(--xxdb-fs-scale, 1));
+    font-size: calc((var(--xxdb-fs-author, 12px) - 2px) * var(--xxdb-fs-scale, 1));
     font-weight: 700;
     color: var(--xxdb-ink);
     flex: 0 1 auto;
@@ -2119,7 +2119,7 @@ aside[data-xxdb-sb] {
   }
 
   aside[data-xxdb-sb] .xxdb-sb-tw-quote-handle {
-    font-size: calc((var(--xxdb-fs-meta, 11px) - 0.5px) * var(--xxdb-fs-scale, 1));
+    font-size: calc((var(--xxdb-fs-meta, 10px) - 0.5px) * var(--xxdb-fs-scale, 1));
     color: var(--xxdb-muted);
     flex: 0 1 auto;
     min-width: 0;
@@ -2131,13 +2131,13 @@ aside[data-xxdb-sb] {
   aside[data-xxdb-sb] .xxdb-sb-tw-quote-ago {
     margin-left: auto;
     flex: none;
-    font-size: calc((var(--xxdb-fs-meta, 11px) - 1px) * var(--xxdb-fs-scale, 1));
+    font-size: calc((var(--xxdb-fs-meta, 10px) - 1px) * var(--xxdb-fs-scale, 1));
     color: var(--xxdb-muted);
   }
 
   aside[data-xxdb-sb] .xxdb-sb-tw-quote-text {
     margin: 0;
-    font-size: calc((var(--xxdb-fs-body, 13px) - 1.5px) * var(--xxdb-fs-scale, 1));
+    font-size: calc((var(--xxdb-fs-body, 12px) - 1.5px) * var(--xxdb-fs-scale, 1));
     line-height: 1.4;
     color: var(--xxdb-muted);
     white-space: pre-line;

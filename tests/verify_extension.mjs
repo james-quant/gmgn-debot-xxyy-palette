@@ -51,12 +51,12 @@ check('node --check passes on all 28 JS files', () => {
   }
 });
 
-// 1. Manifest v1.4.3, strict 4-site content_scripts separation & referenced file completeness
-check('manifest.json v1.4.3, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
+// 1. Manifest v1.4.4, strict 4-site content_scripts separation & referenced file completeness
+check('manifest.json v1.4.4, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
   const m = JSON.parse(raw);
-  assert.equal(m.version, '1.4.3');
-  assert.ok(String(m.action?.default_title || '').includes('1.4.3'), 'default_title should include 1.4.3');
+  assert.equal(m.version, '1.4.4');
+  assert.ok(String(m.action?.default_title || '').includes('1.4.4'), 'default_title should include 1.4.4');
   assert.ok(m.action?.default_popup);
   assert.deepEqual(m.permissions, ['storage'], 'permissions must strictly be ["storage"]');
   assert.equal(m.host_permissions, undefined, 'manifest must not declare host_permissions');
@@ -225,9 +225,9 @@ check('All CSS files have balanced { } braces, closed comments, zero html.dark[ 
   }
 
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui.js'), 'utf8');
-  assert.ok(uiSrc.includes("'1.4.3'"), 'ui.js fallback version should be 1.4.3');
+  assert.ok(uiSrc.includes("'1.4.4'"), 'ui.js fallback version should be 1.4.4');
   for (const vFile of ['popup.js', 'debot.js', 'basedbot.js', 'ave.js']) {
-    assert.ok(readText(vFile).includes("'1.4.3'"), `${vFile} fallback version should be 1.4.3`);
+    assert.ok(readText(vFile).includes("'1.4.4'"), `${vFile} fallback version should be 1.4.4`);
   }
   assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(uiSrc), 'ui.js should contain Liquid Glass backdrop-filter');
 });
@@ -1778,7 +1778,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
     navigator: { language: 'zh-CN' },
     document: popDoc,
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.3' }) },
+      runtime: { getManifest: () => ({ version: '1.4.4' }) },
       storage: {
         local: {
           async get(keys) {
@@ -1813,7 +1813,7 @@ await checkAsync('DeBot debot-prefs.js, debot.js helpers, debot-chart.js origin/
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ave-prefs.js'), 'utf8'), popCtx);
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8'), popCtx);
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(domById.get('version').textContent, 'v1.4.3');
+  assert.equal(domById.get('version').textContent, 'v1.4.4');
   assert.equal(domById.get('site-gmgn').getAttribute('aria-selected'), 'true');
   const gmgnAddBtn = domById.get('addCol');
   assert.ok(gmgnAddBtn, 'GMGN popup tab must render + Add column button');
@@ -9790,7 +9790,7 @@ await checkAsync('Parity audit regressions: 6-col/8-col row classifiers, non-tok
   const popCtx = {
     navigator: { language: 'en-US' },
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.3' }) },
+      runtime: { getManifest: () => ({ version: '1.4.4' }) },
       storage: {
         local: {
           get: async keys => {
@@ -10597,7 +10597,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
       env.ctx.setInterval = () => 1;
       env.ctx.clearInterval = () => {};
-      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
+      env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: { local: { set: async () => {}, get: async () => ({}) }, onChanged: { addListener: () => {} } } };
       if (scriptFile === 'ui.js') {
         env.htmlEl.classList.add('dark');
         env.ctx.xxPrefs = { parts: ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'], defaults: { forceDark: false, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: true, sidebarCollapsed: false, sidebarNewTab: false }, mode: () => {}, part: () => {}, opt: () => {}, lang: () => {}, reset: () => {}, addCol: () => {} };
@@ -10652,7 +10652,7 @@ await checkAsync('4-bug regression suite: BasedBot non-docking, SPA/K-line non-f
       const popCtx55 = {
         navigator: { platform, language: 'zh-CN' },
         chrome: {
-          runtime: { getManifest: () => ({ version: '1.4.3' }) },
+          runtime: { getManifest: () => ({ version: '1.4.4' }) },
           storage: {
             local: {
               get: async keys => { const out = {}; for (const k of keys) if (k in popStore55) out[k] = popStore55[k]; return out; },
@@ -14149,7 +14149,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     assert.equal(latestOpts.sidebarCols[0].width, 288, `${spec.file}: invalid width fallback -> 288`);
 
     // Simulate external popup update where *sidebarCols precedes *sidebarColsTs in object key order
-    const incomingTs = 88888888;
+    const incomingTs = Math.max(88888888, (Number(store[spec.tsKey]) || 0) + 1000);
     const chOrdered = {
       [spec.colsKey]: { newValue: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 416 }, { id: 'c2', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320 }] },
       [spec.tsKey]: { newValue: incomingTs }
@@ -14237,7 +14237,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     ave_sidebarColsTs: 1000
   };
   popEnv.ctx.chrome = makeChromeStore(popStore);
-  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.3' }) };
+  popEnv.ctx.chrome.runtime = { getManifest: () => ({ version: '1.4.4' }) };
   vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
   vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -14318,7 +14318,7 @@ await checkAsync('69. 4-DEX per-column width controls in *prefs.js, popup.js, Al
     env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
     env.ctx.setInterval = () => 1;
     env.ctx.clearInterval = () => {};
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -16627,7 +16627,7 @@ await checkAsync('76. 4-DEX per-column custom background color swatch schema, po
       ave_sidebarCols: [{ id: 'a1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, bg: '' }],
       ave_sidebarColsTs: 1000
     });
-    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.3' }) } };
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.4' }) } };
     vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -16691,7 +16691,7 @@ await checkAsync('76. 4-DEX per-column custom background color swatch schema, po
     env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
     env.ctx.setInterval = () => 1;
     env.ctx.clearInterval = () => {};
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } } };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -16970,9 +16970,9 @@ await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet a
     twitter: ['author', 'body', 'meta']
   };
   const EXPECTED_FONT_DEFAULTS = {
-    title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13,
-    maker: 13, side: 12, amount: 13, symbol: 13, time: 11,
-    author: 13, body: 13, meta: 11
+    title: 12, mc: 11, price: 11, pct: 11, age: 10, value: 12,
+    maker: 12, side: 11, amount: 12, symbol: 12, time: 10,
+    author: 12, body: 12, meta: 10
   };
   const EXPECTED_UNIT_CHAINS = [
     ['base', '0.42 ETH', 'ETH', '#4C8DFF'],
@@ -17439,7 +17439,7 @@ await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet a
     {
       file: 'sidebar.css', prefix: 'xxsb', av: '.sb-tok-av', sub: '.sb-tok-sub', badge: '.sb-lp-badge', price: '.sb-tok-price',
       monWallets: '.sb-mon-wallets', monWRow: '.sb-mon-w-row',
-      intrinsicRe: /\[data-xxsb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+64px;[^}]*contain-intrinsic-size:\s*auto\s+max\(64px,\s*calc\(\(var\(--xxsb-fs-title,\s*13px\)\s*\*\s*1\.3\s*\+\s*var\(--xxsb-fs-mc,\s*12px\)\s*\*\s*1\.35\)\s*\*\s*var\(--xxsb-fs-scale,\s*1\)\s*\+\s*22px\)\);/s,
+      intrinsicRe: /\[data-xxsb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+64px;[^}]*contain-intrinsic-size:\s*auto\s+max\(64px,\s*calc\(\(var\(--xxsb-fs-title,\s*12px\)\s*\*\s*1\.3\s*\+\s*var\(--xxsb-fs-mc,\s*11px\)\s*\*\s*1\.35\)\s*\*\s*var\(--xxsb-fs-scale,\s*1\)\s*\+\s*22px\)\);/s,
       gridRe: /a\[data-xxsb-kind="token"\]\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*36px\b[^}]*"av top pct"\s*"av mc price"/s,
       pctTopRe: /\.sb-tok-pct\s*\{[^}]*grid-area:\s*pct;/s,
       priceBotRe: /\.sb-tok-price\s*\{[^}]*grid-area:\s*price;/s,
@@ -17448,7 +17448,7 @@ await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet a
     {
       file: 'debot-sidebar.css', prefix: 'xxdb-sb', av: '.xxdb-sb-tok-av', sub: '.xxdb-sb-tok-sub', badge: '.xxdb-sb-lp-badge', price: '.xxdb-sb-tok-price',
       monWallets: '.xxdb-sb-mon-wallets', monWRow: '.xxdb-sb-mon-wrow',
-      intrinsicRe: /\[data-xxdb-sb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+max\(62px,\s*calc\(\(var\(--xxdb-fs-title,\s*13px\)\s*\*\s*1\.3\s*\+\s*var\(--xxdb-fs-mc,\s*12px\)\s*\*\s*1\.35\)\s*\*\s*var\(--xxdb-fs-scale,\s*1\)\s*\+\s*22px\)\);/s,
+      intrinsicRe: /\[data-xxdb-sb-part="row"\]\s*\{[^}]*contain-intrinsic-size:\s*auto\s+max\(62px,\s*calc\(\(var\(--xxdb-fs-title,\s*12px\)\s*\*\s*1\.3\s*\+\s*var\(--xxdb-fs-mc,\s*11px\)\s*\*\s*1\.35\)\s*\*\s*var\(--xxdb-fs-scale,\s*1\)\s*\+\s*22px\)\);/s,
       gridRe: /a\[data-xxdb-sb-kind="token"\]\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*36px\s+minmax\(0,\s*1fr\)\s+auto;[^}]*"av top pct"\s*"av mc price"/s,
       pctTopRe: /\.xxdb-sb-tok-pct\s*\{[^}]*grid-row:\s*1;[^}]*grid-column:\s*3;/s,
       priceBotRe: /\.xxdb-sb-tok-price\s*\{[^}]*grid-row:\s*2;[^}]*grid-column:\s*3;/s,
@@ -17482,7 +17482,7 @@ await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet a
     assert.match(css, new RegExp(`${esc(cssSpec.sub)}\\s*\\{[^}]*display:\\s*contents`, 's'), `${cssSpec.file}: ${cssSpec.sub} uses display: contents`);
     assert.match(css, cssSpec.intrinsicRe, `${cssSpec.file}: [data-${pfx}-part="row"] sets font-scaled contain-intrinsic-size`);
     const fsPfx = pfx.replace(/-sb$/, '');
-    for (const [fKey, fDef] of Object.entries({ title: '13px', mc: '12px', price: '12px', pct: '12px', age: '11px' })) {
+    for (const [fKey, fDef] of Object.entries({ title: '12px', mc: '11px', price: '11px', pct: '11px', age: '10px' })) {
       const fallbacks = [...css.matchAll(new RegExp(`var\\(--${fsPfx}-fs-${fKey},\\s*([^)]+)\\)`, 'g'))].map(m => m[1].trim());
       assert.ok(fallbacks.length >= 1, `${cssSpec.file}: defines var(--${fsPfx}-fs-${fKey}, ${fDef}) fallback`);
       for (const actual of fallbacks) {
@@ -17717,10 +17717,10 @@ await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet a
     assert.ok(aside, `${spec.name}: aside mounted`);
     assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '18px', `${spec.name}: merges monitor.title override (18px)`);
     assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'pct'), '16px', `${spec.name}: merges monitor.pct override (16px)`);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'mc'), '12px', `${spec.name}: merges FONT_DEFAULTS.mc (12px)`);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'price'), '12px', `${spec.name}: merges FONT_DEFAULTS.price (12px)`);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'age'), '11px', `${spec.name}: merges FONT_DEFAULTS.age (11px)`);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'value'), '13px', `${spec.name}: merges FONT_DEFAULTS.value (13px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'mc'), '11px', `${spec.name}: merges FONT_DEFAULTS.mc (11px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'price'), '11px', `${spec.name}: merges FONT_DEFAULTS.price (11px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'age'), '10px', `${spec.name}: merges FONT_DEFAULTS.age (10px)`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'value'), '12px', `${spec.name}: merges FONT_DEFAULTS.value (12px)`);
     assert.notEqual(aside.style.getPropertyValue(spec.fsPrefix + 'amount'), '20px', `${spec.name}: inactive track.amount override does not leak onto monitor`);
 
     // Width-adaptive font scale: 0.88 at 200px, 1 at 288px, 1.2 at 420px
@@ -17766,9 +17766,9 @@ await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet a
 
     resetBtn.click();
     await tick(15);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name}: reset restores default 13px`);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'pct'), '12px', `${spec.name}: reset restores default pct 12px`);
-    assert.equal(valSpan.textContent, '13px', `${spec.name}: reset updates px readout to 13px`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '12px', `${spec.name}: reset restores default 12px`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'pct'), '11px', `${spec.name}: reset restores default pct 11px`);
+    assert.equal(valSpan.textContent, '12px', `${spec.name}: reset updates px readout to 12px`);
     assert.equal(resetBtn.disabled, true, `${spec.name}: reset disables button when feed overrides cleared`);
     assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), { track: { amount: 20 } }, `${spec.name}: per-feed reset clears monitor while preserving track override`);
     assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: reset keeps cfg font drawer open in place`);
@@ -17777,7 +17777,7 @@ await checkAsync('77. 4-DEX chain-colored native units, BasedBot native wallet a
     await prefs.updateCol('c1', { active: 'track' });
     await tick(15);
     assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'amount'), '20px', `${spec.name}: switching to track sets ${spec.fsPrefix}amount=20px`);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'maker'), '13px', `${spec.name}: switching to track sets default maker=13px`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'maker'), '12px', `${spec.name}: switching to track sets default maker=12px`);
     assert.ok(aside.querySelector(spec.fieldRowSel('amount')), `${spec.name}: cfg drawer switches rows to track fields`);
 
     env.ctx[spec.syncKey](false);
@@ -18821,8 +18821,8 @@ await checkAsync('BasedBot audit fixes: single-<a> Live Trades row, >300 cap-aft
   }
 });
 
-// 82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 13/12/11) across *prefs.js, sidebars, popup & Alt+X panels
-await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 13/12/11) across *prefs.js, sidebars, popup & Alt+X panels', async () => {
+// 82. 4-DEX Quick Font Presets A (default 12/11/10) & B (enlarged 13/12/11) across *prefs.js, sidebars, popup & Alt+X panels
+await checkAsync('82. 4-DEX Quick Font Presets A (default 12/11/10) & B (enlarged 13/12/11) across *prefs.js, sidebars, popup & Alt+X panels', async () => {
   const tick = (ms = 12) => new Promise(r => setTimeout(r, ms));
   const plain = v => JSON.parse(JSON.stringify(v));
   const makeStorage = () => {
@@ -18907,17 +18907,18 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
 
     assert.equal(Object.isFrozen(p.FONT_PRESET_A), true, `${spec.file}: FONT_PRESET_A is frozen`);
     assert.equal(Object.isFrozen(p.FONT_PRESET_B), true, `${spec.file}: FONT_PRESET_B is frozen`);
-    assert.equal(p.FONT_PRESET_B, p.FONT_DEFAULTS, `${spec.file}: FONT_PRESET_B === FONT_DEFAULTS`);
+    assert.equal(p.FONT_PRESET_A, p.FONT_DEFAULTS, `${spec.file}: FONT_PRESET_A === FONT_DEFAULTS`);
     assert.equal(Object.isFrozen(p.FONT_PRESETS), true, `${spec.file}: FONT_PRESETS is frozen`);
     assert.equal(p.FONT_PRESETS.a, p.FONT_PRESET_A, `${spec.file}: FONT_PRESETS.a === FONT_PRESET_A`);
     assert.equal(p.FONT_PRESETS.b, p.FONT_PRESET_B, `${spec.file}: FONT_PRESETS.b === FONT_PRESET_B`);
-    assert.deepEqual(plain(p.FONT_PRESET_A), EXPECTED_PRESET_A, `${spec.file}: FONT_PRESET_A matches native 12/11/10 contract`);
-    assert.deepEqual(plain(p.FONT_PRESET_B), EXPECTED_PRESET_B, `${spec.file}: FONT_PRESET_B matches default 13/12/11 contract`);
+    assert.deepEqual(plain(p.FONT_PRESET_A), EXPECTED_PRESET_A, `${spec.file}: FONT_PRESET_A matches default 12/11/10 contract`);
+    assert.deepEqual(plain(p.FONT_PRESET_B), EXPECTED_PRESET_B, `${spec.file}: FONT_PRESET_B matches enlarged 13/12/11 contract`);
 
-    assert.equal(p.getColFontPreset(null), 'b', `${spec.file}: getColFontPreset(null) -> 'b'`);
-    assert.equal(p.getColFontPreset(undefined), 'b', `${spec.file}: getColFontPreset(undefined) -> 'b'`);
-    assert.equal(p.getColFontPreset({}), 'b', `${spec.file}: getColFontPreset({}) -> 'b'`);
-    assert.equal(p.getColFontPreset({ fonts: {} }, 'all'), 'b', `${spec.file}: getColFontPreset({ fonts: {} }, 'all') -> 'b'`);
+    assert.equal(p.getColFontPreset(null), 'a', `${spec.file}: getColFontPreset(null) -> 'a'`);
+    assert.equal(p.getColFontPreset(undefined), 'a', `${spec.file}: getColFontPreset(undefined) -> 'a'`);
+    assert.equal(p.getColFontPreset({}), 'a', `${spec.file}: getColFontPreset({}) -> 'a'`);
+    assert.equal(p.getColFontPreset({ fonts: {} }), 'a', `${spec.file}: getColFontPreset({ fonts: {} }) -> 'a'`);
+    assert.equal(p.getColFontPreset({ fonts: {} }, 'all'), 'a', `${spec.file}: getColFontPreset({ fonts: {} }, 'all') -> 'a'`);
     assert.equal(p.getColFontPreset({ fonts: {} }, 'bogus'), '', `${spec.file}: invalid feed -> ''`);
 
     let latestOpts = null;
@@ -18926,52 +18927,53 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
       watchCount++;
       latestOpts = opts;
     });
-    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'b', `${spec.file}: default column resolves preset 'b'`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'a', `${spec.file}: default column resolves preset 'a'`);
 
-    // Whole-column Preset A ('a')
+    // Whole-column Preset B ('b') stores explicit FONT_PRESET_B across all 6 feeds
     let prevTs = chromeMock.store[spec.tsKey];
     let countBefore = watchCount;
-    await p.applyColFontPreset('c1', 'a');
-    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: applyColFontPreset('c1','a') bumps ${spec.tsKey}`);
-    assert.ok(watchCount > countBefore, `${spec.file}: applyColFontPreset('c1','a') emits watch`);
-    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'a', `${spec.file}: whole-col Preset A resolves 'a'`);
+    await p.applyColFontPreset('c1', 'b');
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: applyColFontPreset('c1','b') bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBefore, `${spec.file}: applyColFontPreset('c1','b') emits watch`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'b', `${spec.file}: whole-col Preset B resolves 'b'`);
     for (const feed of Object.keys(p.FONT_FIELDS)) {
-      assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], feed), 'a', `${spec.file}: feed ${feed} resolves 'a'`);
+      assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], feed), 'b', `${spec.file}: feed ${feed} resolves 'b'`);
       for (const f of p.FONT_FIELDS[feed]) {
-        assert.equal(latestOpts.sidebarCols[0].fonts[feed][f], EXPECTED_PRESET_A[f], `${spec.file}: ${feed}.${f} === ${EXPECTED_PRESET_A[f]}`);
+        assert.equal(latestOpts.sidebarCols[0].fonts[feed][f], EXPECTED_PRESET_B[f], `${spec.file}: ${feed}.${f} === ${EXPECTED_PRESET_B[f]}`);
       }
     }
-    assert.equal(p.getColFontPreset(JSON.parse(lsMap.get(spec.lsColsKey) || '{}').cols?.[0]), 'a', `${spec.file}: localStorage synced Preset A`);
+    assert.equal(p.getColFontPreset(JSON.parse(lsMap.get(spec.lsColsKey) || '{}').cols?.[0]), 'b', `${spec.file}: localStorage synced Preset B`);
 
-    // Single-feed Preset B ('fav' -> 'b') while other feeds remain 'a'
+    // Single-feed Preset A ('fav' -> 'a') clears fonts.fav while other feeds remain 'b'
     prevTs = chromeMock.store[spec.tsKey] - 1;
     chromeMock.store[spec.tsKey] = prevTs;
     countBefore = watchCount;
-    await p.applyColFontPreset('c1', 'b', 'fav');
-    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: single-feed applyColFontPreset('b','fav') bumps ${spec.tsKey}`);
-    assert.ok(watchCount > countBefore, `${spec.file}: single-feed applyColFontPreset('b','fav') emits watch`);
-    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'fav'), 'b', `${spec.file}: fav feed restored to 'b'`);
-    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'monitor'), 'a', `${spec.file}: monitor feed remains 'a'`);
+    await p.applyColFontPreset('c1', 'a', 'fav');
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: single-feed applyColFontPreset('a','fav') bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBefore, `${spec.file}: single-feed applyColFontPreset('a','fav') emits watch`);
+    assert.equal(latestOpts.sidebarCols[0].fonts.fav, undefined, `${spec.file}: single-feed 'a' clears fonts.fav`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'fav'), 'a', `${spec.file}: fav feed restored to 'a'`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'monitor'), 'b', `${spec.file}: monitor feed remains 'b'`);
     assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), '', `${spec.file}: mixed feeds resolve whole-col ''`);
 
-    // Single-feed Preset A ('fav' -> 'a') restores whole-col 'a'
-    await p.applyColFontPreset('c1', 'a', 'fav');
-    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'a', `${spec.file}: single-feed 'a' on fav restores whole-col 'a'`);
+    // Single-feed Preset B ('fav' -> 'b') restores whole-col 'b'
+    await p.applyColFontPreset('c1', 'b', 'fav');
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'b', `${spec.file}: single-feed 'b' on fav restores whole-col 'b'`);
 
     // Custom single-field override -> ''
     await p.setColFont('c1', 'fav', 'title', 16);
     assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0], 'fav'), '', `${spec.file}: custom field override -> ''`);
     assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), '', `${spec.file}: custom field override -> whole-col ''`);
 
-    // Whole-column Preset B ('b') clears fonts to {}
+    // Whole-column Preset A ('a') clears fonts to {}
     prevTs = chromeMock.store[spec.tsKey] - 1;
     chromeMock.store[spec.tsKey] = prevTs;
     countBefore = watchCount;
-    await p.applyColFontPreset('c1', 'b');
-    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: applyColFontPreset('c1','b') bumps ${spec.tsKey}`);
-    assert.ok(watchCount > countBefore, `${spec.file}: applyColFontPreset('c1','b') emits watch`);
-    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), {}, `${spec.file}: applyColFontPreset('c1','b') clears fonts to {}`);
-    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'b', `${spec.file}: whole-col Preset B resolves 'b'`);
+    await p.applyColFontPreset('c1', 'a');
+    assert.ok(chromeMock.store[spec.tsKey] > prevTs, `${spec.file}: applyColFontPreset('c1','a') bumps ${spec.tsKey}`);
+    assert.ok(watchCount > countBefore, `${spec.file}: applyColFontPreset('c1','a') emits watch`);
+    assert.deepEqual(plain(latestOpts.sidebarCols[0].fonts), {}, `${spec.file}: applyColFontPreset('c1','a') clears fonts to {}`);
+    assert.equal(p.getColFontPreset(latestOpts.sidebarCols[0]), 'a', `${spec.file}: whole-col Preset A resolves 'a'`);
 
     // Invalid key or invalid feed -> strict no-op
     prevTs = chromeMock.store[spec.tsKey];
@@ -19095,31 +19097,10 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
       label: aside.querySelector(`${spec.fieldRowSel(f)} ${spec.valSel}`)?.textContent
     }));
 
-    // Initial state: Preset B highlighted (13/12/12/12/11)
-    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: default col Preset A unpressed`);
-    assert.equal(btnB.getAttribute('aria-pressed'), 'true', `${spec.name}: default col Preset B pressed`);
+    // Initial state: Preset A highlighted (12/11/11/11/10)
+    assert.equal(btnA.getAttribute('aria-pressed'), 'true', `${spec.name}: default col Preset A pressed`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'false', `${spec.name}: default col Preset B unpressed`);
     assert.equal(resetBtn.disabled, true, `${spec.name}: default col reset disabled`);
-    assert.deepEqual(
-      readFieldSizes(),
-      [
-        { css: '13px', label: '13px' },
-        { css: '12px', label: '12px' },
-        { css: '12px', label: '12px' },
-        { css: '12px', label: '12px' },
-        { css: '11px', label: '11px' }
-      ],
-      `${spec.name}: default col renders 13/12/12/12/11`
-    );
-
-    // Click Preset A -> updates in-place to 12/11/11/11/10, A pressed, B unpressed
-    btnA.click();
-    await tick(20);
-    assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: clicking Preset A updates font box in place`);
-    assert.equal(aside.querySelector('[data-font-preset="a"]') === btnA, true, `${spec.name}: Preset A button preserved in place`);
-    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer remains open after clicking Preset A`);
-    assert.equal(btnA.getAttribute('aria-pressed'), 'true', `${spec.name}: Preset A pressed after click`);
-    assert.equal(btnB.getAttribute('aria-pressed'), 'false', `${spec.name}: Preset B unpressed after click`);
-    assert.equal(resetBtn.disabled, false, `${spec.name}: reset enabled on Preset A`);
     assert.deepEqual(
       readFieldSizes(),
       [
@@ -19129,29 +19110,18 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
         { css: '11px', label: '11px' },
         { css: '10px', label: '10px' }
       ],
-      `${spec.name}: Preset A updates CSS vars & labels to 12/11/11/11/10`
+      `${spec.name}: default col renders 12/11/11/11/10`
     );
-    assert.equal(prefs.getColFontPreset(chMock.store[spec.colsKey]?.[0]), 'a', `${spec.name}: Preset A persisted across column`);
 
-    // Click '+' on title (12 -> 13 while mc/price/pct/age stay 11/11/11/10) -> custom state, both A & B unpressed
-    const titlePlus = aside.querySelector(`${spec.fieldRowSel('title')} ${spec.plusSel}`);
-    assert.ok(titlePlus, `${spec.name}: title '+' button exists`);
-    titlePlus.click();
-    await tick(20);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name}: '+' steps title to 13px`);
-    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'mc'), '11px', `${spec.name}: mc remains 11px`);
-    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: custom font unpresses Preset A`);
-    assert.equal(btnB.getAttribute('aria-pressed'), 'false', `${spec.name}: custom font keeps Preset B unpressed`);
-    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer remains open on '+'`);
-
-    // Click Preset B -> restores 13/12/12/12/11 in-place without closing drawer
+    // Click Preset B -> updates in-place to 13/12/12/12/11, B pressed, A unpressed
     btnB.click();
     await tick(20);
     assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: clicking Preset B updates font box in place`);
-    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer stays open after clicking Preset B`);
-    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: Preset A unpressed after restoring B`);
-    assert.equal(btnB.getAttribute('aria-pressed'), 'true', `${spec.name}: Preset B pressed after restoring B`);
-    assert.equal(resetBtn.disabled, true, `${spec.name}: reset disabled when Preset B restored`);
+    assert.equal(aside.querySelector('[data-font-preset="b"]') === btnB, true, `${spec.name}: Preset B button preserved in place`);
+    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer remains open after clicking Preset B`);
+    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: Preset A unpressed after click`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'true', `${spec.name}: Preset B pressed after click`);
+    assert.equal(resetBtn.disabled, false, `${spec.name}: reset enabled on Preset B`);
     assert.deepEqual(
       readFieldSizes(),
       [
@@ -19161,9 +19131,41 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
         { css: '12px', label: '12px' },
         { css: '11px', label: '11px' }
       ],
-      `${spec.name}: Preset B restores 13/12/12/12/11`
+      `${spec.name}: Preset B updates CSS vars & labels to 13/12/12/12/11`
     );
-    assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), {}, `${spec.name}: Preset B clears persisted fonts to {}`);
+    assert.equal(prefs.getColFontPreset(chMock.store[spec.colsKey]?.[0]), 'b', `${spec.name}: Preset B persisted across column`);
+
+    // Click '+' on title (13 -> 14 while mc/price/pct/age stay 12/12/12/11) -> custom state, both A & B unpressed
+    const titlePlus = aside.querySelector(`${spec.fieldRowSel('title')} ${spec.plusSel}`);
+    assert.ok(titlePlus, `${spec.name}: title '+' button exists`);
+    titlePlus.click();
+    await tick(20);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '14px', `${spec.name}: '+' steps title to 14px`);
+    assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'mc'), '12px', `${spec.name}: mc remains 12px`);
+    assert.equal(btnA.getAttribute('aria-pressed'), 'false', `${spec.name}: custom font keeps Preset A unpressed`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'false', `${spec.name}: custom font unpresses Preset B`);
+    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer remains open on '+'`);
+
+    // Click Preset A -> restores 12/11/11/11/10 in-place without closing drawer
+    btnA.click();
+    await tick(20);
+    assert.equal(aside.querySelector(spec.fontBoxSel) === fontBoxBefore, true, `${spec.name}: clicking Preset A updates font box in place`);
+    assert.equal(configDrawer.hidden, false, `${spec.name}: cfg drawer stays open after clicking Preset A`);
+    assert.equal(btnA.getAttribute('aria-pressed'), 'true', `${spec.name}: Preset A pressed after restoring A`);
+    assert.equal(btnB.getAttribute('aria-pressed'), 'false', `${spec.name}: Preset B unpressed after restoring A`);
+    assert.equal(resetBtn.disabled, true, `${spec.name}: reset disabled when Preset A restored`);
+    assert.deepEqual(
+      readFieldSizes(),
+      [
+        { css: '12px', label: '12px' },
+        { css: '11px', label: '11px' },
+        { css: '11px', label: '11px' },
+        { css: '11px', label: '11px' },
+        { css: '10px', label: '10px' }
+      ],
+      `${spec.name}: Preset A restores 12/11/11/11/10`
+    );
+    assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), {}, `${spec.name}: Preset A clears persisted fonts to {}`);
 
     env.ctx[spec.syncKey](false);
   }
@@ -19209,7 +19211,7 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
       ave_sidebarCols: [{ id: 'a1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, fonts: {} }],
       ave_sidebarColsTs: 1000
     });
-    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.3' }) } };
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.4.4' }) } };
     vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
     vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
@@ -19230,26 +19232,26 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
       const btnA = wrap.querySelector(`[data-col-font-preset="${colId}"][data-font-preset="a"]`);
       const btnB = wrap.querySelector(`[data-col-font-preset="${colId}"][data-font-preset="b"]`);
       assert.ok(btnA && btnB, `popup.js (${site}) renders Preset A & Preset B buttons`);
-      assert.equal(btnA.getAttribute('aria-pressed'), 'false', `popup.js (${site}) default Preset A unpressed`);
-      assert.equal(btnB.getAttribute('aria-pressed'), 'true', `popup.js (${site}) default Preset B pressed`);
+      assert.equal(btnA.getAttribute('aria-pressed'), 'true', `popup.js (${site}) default Preset A pressed`);
+      assert.equal(btnB.getAttribute('aria-pressed'), 'false', `popup.js (${site}) default Preset B unpressed`);
 
-      btnA.click();
+      btnB.click();
       await tick(20);
-      assert.equal(wrap.querySelector(`[data-col-font-preset="${colId}"][data-font-preset="a"]`), btnA, `popup.js (${site}) preserves pill DOM node in place`);
-      assert.equal(btnA.getAttribute('aria-pressed'), 'true', `popup.js (${site}) Preset A pressed after click`);
-      assert.equal(btnB.getAttribute('aria-pressed'), 'false', `popup.js (${site}) Preset B unpressed after click`);
-      assert.equal(popEnv.ctx[prefsGlobal].getColFontPreset(popChrome.store[colsStoreKey]?.[0]), 'a', `popup.js (${site}) persists Preset A via applyColFontPreset`);
+      assert.equal(wrap.querySelector(`[data-col-font-preset="${colId}"][data-font-preset="b"]`), btnB, `popup.js (${site}) preserves pill DOM node in place`);
+      assert.equal(btnA.getAttribute('aria-pressed'), 'false', `popup.js (${site}) Preset A unpressed after click`);
+      assert.equal(btnB.getAttribute('aria-pressed'), 'true', `popup.js (${site}) Preset B pressed after click`);
+      assert.equal(popEnv.ctx[prefsGlobal].getColFontPreset(popChrome.store[colsStoreKey]?.[0]), 'b', `popup.js (${site}) persists Preset B via applyColFontPreset`);
 
       await popEnv.ctx[prefsGlobal].setColFont(colId, 'monitor', 'title', 18);
       await tick(20);
       assert.equal(btnA.getAttribute('aria-pressed'), 'false', `popup.js (${site}) custom font unpresses Preset A`);
       assert.equal(btnB.getAttribute('aria-pressed'), 'false', `popup.js (${site}) custom font unpresses Preset B`);
 
-      btnB.click();
+      btnA.click();
       await tick(20);
-      assert.equal(btnA.getAttribute('aria-pressed'), 'false', `popup.js (${site}) Preset A unpressed after clicking B`);
-      assert.equal(btnB.getAttribute('aria-pressed'), 'true', `popup.js (${site}) Preset B pressed after clicking B`);
-      assert.deepEqual(plain(popChrome.store[colsStoreKey]?.[0]?.fonts), {}, `popup.js (${site}) Preset B restores {}`);
+      assert.equal(btnA.getAttribute('aria-pressed'), 'true', `popup.js (${site}) Preset A pressed after clicking A`);
+      assert.equal(btnB.getAttribute('aria-pressed'), 'false', `popup.js (${site}) Preset B unpressed after clicking A`);
+      assert.deepEqual(plain(popChrome.store[colsStoreKey]?.[0]?.fonts), {}, `popup.js (${site}) Preset A restores {}`);
     }
 
     await popEnv.ctx.xxPrefs.part('sidebar', 'gmgn');
@@ -19279,7 +19281,7 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
     const chMock = makeChromeStore({
       [spec.colsKey]: [{ id: 'c1', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, fonts: {} }]
     });
-    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.3' }) }, storage: chMock.storage };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.4.4' }) }, storage: chMock.storage };
     env.htmlEl.classList.add('dark');
     env.htmlEl.dataset.theme = 'dark';
 
@@ -19333,37 +19335,364 @@ await checkAsync('82. 4-DEX Quick Font Presets A (native 12/11/10) & B (default 
     }
     const popoverBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
     assert.ok(popoverBox && popoverBox.innerHTML.includes('data-part="col-font-presets"'), `${spec.file}: Alt+X renders [data-part="col-font-presets"]`);
-    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="a" aria-pressed="false"'), `${spec.file}: default Preset A aria-pressed="false"`);
-    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="b" aria-pressed="true"'), `${spec.file}: default Preset B aria-pressed="true"`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="a" aria-pressed="true"'), `${spec.file}: default Preset A aria-pressed="true"`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="b" aria-pressed="false"'), `${spec.file}: default Preset B aria-pressed="false"`);
 
-    const fakeBtnA = env.makeEl('button', { dataset: { action: 'colFontPreset', colFontPreset: 'c1', colId: 'c1', fontPreset: 'a' } });
-    fakeBtnA.closest = sel => (sel === 'button' ? fakeBtnA : null);
-    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnA, isTrusted: false });
+    const fakeBtnB = env.makeEl('button', { dataset: { action: 'colFontPreset', colFontPreset: 'c1', colId: 'c1', fontPreset: 'b' } });
+    fakeBtnB.closest = sel => (sel === 'button' ? fakeBtnB : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnB, isTrusted: false });
     assert.equal(presetCalls.length, 0, `${spec.file}: ignores untrusted colFontPreset click`);
 
-    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnA, isTrusted: true });
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnB, isTrusted: true });
     await tick(20);
-    assert.deepEqual(presetCalls[0], { id: 'c1', key: 'a' }, `${spec.file}: trusted click calls applyColFontPreset('c1', 'a')`);
-    assert.equal(prefs.getColFontPreset(chMock.store[spec.colsKey]?.[0]), 'a', `${spec.file}: persists Preset A in chrome.storage`);
-    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="a" aria-pressed="true"'), `${spec.file}: Preset A aria-pressed="true" after click`);
-    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="b" aria-pressed="false"'), `${spec.file}: Preset B aria-pressed="false" after click`);
+    assert.deepEqual(presetCalls[0], { id: 'c1', key: 'b' }, `${spec.file}: trusted click calls applyColFontPreset('c1', 'b')`);
+    assert.equal(prefs.getColFontPreset(chMock.store[spec.colsKey]?.[0]), 'b', `${spec.file}: persists Preset B in chrome.storage`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="a" aria-pressed="false"'), `${spec.file}: Preset A aria-pressed="false" after click`);
+    assert.ok(popoverBox.innerHTML.includes('data-col-font-preset="c1" data-col-id="c1" data-font-preset="b" aria-pressed="true"'), `${spec.file}: Preset B aria-pressed="true" after click`);
 
     await prefs.setColFont('c1', 'monitor', 'title', 19);
     await tick(20);
     assert.ok(popoverBox.innerHTML.includes('data-font-preset="a" aria-pressed="false"'), `${spec.file}: custom font unpresses Preset A`);
     assert.ok(popoverBox.innerHTML.includes('data-font-preset="b" aria-pressed="false"'), `${spec.file}: custom font unpresses Preset B`);
 
-    const fakeBtnB = env.makeEl('button', { dataset: { action: 'colFontPreset', colFontPreset: 'c1', colId: 'c1', fontPreset: 'b' } });
-    fakeBtnB.closest = sel => (sel === 'button' ? fakeBtnB : null);
-    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnB, isTrusted: true });
+    const fakeBtnA = env.makeEl('button', { dataset: { action: 'colFontPreset', colFontPreset: 'c1', colId: 'c1', fontPreset: 'a' } });
+    fakeBtnA.closest = sel => (sel === 'button' ? fakeBtnA : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeBtnA, isTrusted: true });
     await tick(20);
-    assert.deepEqual(presetCalls[presetCalls.length - 1], { id: 'c1', key: 'b' }, `${spec.file}: trusted click calls applyColFontPreset('c1', 'b')`);
-    assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), {}, `${spec.file}: Preset B clears persisted fonts to {}`);
-    assert.ok(popoverBox.innerHTML.includes('data-font-preset="b" aria-pressed="true"'), `${spec.file}: Preset B aria-pressed="true" after click`);
+    assert.deepEqual(presetCalls[presetCalls.length - 1], { id: 'c1', key: 'a' }, `${spec.file}: trusted click calls applyColFontPreset('c1', 'a')`);
+    assert.deepEqual(plain(chMock.store[spec.colsKey]?.[0]?.fonts), {}, `${spec.file}: Preset A clears persisted fonts to {}`);
+    assert.ok(popoverBox.innerHTML.includes('data-font-preset="a" aria-pressed="true"'), `${spec.file}: Preset A aria-pressed="true" after click`);
 
     await prefs.part('sidebar', spec.file === 'ui.js' ? 'gmgn' : 'native');
     await tick(20);
     assert.ok(popoverBox.innerHTML.includes('data-part="col-font-presets" data-disabled="true"'), `${spec.file}: disables col-font-presets when sidebar !== 'xxyy'`);
+  }
+});
+
+// 83. Font preset & custom font auto-save persistence across rapid concurrent edits, Done/tab/width/bg/chain mutations, sortSessionInit boot, and page reloads
+await checkAsync('83. Font preset & custom font auto-save persistence across rapid concurrent edits, Done/tab/width/bg/chain mutations, sortSessionInit boot, and page reloads', async () => {
+  const tick = (ms = 12) => new Promise(r => setTimeout(r, ms));
+  const plain = v => JSON.parse(JSON.stringify(v));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+  const makeChromeStore = (init = {}, { getDelayMs = 0, setDelayMs = 0 } = {}) => {
+    const store = structuredClone(init);
+    const listeners = [];
+    const setLog = [];
+    return {
+      store,
+      setLog,
+      storage: {
+        local: {
+          async get(ks) {
+            if (getDelayMs > 0) await tick(getDelayMs);
+            const out = {};
+            for (const k of ks) if (k in store) out[k] = structuredClone(store[k]);
+            return out;
+          },
+          async set(obj) {
+            if (setDelayMs > 0) await tick(setDelayMs);
+            setLog.push(structuredClone(obj));
+            const ch = {};
+            for (const [k, v] of Object.entries(obj)) {
+              ch[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const fn of listeners) fn(ch, 'local');
+          }
+        },
+        onChanged: {
+          addListener: fn => listeners.push(fn),
+          removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+        }
+      }
+    };
+  };
+  const setupSidebarEnv = (spec, lsObj, chMock) => {
+    const env = createTestDomEnv({ pathname: spec.pathname, origin: spec.origin, hostname: spec.hostname });
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const node = origCreate(tag);
+      node.style.removeProperty = k => { delete node.style[k]; };
+      return node;
+    };
+    env.doc.createElementNS = (_ns, tag) => env.doc.createElement(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.localStorage = lsObj;
+    env.ctx.sessionStorage = makeStorage();
+    env.ctx.window.localStorage = lsObj;
+    env.ctx.window.sessionStorage = env.ctx.sessionStorage;
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.ctx.chrome = { storage: chMock.storage };
+    spec.mountHost(env);
+    vm.runInNewContext(readText(spec.prefsFile), env.ctx);
+    vm.runInNewContext(readText(spec.sbFile), env.ctx);
+    return env;
+  };
+
+  const PRESET_B_FEEDS = {
+    monitor: { title: 13, mc: 12, price: 12, pct: 12, age: 11, value: 13 },
+    fav: { title: 13, mc: 12, price: 12, pct: 12, age: 11 },
+    trending: { title: 13, mc: 12, price: 12, pct: 12, age: 11 },
+    recent: { title: 13, mc: 12, price: 12, pct: 12, age: 11 },
+    track: { maker: 13, side: 12, amount: 13, symbol: 13, mc: 12, time: 11 },
+    twitter: { author: 13, body: 13, meta: 11 }
+  };
+
+  const SPECS = [
+    {
+      name: 'gmgn', prefsFile: 'prefs.js', sbFile: 'sidebar.js',
+      prefsKey: 'xxPrefs', syncKey: 'xxSidebarSync',
+      sbKey: 'sidebar', colsKey: 'sidebarCols', tsKey: 'sidebarColsTs', verKey: 'sidebarColsVer', verVal: 3,
+      lsColsKey: 'xxyy_gmgn_sidebar_cols_v1',
+      pathname: '/sol/token/SoPersist83', origin: 'https://gmgn.ai', hostname: 'gmgn.ai',
+      asideSel: 'aside[data-xxsb]', configSel: '[data-xxsb-part="config"]',
+      presetsSel: '[data-xxsb-part="cfg-font-presets"]', doneSel: '.sb-cfg-done',
+      fsPrefix: '--xxsb-fs-',
+      fieldRowSel: f => `.sb-cfg-fontrow[data-xxsb-font-field="${f}"]`,
+      plusSel: '.sb-cfg-fontbtn[data-xxsb-font-step="1"]',
+      tabBtnSel: k => `[data-xxsb-key="${k}"]`,
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }))
+    },
+    {
+      name: 'debot', prefsFile: 'debot-prefs.js', sbFile: 'debot-sidebar.js',
+      prefsKey: 'xxDebotPrefs', syncKey: 'xxDebotSidebarSync',
+      sbKey: 'debot_sidebar', colsKey: 'debot_sidebarCols', tsKey: 'debot_sidebarColsTs', verKey: 'debot_sidebarColsVer', verVal: 1,
+      lsColsKey: 'xxyy_debot_sidebar_cols_v1',
+      pathname: '/token/solana/SoPersist83', origin: 'https://debot.ai', hostname: 'debot.ai',
+      asideSel: 'aside[data-xxdb-sb]', configSel: '[data-xxdb-sb-part="config"]',
+      presetsSel: '[data-xxdb-sb-part="cfg-font-presets"]', doneSel: '.xxdb-sb-cfg-done',
+      fsPrefix: '--xxdb-fs-',
+      fieldRowSel: f => `.xxdb-sb-cfg-font[data-field="${f}"]`,
+      plusSel: '.xxdb-sb-cfg-font-step[data-step="1"]',
+      tabBtnSel: k => `[data-xxdb-sb-key="${k}"]`,
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))))
+    },
+    {
+      name: 'basedbot', prefsFile: 'basedbot-prefs.js', sbFile: 'basedbot-sidebar.js',
+      prefsKey: 'xxBasedbotPrefs', syncKey: 'xxBasedbotSidebarSync',
+      sbKey: 'basedbot_sidebar', colsKey: 'basedbot_sidebarCols', tsKey: 'basedbot_sidebarColsTs', verKey: 'basedbot_sidebarColsVer', verVal: 1,
+      lsColsKey: 'xxyy_basedbot_sidebar_cols_v1',
+      pathname: '/token/solana/SoPersist83', origin: 'https://basedbot.app', hostname: 'basedbot.app',
+      asideSel: 'aside[data-xxbb-sb]', configSel: '[data-xxbb-sb-part="config"]',
+      presetsSel: '[data-xxbb-sb-part="cfg-font-presets"]', doneSel: '.xxbb-sb-cfg-done',
+      fsPrefix: '--xxbb-fs-',
+      fieldRowSel: f => `.xxbb-sb-cfg-font-row[data-xxbb-font-field="${f}"]`,
+      plusSel: '.xxbb-sb-cfg-font-btn[data-xxbb-font-step="1"]',
+      tabBtnSel: k => `[data-xxbb-sb-key="${k}"]`,
+      mountHost: env => env.bodyEl.append(env.makeEl('div', { id: '__next' }, env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' }))))
+    },
+    {
+      name: 'ave', prefsFile: 'ave-prefs.js', sbFile: 'ave-sidebar.js',
+      prefsKey: 'xxAvePrefs', syncKey: 'xxAveSidebarSync',
+      sbKey: 'ave_sidebar', colsKey: 'ave_sidebarCols', tsKey: 'ave_sidebarColsTs', verKey: 'ave_sidebarColsVer', verVal: 1,
+      lsColsKey: 'xxyy_ave_sidebar_cols_v1',
+      pathname: '/token/SoPersist83-solana', origin: 'https://ave.ai', hostname: 'ave.ai',
+      asideSel: 'aside[data-xxav-sb]', configSel: '[data-xxav-sb-part="config"]',
+      presetsSel: '[data-xxav-sb-part="cfg-font-presets"]', doneSel: '.xxav-sb-cfg-done',
+      fsPrefix: '--xxav-fs-',
+      fieldRowSel: f => `.xxav-sb-cfg-font-row[data-xxav-font-field="${f}"]`,
+      plusSel: '.xxav-sb-cfg-font-step:nth-child(4)',
+      tabBtnSel: k => `[data-xxav-sb-key="${k}"]`,
+      mountHost: env => env.bodyEl.append(env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' }))))
+    }
+  ];
+
+  for (const spec of SPECS) {
+    // (a) Concurrent unawaited burst: applyColFontPreset('c1','b'), setColBg('c1','#16171d'), setColWidth('c1',340)
+    {
+      const ls = makeStorage();
+      const chMock = makeChromeStore({
+        [spec.sbKey]: 'xxyy',
+        [spec.verKey]: spec.verVal,
+        [spec.tsKey]: 1000,
+        [spec.colsKey]: [{ id: 'c1', tabs: ['trending', 'monitor'], active: 'trending', collapsed: false, width: 288, bg: '', fonts: {} }]
+      }, { setDelayMs: 5 });
+      const ctx = {
+        navigator: { language: 'zh-CN' },
+        location: { protocol: 'https:', hostname: spec.hostname },
+        localStorage: ls,
+        chrome: { storage: chMock.storage },
+        globalThis: null
+      };
+      ctx.globalThis = ctx;
+      vm.runInNewContext(readText(spec.prefsFile), ctx);
+      const p = ctx[spec.prefsKey];
+      let latestOpts = null;
+      await p.watch((_m, _l, _parts, opts) => { latestOpts = opts; });
+
+      const p1 = p.applyColFontPreset('c1', 'b');
+      const p2 = p.setColBg('c1', '#16171d');
+      const p3 = p.setColWidth('c1', 340);
+      await Promise.all([p1, p2, p3]);
+      await tick(15);
+
+      const storedCol = chMock.store[spec.colsKey]?.[0];
+      const lsCol = JSON.parse(ls.getItem(spec.lsColsKey) || '{}').cols?.[0];
+      assert.equal(p.getColFontPreset(storedCol), 'b', `${spec.name} (a): Preset B persisted in chrome.storage`);
+      assert.equal(storedCol?.bg, '#16171d', `${spec.name} (a): bg persisted in chrome.storage`);
+      assert.equal(storedCol?.width, 340, `${spec.name} (a): width persisted in chrome.storage`);
+      assert.equal(p.getColFontPreset(lsCol), 'b', `${spec.name} (a): Preset B persisted in localStorage`);
+      assert.equal(lsCol?.bg, '#16171d', `${spec.name} (a): bg persisted in localStorage`);
+      assert.equal(lsCol?.width, 340, `${spec.name} (a): width persisted in localStorage`);
+      assert.equal(p.getColFontPreset(latestOpts?.sidebarCols?.[0]), 'b', `${spec.name} (a): watch emitted Preset B`);
+      assert.equal(latestOpts?.sidebarCols?.[0]?.bg, '#16171d', `${spec.name} (a): watch emitted bg`);
+      assert.equal(latestOpts?.sidebarCols?.[0]?.width, 340, `${spec.name} (a): watch emitted width`);
+
+      const tsWrites = chMock.setLog.map(entry => Number(entry[spec.tsKey])).filter(n => Number.isFinite(n));
+      assert.equal(tsWrites.length, 3, `${spec.name} (a): recorded 3 serialized writes`);
+      assert.ok(tsWrites[0] > 1000 && tsWrites[1] > tsWrites[0] && tsWrites[2] > tsWrites[1], `${spec.name} (a): ${spec.tsKey} strictly increasing (${tsWrites.join(' < ')})`);
+    }
+
+    // (b) Immediate cfg Done / tab switch after clicking btnB and after clicking '+' custom 16px
+    {
+      const ls = makeStorage();
+      const chMock = makeChromeStore({
+        [spec.sbKey]: 'xxyy',
+        [spec.verKey]: spec.verVal,
+        [spec.tsKey]: 1000,
+        [spec.colsKey]: [{ id: 'c1', tabs: ['trending', 'monitor'], active: 'trending', collapsed: false, width: 288, fonts: {}, cfg: true }]
+      });
+      const env = setupSidebarEnv(spec, ls, chMock);
+      const p = env.ctx[spec.prefsKey];
+      await p.watch((_m, l, parts, opts) => env.ctx[spec.syncKey](parts.sidebar === 'xxyy', l, opts));
+
+      const aside = env.doc.querySelector(spec.asideSel);
+      const btnB = aside.querySelector(`${spec.presetsSel} [data-font-preset="b"]`);
+      const doneBtn = aside.querySelector(spec.doneSel);
+      const monitorTab = aside.querySelector(spec.tabBtnSel('monitor'));
+      assert.ok(btnB && doneBtn && monitorTab, `${spec.name} (b): controls mounted`);
+
+      btnB.click();
+      doneBtn.click();
+      monitorTab.click();
+      await tick(40);
+
+      let storedCol = chMock.store[spec.colsKey]?.[0];
+      let lsCol = JSON.parse(ls.getItem(spec.lsColsKey) || '{}').cols?.[0];
+      assert.equal(storedCol?.cfg, false, `${spec.name} (b): Done closed cfg drawer`);
+      assert.equal(storedCol?.active, 'monitor', `${spec.name} (b): tab switched to monitor`);
+      assert.equal(p.getColFontPreset(storedCol), 'b', `${spec.name} (b): Preset B survived immediate Done + tab switch in chrome.storage`);
+      assert.equal(p.getColFontPreset(lsCol), 'b', `${spec.name} (b): Preset B survived immediate Done + tab switch in localStorage`);
+      assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name} (b): monitor DOM keeps Preset B title 13px`);
+      assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'mc'), '12px', `${spec.name} (b): monitor DOM keeps Preset B mc 12px`);
+      assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'age'), '11px', `${spec.name} (b): monitor DOM keeps Preset B age 11px`);
+
+      // Now switch back to trending, reopen cfg, step title 13 -> 16px, and immediately click Done + switch tab
+      await p.updateCol('c1', { active: 'trending', cfg: true });
+      await tick(20);
+      const titlePlus = aside.querySelector(`${spec.fieldRowSel('title')} ${spec.plusSel}`);
+      const doneBtn2 = aside.querySelector(spec.doneSel);
+      const monitorTab2 = aside.querySelector(spec.tabBtnSel('monitor'));
+      assert.ok(titlePlus && doneBtn2 && monitorTab2, `${spec.name} (b): reopened cfg controls mounted`);
+      titlePlus.click();
+      titlePlus.click();
+      titlePlus.click();
+      doneBtn2.click();
+      monitorTab2.click();
+      await tick(40);
+
+      storedCol = chMock.store[spec.colsKey]?.[0];
+      lsCol = JSON.parse(ls.getItem(spec.lsColsKey) || '{}').cols?.[0];
+      assert.equal(storedCol?.fonts?.trending?.title, 16, `${spec.name} (b): custom trending.title=16 persisted in chrome.storage`);
+      assert.equal(lsCol?.fonts?.trending?.title, 16, `${spec.name} (b): custom trending.title=16 persisted in localStorage`);
+      aside.querySelector(spec.tabBtnSel('trending')).click();
+      await tick(30);
+      assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '16px', `${spec.name} (b): switching back to trending renders custom 16px`);
+
+      env.ctx[spec.syncKey](false);
+    }
+
+    // (c) sortSessionInit boot non-clobber: stale localStorage (ts=1000, fonts:{}) vs newer chrome.storage (ts=2000, Preset B)
+    {
+      const ls = makeStorage();
+      ls.setItem(spec.lsColsKey, JSON.stringify({
+        v: 1,
+        t: 1000,
+        cols: [{ id: 'c1', tabs: ['trending', 'monitor'], active: 'trending', collapsed: false, width: 288, fonts: {}, tokSort: { period: '1h', dir: 'desc' } }]
+      }));
+      const chMock = makeChromeStore({
+        [spec.sbKey]: 'xxyy',
+        [spec.verKey]: spec.verVal,
+        [spec.tsKey]: 2000,
+        [spec.colsKey]: [{ id: 'c1', tabs: ['trending', 'monitor'], active: 'trending', collapsed: false, width: 288, fonts: structuredClone(PRESET_B_FEEDS), tokSort: { period: '1h', dir: 'desc' } }]
+      }, { getDelayMs: 15 });
+      const env = setupSidebarEnv(spec, ls, chMock);
+      const p = env.ctx[spec.prefsKey];
+      await p.watch((_m, l, parts, opts) => env.ctx[spec.syncKey](parts.sidebar === 'xxyy', l, opts));
+      await tick(50);
+
+      const aside = env.doc.querySelector(spec.asideSel);
+      const storedCol = chMock.store[spec.colsKey]?.[0];
+      const lsCol = JSON.parse(ls.getItem(spec.lsColsKey) || '{}').cols?.[0];
+      assert.equal(p.getColFontPreset(storedCol), 'b', `${spec.name} (c): sortSessionInit did not clobber Preset B in chrome.storage`);
+      assert.equal(p.getColFontPreset(lsCol), 'b', `${spec.name} (c): sortSessionInit synced Preset B to localStorage`);
+      assert.equal(storedCol?.tokSort?.dir, 'none', `${spec.name} (c): sortSessionInit still reset tokSort.dir to none`);
+      assert.equal(aside.style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name} (c): aside renders Preset B title 13px after async hydration`);
+
+      env.ctx[spec.syncKey](false);
+    }
+
+    // (d) Full reload roundtrip sharing localStorage & chrome.storage.local (0ms sync boot + post-hydration)
+    {
+      const sharedLs = makeStorage();
+      const chMock1 = makeChromeStore({
+        [spec.sbKey]: 'xxyy',
+        [spec.verKey]: spec.verVal,
+        [spec.tsKey]: 1000,
+        [spec.colsKey]: [
+          { id: 'c1', tabs: ['trending', 'monitor'], active: 'monitor', collapsed: false, width: 288, fonts: {} },
+          { id: 'c2', tabs: ['trending', 'monitor'], active: 'trending', collapsed: false, width: 288, fonts: {} }
+        ]
+      });
+      const env1 = setupSidebarEnv(spec, sharedLs, chMock1);
+      const p1 = env1.ctx[spec.prefsKey];
+      await p1.watch((_m, l, parts, opts) => env1.ctx[spec.syncKey](parts.sidebar === 'xxyy', l, opts));
+      await p1.applyColFontPreset('c1', 'b');
+      await p1.applyColFontPreset('c2', 'b');
+      await p1.setColFont('c2', 'trending', 'title', 16);
+      await tick(25);
+      env1.ctx[spec.syncKey](false);
+
+      // Brand-new VM context sharing sharedLs and chMock2 (seeded with chMock1.store + delayed async get)
+      const chMock2 = makeChromeStore(chMock1.store, { getDelayMs: 20 });
+      const env2 = setupSidebarEnv(spec, sharedLs, chMock2);
+      const p2 = env2.ctx[spec.prefsKey];
+      const watchPromise = p2.watch((_m, l, parts, opts) => env2.ctx[spec.syncKey](parts.sidebar === 'xxyy', l, opts));
+
+      // 0ms synchronous boot assertions (before chrome.storage.local.get resolves)
+      const syncAsides = env2.doc.querySelectorAll(spec.asideSel);
+      assert.equal(syncAsides.length, 2, `${spec.name} (d): 0ms sync boot rendered both columns`);
+      assert.equal(syncAsides[0].style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name} (d): 0ms sync boot c1 Preset B title=13px`);
+      assert.equal(syncAsides[0].style.getPropertyValue(spec.fsPrefix + 'mc'), '12px', `${spec.name} (d): 0ms sync boot c1 Preset B mc=12px`);
+      assert.equal(syncAsides[0].style.getPropertyValue(spec.fsPrefix + 'age'), '11px', `${spec.name} (d): 0ms sync boot c1 Preset B age=11px`);
+      assert.equal(syncAsides[1].style.getPropertyValue(spec.fsPrefix + 'title'), '16px', `${spec.name} (d): 0ms sync boot c2 custom title=16px`);
+      assert.equal(syncAsides[1].style.getPropertyValue(spec.fsPrefix + 'mc'), '12px', `${spec.name} (d): 0ms sync boot c2 Preset B mc=12px`);
+
+      // Post async chrome.storage.local hydration assertions
+      await watchPromise;
+      await tick(30);
+      const postAsides = env2.doc.querySelectorAll(spec.asideSel);
+      assert.equal(postAsides[0].style.getPropertyValue(spec.fsPrefix + 'title'), '13px', `${spec.name} (d): post-hydration c1 keeps Preset B title=13px`);
+      assert.equal(postAsides[0].style.getPropertyValue(spec.fsPrefix + 'mc'), '12px', `${spec.name} (d): post-hydration c1 keeps Preset B mc=12px`);
+      assert.equal(postAsides[0].style.getPropertyValue(spec.fsPrefix + 'age'), '11px', `${spec.name} (d): post-hydration c1 keeps Preset B age=11px`);
+      assert.equal(postAsides[1].style.getPropertyValue(spec.fsPrefix + 'title'), '16px', `${spec.name} (d): post-hydration c2 keeps custom title=16px`);
+      assert.equal(p2.getColFontPreset(chMock2.store[spec.colsKey]?.[0]), 'b', `${spec.name} (d): c1 remains Preset B`);
+      assert.equal(chMock2.store[spec.colsKey]?.[1]?.fonts?.trending?.title, 16, `${spec.name} (d): c2 keeps custom title=16`);
+
+      env2.ctx[spec.syncKey](false);
+    }
   }
 });
 
