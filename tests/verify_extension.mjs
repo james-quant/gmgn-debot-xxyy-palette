@@ -20613,6 +20613,603 @@ await checkAsync('85. Token card Price-Top / Change-Bottom toggle (tokenPriceTop
   }
 });
 
+// 86. BasedBot Track click-jump stabilization & Watchlist new-token zero-flicker
+await checkAsync('86. BasedBot Track click-jump stabilization & Watchlist new-token zero-flicker', async () => {
+  const tick = (ms = 25) => new Promise(r => setTimeout(r, ms));
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: i => Array.from(map.keys())[i] ?? null,
+      getItem: k => (map.has(String(k)) ? map.get(String(k)) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: k => { map.delete(String(k)); },
+      clear: () => { map.clear(); }
+    };
+  };
+  const dispatchBubbling = (target, type, extra = {}) => {
+    let stopped = false;
+    let prevented = false;
+    const ev = {
+      type,
+      target,
+      currentTarget: target,
+      button: 0,
+      isTrusted: true,
+      ...extra,
+      stopPropagation() { stopped = true; },
+      preventDefault() { prevented = true; }
+    };
+    let cur = target;
+    while (cur && !stopped) {
+      ev.currentTarget = cur;
+      cur.dispatchEvent(ev);
+      cur = cur.parentElement;
+    }
+    return { stopped, prevented };
+  };
+  const setupBasedbotEnv = ({ pathname = '/trackers', fetchImpl = null, withRowMetrics = false, buildDom = null } = {}) => {
+    const env = createTestDomEnv({ pathname, origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    const { ctx, doc, bodyEl, makeEl } = env;
+    const origCreateElement = doc.createElement;
+    doc.createElement = tag => {
+      const node = origCreateElement(tag);
+      node.replaceWith = (...replacements) => {
+        const parent = node.parentElement;
+        if (!parent) return;
+        const cIdx = parent.children.indexOf(node);
+        const nIdx = parent.childNodes.indexOf(node);
+        const nodes = replacements.map(r => (typeof r === 'string' ? { nodeType: 3, nodeValue: r } : r));
+        for (const r of nodes) {
+          if (r.nodeType === 1) {
+            if (r.parentElement) r.remove();
+            r.parentElement = parent;
+          }
+        }
+        const elemNodes = nodes.filter(r => r.nodeType === 1);
+        if (cIdx >= 0) parent.children.splice(cIdx, 1, ...elemNodes);
+        if (nIdx >= 0) parent.childNodes.splice(nIdx, 1, ...nodes);
+        node.parentElement = null;
+      };
+      if (withRowMetrics) {
+        Object.defineProperty(node, 'offsetHeight', { configurable: true, get: () => 80 });
+        Object.defineProperty(node, 'offsetTop', {
+          configurable: true,
+          get: () => {
+            const p = node.parentElement;
+            if (!p || !Array.isArray(p.children)) return 0;
+            const idx = p.children.indexOf(node);
+            return idx >= 0 ? idx * 80 : 0;
+          }
+        });
+      }
+      return node;
+    };
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.localStorage = makeStorage();
+    ctx.sessionStorage = makeStorage();
+    ctx.window.localStorage = ctx.localStorage;
+    ctx.window.sessionStorage = ctx.sessionStorage;
+    ctx.fetch = fetchImpl || (async () => ({ ok: true, status: 200, json: async () => ({ trades: [] }) }));
+    const spaNavCalls = [];
+    ctx.window.next = {
+      router: {
+        push: p => {
+          spaNavCalls.push(p);
+          const nextPath = String(p || '').split('?')[0];
+          ctx.location.pathname = nextPath;
+          ctx.location.href = 'https://basedbot.app' + String(p || '');
+        }
+      }
+    };
+    if (buildDom) {
+      buildDom(env);
+    } else {
+      const host = makeEl(
+        'div',
+        { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 },
+        makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 })
+      );
+      bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, host));
+    }
+    doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    return { ...env, spaNavCalls, bh: ctx.xxBasedbotSidebarHelpers };
+  };
+
+  const makeTrackCol = (chainFilter = 'auto') => ([{
+    id: 'c1',
+    tabs: ['track'],
+    active: 'track',
+    collapsed: false,
+    width: 320,
+    xSub: 'all',
+    cfg: false,
+    chainFilter,
+    trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+    tokSort: { period: '24h', dir: 'none' }
+  }]);
+
+  // 1) Sticky auto-chain scope on click from /trackers & activeChain preservation across /wallet/...
+  {
+    const baseAddr = '0x860000000000000000000000000000000000b186';
+    const baseWal = '0x860000000000000000000000000000000000w186';
+    const solAddr = 'So86Mint11111111111111111111111111111111111';
+    const solWal = 'So86Wa1111111111111111111111111111111111111';
+    const rbAddr = '0x860000000000000000000000000000000000r186';
+    const rbWal = '0x860000000000000000000000000000000000w286';
+    const now = Date.now();
+    const multiChainItems = [
+      {
+        kind: 'track', id: 'tr-base-86', chain: 'base', addr: baseAddr, symbol: 'BASE86',
+        href: `/token/base/${baseAddr}`, walletAddress: baseWal, makerHref: `/wallet/${baseWal}`,
+        maker: 'BaseWhale86', side: 'buy', sideText: '买入', down: false, amount: '0.5 ETH', mc: '$90K', tsMs: now - 5000
+      },
+      {
+        kind: 'track', id: 'tr-sol-86', chain: 'solana', addr: solAddr, symbol: 'SOL86',
+        href: `/token/solana/${solAddr}`, walletAddress: solWal, makerHref: `/wallet/${solWal}`,
+        maker: 'SolWhale86', side: 'buy', sideText: '买入', down: false, amount: '2.1 SOL', mc: '$120K', tsMs: now - 10000
+      },
+      {
+        kind: 'track', id: 'tr-rb-86', chain: 'robinhood', addr: rbAddr, symbol: 'RB86',
+        href: `/token/robinhood/${rbAddr}`, walletAddress: rbWal, makerHref: `/wallet/${rbWal}`,
+        maker: 'RbWhale86', side: 'sell', sideText: '卖出', down: true, amount: '0.2 ETH', mc: '$40K', tsMs: now - 15000
+      }
+    ];
+    const { ctx, doc, bh, spaNavCalls } = setupBasedbotEnv({ pathname: '/trackers', withRowMetrics: true });
+    const sidebarCols = makeTrackCol('auto');
+    bh.saveCache('all', 'track', multiChainItems);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols });
+    await tick(20);
+
+    const listEl = doc.querySelector('[data-xxbb-sb-part="list"]');
+    assert.ok(listEl, 'Scenario 1: list container mounted');
+    const rowsBefore = listEl.querySelectorAll('[data-xxbb-sb-kind="track"]');
+    assert.equal(rowsBefore.length, 3, 'Scenario 1: all 3 multi-chain track rows rendered on /trackers');
+    const baseRow = rowsBefore.find(r => r.dataset.xxbbSbHref === `/token/base/${baseAddr}`.toLowerCase());
+    const solRow = rowsBefore.find(r => r.dataset.xxbbSbHref === `/token/solana/${solAddr}`.toLowerCase());
+    const rbRow = rowsBefore.find(r => r.dataset.xxbbSbHref === `/token/robinhood/${rbAddr}`.toLowerCase());
+    assert.ok(baseRow && solRow && rbRow, 'Scenario 1: Base, Solana, and Robinhood rows present');
+
+    listEl.scrollTop = 120;
+    dispatchBubbling(baseRow, 'pointerdown', { button: 0 });
+    dispatchBubbling(baseRow, 'click');
+    assert.equal(spaNavCalls[0], `/token/base/${baseAddr}`, 'Scenario 1: clicking Base row navigates to /token/base/...');
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols });
+    await tick(20);
+
+    assert.equal(bh.resolveColEffectiveChain(sidebarCols[0]), 'all', 'Scenario 1: sticky auto-chain scope stays multi-chain (all) on /token/base/...');
+    const rowsAfter = listEl.querySelectorAll('[data-xxbb-sb-kind="track"]');
+    assert.equal(rowsAfter.length, 3, 'Scenario 1: rendered list remains multi-chain with all 3 items');
+    assert.equal(rowsAfter[1], solRow, 'Scenario 1: Solana row DOM node reference stays strictly ===');
+    assert.equal(rowsAfter[2], rbRow, 'Scenario 1: Robinhood row DOM node reference stays strictly ===');
+    assert.equal(listEl.scrollTop, 120, 'Scenario 1: scrollTop does not reset after click navigation');
+    assert.equal(bh.getActiveChain(), 'base', 'Scenario 1: activeChain tracks Base token route');
+
+    const baseWalBtn = baseRow.querySelector('.xxbb-sb-wallet-btn');
+    assert.ok(baseWalBtn, 'Scenario 1: Base wallet button present');
+    dispatchBubbling(baseWalBtn, 'pointerdown', { button: 0 });
+    dispatchBubbling(baseWalBtn, 'click');
+    assert.equal(spaNavCalls[1], `/wallet/${baseWal}`, 'Scenario 1: clicking wallet button navigates to /wallet/...');
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols });
+    assert.equal(bh.getActiveChain(), 'base', 'Scenario 1: navigating to /wallet/... from Base does NOT reset activeChain to solana');
+
+    ctx.location.pathname = `/token/robinhood/${rbAddr}`;
+    ctx.location.href = `https://basedbot.app/token/robinhood/${rbAddr}`;
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols });
+    assert.equal(bh.getActiveChain(), 'robinhood', 'Scenario 1: activeChain updates to robinhood on /token/robinhood/...');
+    ctx.location.pathname = `/wallet/${baseWal}`;
+    ctx.location.href = `https://basedbot.app/wallet/${baseWal}`;
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols });
+    assert.equal(bh.getActiveChain(), 'robinhood', 'Scenario 1: navigating to /wallet/... from Robinhood does NOT reset activeChain to solana');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // 2) Passive HTTP tap & token-page DOM isolation
+  {
+    const trackedWal = '0x8600000000000000000000000000000000001001';
+    const untrackedWal = '0x8600000000000000000000000000000000001002';
+    const otherWal = '0x8600000000000000000000000000000000001003';
+    const tokAddr = '0x860000000000000000000000000000000000a086';
+    const fetchCalls = [];
+    const { ctx, doc, bodyEl, makeEl, bh } = setupBasedbotEnv({
+      pathname: `/token/base/${tokAddr}`,
+      fetchImpl: async url => {
+        fetchCalls.push(String(url));
+        return { ok: true, status: 200, json: async () => ({ trades: [] }) };
+      },
+      buildDom: env => {
+        const host = env.makeEl(
+          'div',
+          { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 },
+          env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 })
+        );
+        const liveTrades = env.makeEl('div', {},
+          env.makeEl('div', {}, env.makeEl('span', { text: '实时交易 (2)' })),
+          env.makeEl('table', { className: 'w-full table-fixed' },
+            env.makeEl('thead', {},
+              env.makeEl('tr', {},
+                env.makeEl('th', { text: '钱包' }),
+                env.makeEl('th', { text: '市值' }),
+                env.makeEl('th', { text: '交易' })
+              )
+            ),
+            env.makeEl('tbody', {},
+              env.makeEl('tr', {},
+                env.makeEl('td', {},
+                  env.makeEl('a', { attrs: { href: `/token/base/${tokAddr}` }, text: 'DOMTRK86' }),
+                  env.makeEl('a', { attrs: { href: `/wallet/${trackedWal}` }, text: 'Tracked86' })
+                ),
+                env.makeEl('td', {}, env.makeEl('span', { text: '$25K' })),
+                env.makeEl('td', {}, env.makeEl('span', { text: 'BUY 0.4 ETH' }), env.makeEl('span', { text: '1m' }))
+              ),
+              env.makeEl('tr', {},
+                env.makeEl('td', {},
+                  env.makeEl('a', { attrs: { href: `/token/base/${tokAddr}` }, text: 'DOMUNTRK86' }),
+                  env.makeEl('a', { attrs: { href: `/wallet/${untrackedWal}` }, text: 'Untracked86' })
+                ),
+                env.makeEl('td', {}, env.makeEl('span', { text: '$30K' })),
+                env.makeEl('td', {}, env.makeEl('span', { text: 'BUY 0.9 ETH' }), env.makeEl('span', { text: '1m' }))
+              )
+            )
+          )
+        );
+        env.bodyEl.append(env.makeEl('div', { attrs: { id: '__next' } }, host, liveTrades));
+      }
+    });
+
+    ctx.localStorage.setItem('trackerBoot:w:1', JSON.stringify({
+      d: { wallets: [{ address: trackedWal, label: 'Tracked86' }] }
+    }));
+    const sidebarCols = makeTrackCol('all');
+    const seedTrade = {
+      kind: 'track', id: 'seed-track-86', chain: 'base', addr: tokAddr, symbol: 'SEED86',
+      href: `/token/base/${tokAddr}`, walletAddress: trackedWal, makerHref: `/wallet/${trackedWal}`,
+      maker: 'Tracked86', side: 'buy', sideText: '买入', down: false, amount: '0.1 ETH', mc: '$12K', tsMs: Date.now() - 60000
+    };
+    bh.saveCache('all', 'track', [seedTrade]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols });
+    await tick(20);
+    fetchCalls.length = 0;
+
+    const walletTapOk = bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http',
+      path: `/api/wallet/${otherWal}`,
+      body: {
+        trades: [{
+          txHash: '0xOtherWalletTx86',
+          chain: 'base',
+          tokenAddress: tokAddr,
+          tokenSymbol: 'OTHER86',
+          walletAddress: otherWal,
+          type: 'buy',
+          volumeNative: 1.4,
+          marketCap: 60000,
+          timestamp: Date.now()
+        }]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(walletTapOk, false, 'Scenario 2: /api/wallet/... tap is ignored (returns false)');
+    assert.equal((bh.getCache('all', 'track') || []).some(it => it.symbol === 'OTHER86'), false, 'Scenario 2: /api/wallet/... payload is NOT ingested into track cache');
+
+    const emptyMonOk = bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/api/tracker/monitor',
+      body: { tokens: [] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(emptyMonOk, true, 'Scenario 2: empty /api/tracker/monitor tap returns true');
+    await tick(35);
+    assert.ok((bh.getCache('all', 'track') || []).some(it => it.id === 'seed-track-86'), 'Scenario 2: empty /api/tracker/monitor does NOT clear track cache');
+    assert.equal(fetchCalls.some(u => u.includes('/api/tracker/trades')), false, 'Scenario 2: empty /api/tracker/monitor does NOT trigger track re-poll');
+
+    const passiveTrOk = bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/api/tracker/trades',
+      body: {
+        trades: [
+          {
+            txHash: '0xTrackedTx86',
+            chain: 'base',
+            tokenAddress: tokAddr,
+            tokenSymbol: 'TRK86',
+            walletAddress: trackedWal,
+            type: 'buy',
+            volumeNative: 0.35,
+            marketCap: 25000,
+            timestamp: Date.now()
+          },
+          {
+            txHash: '0xUntrackedTx86',
+            chain: 'base',
+            tokenAddress: tokAddr,
+            tokenSymbol: 'UNTRK86',
+            walletAddress: untrackedWal,
+            type: 'buy',
+            volumeNative: 0.75,
+            marketCap: 25000,
+            timestamp: Date.now()
+          }
+        ]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(passiveTrOk, true, 'Scenario 2: passive /api/tracker/trades tap handled');
+    const cachedAfterTap = bh.getCache('all', 'track') || [];
+    assert.equal(cachedAfterTap.some(it => it.symbol === 'TRK86'), true, 'Scenario 2: tracked wallet trade ingested from passive /api/tracker/trades tap');
+    assert.equal(cachedAfterTap.some(it => it.symbol === 'UNTRK86'), false, 'Scenario 2: untracked wallet trade excluded from passive /api/tracker/trades tap');
+
+    const domTrackItems = bh.readBasedbotTrackDom(doc, 'base');
+    assert.equal(domTrackItems.length, 1, 'Scenario 2: readBasedbotTrackDom on /token/base/... returns only tracked wallet row');
+    assert.equal(domTrackItems[0].walletAddress.toLowerCase(), trackedWal.toLowerCase(), 'Scenario 2: readBasedbotTrackDom skips row linking untracked wallet');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // 3) USD-vs-Native dedupe & domtr: non-drift
+  {
+    const solAddr = 'SoDedup86Mint111111111111111111111111111111';
+    const solWal = 'SoDedup86Wal1111111111111111111111111111111';
+    const { ctx, doc, bh } = setupBasedbotEnv({
+      pathname: `/token/solana/${solAddr}`,
+      buildDom: env => {
+        const host = env.makeEl(
+          'div',
+          { className: 'relative grid flex-1 min-h-0', clientWidth: 1280 },
+          env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 })
+        );
+        const footerBar = env.makeEl('div', { className: 'footer-bar' },
+          env.makeEl('div', {},
+            env.makeEl('div', {}, env.makeEl('span', { text: '实时交易' })),
+            env.makeEl('div', {}, env.makeEl('span', { text: '钱包' }), env.makeEl('span', { text: '市值' }), env.makeEl('span', { text: '交易' })),
+            env.makeEl('div', {},
+              env.makeEl('a', { attrs: { href: `/token/solana/${solAddr}` }, text: 'USD86' }),
+              env.makeEl('a', { attrs: { href: `/wallet/${solWal}` }, text: 'UsdWhale86' }),
+              env.makeEl('a', { attrs: { href: `/token/solana/${solAddr}` }, text: '$55K' }),
+              env.makeEl('a', { attrs: { href: `/token/solana/${solAddr}` }, text: 'BUY $120' }),
+              env.makeEl('a', { attrs: { href: `/token/solana/${solAddr}` }, text: '2m' })
+            )
+          )
+        );
+        env.bodyEl.append(env.makeEl('div', { attrs: { id: '__next' } }, host, footerBar));
+      }
+    });
+    const now = Date.now();
+    const apiItems = bh.parseBasedbotTrackPayload({
+      trades: [{
+        id: 'api-usd-86',
+        chain: 'solana',
+        tokenAddress: solAddr,
+        symbol: 'USD86',
+        walletAddress: solWal,
+        walletName: 'UsdWhale86',
+        side: 'buy',
+        amountNative: 0.85,
+        valueUsd: 120,
+        marketCap: 55000,
+        tsMs: now - 120_000
+      }]
+    }, 'solana');
+    assert.equal(apiItems.length, 1);
+    const domRows = bh.readBasedbotTrackDom(doc, 'solana');
+    assert.equal(domRows.length, 1, 'Scenario 3: .footer-bar DOM row parsed');
+    assert.equal(domRows[0].amount, '$120');
+    assert.equal(domRows[0].usdAmount, 120);
+
+    const mergedApiFirst = bh.mergeStreamItems(apiItems, domRows);
+    assert.equal(mergedApiFirst.items.length, 1, 'Scenario 3: API + USD DOM row dedupe into 1 item');
+    assert.equal(mergedApiFirst.items[0].id, 'api-usd-86', 'Scenario 3: no duplicate domtr: ghost when API item already exists');
+    const mergedDomFirst = bh.mergeStreamItems(domRows, apiItems);
+    assert.equal(mergedDomFirst.items.length, 1, 'Scenario 3: DOM-first + API native/USD trade also dedupes into 1 item');
+    assert.equal(mergedDomFirst.items[0].id, 'api-usd-86', 'Scenario 3: API item replaces domtr: item cleanly');
+
+    const tOlder = now - 180_000;
+    const tNewer = now - 150_000;
+    const apiNewer = {
+      kind: 'track', id: 'api-newer-86', chain: 'solana', addr: solAddr, symbol: 'NEW86',
+      href: `/token/solana/${solAddr}`, walletAddress: 'SoOther86Wal1111111111111111111111111111111',
+      maker: 'NewerWhale86', side: 'sell', sideText: '卖出', down: true, amount: '2 SOL', mc: '$80K', tsMs: tNewer
+    };
+    const domOlder = {
+      kind: 'track', id: 'domtr:solana:' + solAddr + ':' + solWal + ':buy:$120', chain: 'solana', addr: solAddr,
+      symbol: 'USD86', href: `/token/solana/${solAddr}`, walletAddress: solWal, maker: 'UsdWhale86',
+      side: 'buy', sideText: '买入', down: false, amount: '$120', usdAmount: 120, mc: '$55K', age: '3m', tsMs: tOlder
+    };
+    const domFresh = { ...domOlder, age: '2m', tsMs: now - 120_000 };
+    const nonDrift = bh.mergeStreamItems([apiNewer, domOlder], [domFresh]);
+    assert.equal(nonDrift.items.length, 2);
+    assert.equal(nonDrift.items[0].id, 'api-newer-86', 'Scenario 3: newer API item stays above existing domtr: item');
+    assert.equal(nonDrift.items[1].id, domOlder.id, 'Scenario 3: domtr: item stays below newer API item');
+    assert.equal(nonDrift.items[1].tsMs, tOlder, 'Scenario 3: mergeStreamItems preserves existing domtr: tsMs and never leapfrogs T_newer');
+  }
+
+  // 4) In-place DOM reconciliation, scroll anchoring & pointerdown target lock
+  {
+    const { ctx, doc, bh, spaNavCalls } = setupBasedbotEnv({ pathname: '/trackers', withRowMetrics: true });
+    const sidebarCols = makeTrackCol('all');
+    const now = Date.now();
+    const initialTrades = Array.from({ length: 10 }, (_, i) => ({
+      kind: 'track',
+      id: `tr-init-86-${i}`,
+      chain: 'solana',
+      addr: `SoInit86Tok${i}111111111111111111111111111111`,
+      symbol: `INIT${i}`,
+      href: `/token/solana/SoInit86Tok${i}111111111111111111111111111111`,
+      walletAddress: `SoInit86Wal${i}111111111111111111111111111111`,
+      makerHref: `/wallet/SoInit86Wal${i}111111111111111111111111111111`,
+      maker: `Whale${i}`,
+      side: 'buy',
+      sideText: '买入',
+      down: false,
+      amount: `${i + 1} SOL`,
+      mc: '$50K',
+      tsMs: now - (i + 10) * 1000
+    }));
+    bh.saveCache('all', 'track', initialTrades);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols });
+    await tick(20);
+
+    const listEl = doc.querySelector('[data-xxbb-sb-part="list"]');
+    const newPill = doc.querySelector('[data-xxbb-sb-part="newpill"]');
+    assert.ok(listEl && newPill, 'Scenario 4: list and newPill mounted');
+    const initialNodes = listEl.querySelectorAll('[data-xxbb-sb-kind="track"]');
+    assert.equal(initialNodes.length, 10);
+    listEl.scrollTop = 240;
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/api/tracker/trades',
+      body: {
+        trades: [
+          {
+            id: 'tr-prepend-86-a', chain: 'solana', tokenAddress: 'SoPreA861111111111111111111111111111111111',
+            tokenSymbol: 'PREA', walletAddress: 'SoPreWalA86111111111111111111111111111111',
+            type: 'buy', volumeNative: 3.1, marketCap: 70000, tsMs: now - 1000
+          },
+          {
+            id: 'tr-prepend-86-b', chain: 'solana', tokenAddress: 'SoPreB861111111111111111111111111111111111',
+            tokenSymbol: 'PREB', walletAddress: 'SoPreWalB86111111111111111111111111111111',
+            type: 'buy', volumeNative: 4.2, marketCap: 80000, tsMs: now - 2000
+          }
+        ]
+      }
+    }, ctx.window, 'https://basedbot.app');
+
+    const afterPrepend2 = listEl.querySelectorAll('[data-xxbb-sb-kind="track"]');
+    assert.equal(afterPrepend2.length, 12, 'Scenario 4: 2 new trades prepended');
+    for (let i = 0; i < initialNodes.length; i++) {
+      assert.equal(afterPrepend2[i + 2], initialNodes[i], `Scenario 4: existing card #${i} DOM node stayed strictly === (in-place insertBefore)`);
+    }
+    assert.equal(listEl.scrollTop, 400, 'Scenario 4: scrollTop anchored (+160px) from 240 to 400');
+    assert.equal(newPill.hidden, false, 'Scenario 4: newPill shown when scrolled down');
+    assert.equal(newPill.textContent, '↑ 2 条新动态', 'Scenario 4: newPill text shows "↑ 2 条新动态"');
+
+    listEl.scrollTop = 0;
+    listEl.dispatchEvent({ type: 'pointerenter', target: listEl, isTrusted: true });
+    const card0 = listEl.querySelectorAll('[data-xxbb-sb-kind="track"]')[0];
+    const origCard0Href = card0._xxItem?.href || '';
+    assert.equal(origCard0Href, '/token/solana/SoPreA861111111111111111111111111111111111');
+    dispatchBubbling(card0, 'pointerdown', { button: 0 });
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/api/tracker/trades',
+      body: {
+        trades: [{
+          id: 'tr-prepend-86-c', chain: 'solana', tokenAddress: 'SoPreC861111111111111111111111111111111111',
+          tokenSymbol: 'PREC', walletAddress: 'SoPreWalC86111111111111111111111111111111',
+          type: 'buy', volumeNative: 5.5, marketCap: 95000, tsMs: now
+        }]
+      }
+    }, ctx.window, 'https://basedbot.app');
+
+    assert.equal(listEl.scrollTop, 80, 'Scenario 4: scrollTop anchored (+80px) while hovering & pressing card #0');
+    dispatchBubbling(card0, 'click');
+    assert.equal(spaNavCalls[0], origCard0Href, 'Scenario 4: pointerdown target lock navigates to original card #0 href, NOT newly prepended item');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // 5) Watchlist (自选 / fav) new-token zero-flicker
+  {
+    const oldAddr = 'OldTok86Mint1111111111111111111111111111111';
+    const newAddr = 'NewTok86Mint1111111111111111111111111111111';
+    const { ctx, doc, bh } = setupBasedbotEnv({
+      pathname: `/token/solana/${newAddr}`,
+      fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+      buildDom: env => {
+        const topNav = env.makeEl('div', {}, env.makeEl('span', { text: 'TopNav' }));
+        const watchBar = env.makeEl('div', {},
+          env.makeEl('a', { attrs: { href: `/token/solana/${newAddr}` } },
+            env.makeEl('span', { text: 'NEW86' }),
+            env.makeEl('span', { text: '$1.8M' }),
+            env.makeEl('span', { text: '+25%' })
+          )
+        );
+        const dockHost = env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1280 },
+          env.makeEl('div', { className: 'flex-1 min-w-0' })
+        );
+        const outer = env.makeEl('div', {}, topNav, watchBar, dockHost);
+        env.bodyEl.append(env.makeEl('div', { attrs: { id: '__next' } }, outer));
+      }
+    });
+
+    const favCols = [{
+      id: 'c1',
+      tabs: ['fav'],
+      active: 'fav',
+      collapsed: false,
+      width: 320,
+      xSub: 'all',
+      cfg: false,
+      chainFilter: 'auto',
+      trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      tokSort: { period: '24h', dir: 'none' }
+    }];
+
+    const oldTokItem = {
+      kind: 'token', id: `solana:${oldAddr}`, chain: 'solana', addr: oldAddr,
+      title: 'OLD86', href: `/token/solana/${oldAddr}`, mc: '$900K', price: '$0.009', priceNum: 0.009,
+      pct24h: '+5%', pct: '+5%', down: false
+    };
+    bh.saveCache('solana', 'fav', [oldTokItem]);
+    ctx.localStorage.setItem('axiom_watchlist', JSON.stringify([
+      { address: oldAddr, chain: -1, symbol: 'OLD86' },
+      { address: newAddr, chain: -1, symbol: 'NEW86' }
+    ]));
+    ctx.localStorage.setItem(`tsnap:v1:-1:${oldAddr}`, JSON.stringify({
+      d: { symbol: 'OLD86', market_cap_usd: 900000, price_usd: 0.009, price_change_24h: 5 }
+    }));
+    ctx.localStorage.setItem(`tsnap:v1:-1:${newAddr}`, JSON.stringify({
+      d: { symbol: 'NEW86', market_cap_usd: 1800000, price_usd: 0.018, price_change_24h: 25 }
+    }));
+
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: favCols });
+    bh.syncFromLiveMainDom();
+    await bh.triggerColFeedLoad(favCols[0], true);
+    await tick(20);
+
+    const findNewRow = () => doc.querySelectorAll('a[data-xxbb-sb-kind="token"]').find(n => n.dataset.xxbbSbHref === `/token/solana/${newAddr}`.toLowerCase());
+    const newRowBefore = findNewRow();
+    assert.ok(newRowBefore, 'Scenario 5: NewTok86 mounted in fav list');
+    assert.equal(newRowBefore.querySelector('[data-xxbb-sb-part="title"]')?.textContent, 'NEW86', 'Scenario 5: NewTok86 title is NEW86 (not concatenated NEW86$1.8M+25%)');
+
+    const wsHandled = bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws',
+      body: {
+        type: 'TOKEN_UPDATE',
+        data: [
+          { chain: 'solana', address: oldAddr, marketCap: 950000, priceUsd: 0.0095, priceChange24h: 7 },
+          { chain: 'solana', address: newAddr, marketCap: 4500000, priceUsd: 0.045, priceChange24h: 40 }
+        ]
+      }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(wsHandled, true, 'Scenario 5: WS TOKEN_UPDATE handled');
+    await tick(20);
+
+    const newRowAfterWs = findNewRow();
+    assert.equal(newRowAfterWs, newRowBefore, 'Scenario 5: NewTok86 row DOM node stays strictly === across WS update');
+    assert.ok((newRowAfterWs.querySelector('.xxbb-sb-tok-mc')?.textContent || '').includes('$4.5M'), 'Scenario 5: NewTok86 updates to live WS MC $4.5M');
+    assert.equal(newRowAfterWs.querySelector('.xxbb-sb-tok-price')?.textContent, '$0.045', 'Scenario 5: NewTok86 updates to live WS price $0.045');
+
+    bh.syncFromLiveMainDom();
+    await bh.triggerColFeedLoad(favCols[0], false);
+    await tick(20);
+
+    const newRowAfterDom = findNewRow();
+    assert.ok(newRowAfterDom, 'Scenario 5: NewTok86 never vanishes after subsequent DOM sync');
+    assert.equal(newRowAfterDom, newRowBefore, 'Scenario 5: NewTok86 row DOM node stays strictly === across DOM sync (zero detach/re-mount)');
+    assert.equal(newRowAfterDom.querySelector('[data-xxbb-sb-part="title"]')?.textContent, 'NEW86', 'Scenario 5: NewTok86 title stays NEW86');
+    assert.ok((newRowAfterDom.querySelector('.xxbb-sb-tok-mc')?.textContent || '').includes('$4.5M'), 'Scenario 5: NewTok86 retains live WS $4.5M (does not revert to $1.8M)');
+    assert.equal(newRowAfterDom.querySelector('.xxbb-sb-tok-price')?.textContent, '$0.045', 'Scenario 5: NewTok86 retains live WS $0.045');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+});
+
 const failed = results.filter(r => !r.ok);
 if (failed.length) {
   console.error(`\n${failed.length} verification check(s) failed.`);
