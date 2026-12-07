@@ -633,8 +633,9 @@ async function runTests() {
     }, env.ctx.window, 'https://basedbot.app'), true);
     assert.equal(env.rafQueue.length, 1, '(d/f) multiple stream messages in same frame queue exactly 1 rAF');
     assert.equal(listEl.replaceChildrenCount, replaceMid, '(d/f) DOM not refreshed until rAF fires');
+    assert.equal(rowABefore.querySelector('[data-xxbb-sb-part="sub"]')?.textContent.includes('$888K'), false, '(d/f) touched row does not show $888K before rAF fires');
     env.flushRaf();
-    assert.equal(listEl.replaceChildrenCount, replaceMid + 1, '(d/f) rAF flush refreshes touched column once');
+    assert.equal(listEl.replaceChildrenCount, replaceMid, '(d/f) rAF flush reconciles in-place without full-list rebuild');
 
     const rowsAfter = aside.querySelectorAll('a[data-xxbb-sb-kind="token"]');
     assert.equal(rowsAfter[0], rowABefore, '(d) touched row DOM node reused in-place');
