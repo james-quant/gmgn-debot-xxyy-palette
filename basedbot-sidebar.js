@@ -6686,6 +6686,11 @@
     view.lastSig = sig;
     view.streamScope = scope;
     view.renderPrefs = renderPrefs;
+    view.anchorRafSeq = (view.anchorRafSeq || 0) + 1;
+    if (view.anchorRafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(view.anchorRafId);
+      view.anchorRafId = 0;
+    }
 
     if (!displayItems.length) {
       view.unreadCount = 0;
@@ -7013,7 +7018,23 @@
     if (shouldAnchor) {
       const after = measureRowVisualOffset(view.list, anchorNode);
       if (after !== null) {
-        view.list.scrollTop = Math.max(0, prevScrollTop + (after - anchorVisualTopBefore));
+        const targetScrollTop = Math.max(0, prevScrollTop + (after - anchorVisualTopBefore));
+        view.list.scrollTop = targetScrollTop;
+        if (typeof requestAnimationFrame === 'function') {
+          const capturedAnchor = anchorNode;
+          const capturedBefore = anchorVisualTopBefore;
+          const expectedSeq = view.anchorRafSeq;
+          view.anchorRafId = requestAnimationFrame(() => {
+            view.anchorRafId = 0;
+            if (view.anchorRafSeq !== expectedSeq || !isDomConnected(view.list) || capturedAnchor.parentElement !== view.list) return;
+            const curTop = Number(view.list.scrollTop) || 0;
+            if (Math.abs(curTop - targetScrollTop) > 2) return;
+            const rafAfter = measureRowVisualOffset(view.list, capturedAnchor);
+            if (rafAfter !== null && Math.abs(rafAfter - capturedBefore) > 0.5) {
+              view.list.scrollTop = Math.max(0, curTop + (rafAfter - capturedBefore));
+            }
+          });
+        }
       } else {
         view.list.scrollTop = prevScrollTop;
       }
@@ -7261,7 +7282,7 @@
       tabsRow, tabsWrap, trToggleBtn, trDrawerOpen: false, actionsWrap, cfgBtn, addBtn, refreshBtn, openLink,
       collapseBtn, closeBtn, expandBtn, configBox, cfgOrderRefs: null, trbar, sortbar, xbar, xbarStat: null, body, list, footer, newPill,
       rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0,
-      renderedDataChain: '', stickyAutoTrackChain: '', pointerInside: false, lastUserInteractAt: 0, pressedRowNode: null, pressedRowAt: 0
+      renderedDataChain: '', stickyAutoTrackChain: '', pointerInside: false, lastUserInteractAt: 0, pressedRowNode: null, pressedRowAt: 0, anchorRafId: 0, anchorRafSeq: 0
     };
 
     trToggleBtn.addEventListener('click', e => {
@@ -8930,6 +8951,12 @@
     clearDockHostMarkers();
     dock?.remove();
     dock = null;
+    for (const v of colViews.values()) {
+      if (v.anchorRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(v.anchorRafId);
+        v.anchorRafId = 0;
+      }
+    }
     colViews.clear();
   }
 
