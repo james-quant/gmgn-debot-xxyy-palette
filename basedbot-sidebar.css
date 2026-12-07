@@ -1418,6 +1418,7 @@ aside[data-xxbb-sb] {
     flex-direction: column;
     overflow-y: auto;
     overflow-x: hidden;
+    overflow-anchor: none;
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     background: var(--xxbb-sb-bg, var(--xxbb-surface));
