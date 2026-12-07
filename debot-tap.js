@@ -22,13 +22,34 @@
     '/api/token/group/list',
     '/api/social/subscribe/list'
   ];
+  const READ_IGNORE_PREFIXES = [
+    '/api/wallet/remark/wallets/',
+    '/api/wallet/track/list',
+    '/api/wallet/track/token/wallets',
+    '/api/wallet/track/tokens',
+    '/api/wallet/track/collected/group',
+    '/api/wallet/track_and_remark/count',
+    '/api/wallet/group/hot_token_wallets/'
+  ];
   const MUTATION_TAP_PREFIXES = [
     '/api/wallet/remark/',
     '/api/wallet/track/',
     '/api/wallet/group/',
+    '/api/dt_trading/wallet/group/',
     '/api/self-select/',
     '/api/token/group/',
     '/api/social/subscribe/'
+  ];
+  const MUTATION_METHOD_BASES = [
+    '/api/wallet/remark',
+    '/api/wallet/track',
+    '/api/wallet/group',
+    '/api/dt_trading/wallet/group',
+    '/api/me/tracking',
+    '/api/self-select',
+    '/api/token/group',
+    '/api/social/subscribe',
+    '/api/user/twitter/remark'
   ];
   const STRIP_QUERY_KEYS = [
     'signature',
@@ -378,8 +399,9 @@
     } catch {}
   }
 
-  function classifyDebotHttpUrl(rawUrl) {
+  function classifyDebotHttpUrl(rawUrl, method = 'GET') {
     try {
+      const m = String(method || 'GET').trim().toUpperCase();
       const loc = getLocation();
       const base = (loc && (loc.href || loc.origin)) || 'https://debot.ai/';
       const u = new URL(String(rawUrl || ''), base);
@@ -390,8 +412,18 @@
       for (let i = 0; i < READ_TAP_PREFIXES.length; i++) {
         if (p.startsWith(READ_TAP_PREFIXES[i])) return { u, kind: 'read' };
       }
+      for (let i = 0; i < READ_IGNORE_PREFIXES.length; i++) {
+        if (p.startsWith(READ_IGNORE_PREFIXES[i])) return null;
+      }
+      if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') {
+        return null;
+      }
       for (let i = 0; i < MUTATION_TAP_PREFIXES.length; i++) {
         if (p.startsWith(MUTATION_TAP_PREFIXES[i])) return { u, kind: 'mutation' };
+      }
+      for (let i = 0; i < MUTATION_METHOD_BASES.length; i++) {
+        const basePath = MUTATION_METHOD_BASES[i];
+        if (p === basePath || p.startsWith(basePath + '/')) return { u, kind: 'mutation' };
       }
     } catch {}
     return null;
@@ -404,11 +436,12 @@
     const xhrMeta = new WeakMap();
 
     if (typeof origOpen === 'function' && typeof origSend === 'function') {
-      XHR.prototype.open = function (_method, url) {
+      XHR.prototype.open = function (method, url) {
         try {
           if (isEligibleFrame()) {
             const prev = xhrMeta.get(this);
             xhrMeta.set(this, {
+              method: method == null ? 'GET' : String(method),
               url: url == null ? '' : String(url),
               listening: Boolean(prev && prev.listening),
               done: false
@@ -425,7 +458,7 @@
           if (typeof this.readyState === 'number' && this.readyState !== 4) return;
           meta.done = true;
           if (!isEligibleFrame()) return;
-          const info = classifyDebotHttpUrl(meta.url);
+          const info = classifyDebotHttpUrl(meta.url, meta.method);
           if (!info) return;
           if (info.kind === 'mutation' ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
           const rt = String(this.responseType || '').toLowerCase();
@@ -458,7 +491,7 @@
             const meta = xhrMeta.get(this);
             if (meta) {
               meta.done = false;
-              if (classifyDebotHttpUrl(meta.url)) {
+              if (classifyDebotHttpUrl(meta.url, meta.method)) {
                 if (typeof this.addEventListener === 'function') {
                   if (!meta.listening) {
                     meta.listening = true;
@@ -487,14 +520,15 @@
     ? window.fetch
     : (typeof fetch === 'function' ? fetch : null);
   if (typeof origFetch === 'function') {
-    const wrappedFetch = function (input) {
+    const wrappedFetch = function (input, init) {
       const promise = origFetch.apply(this, arguments);
       try {
         if (!isEligibleFrame()) return promise;
         const rawUrl = (typeof input === 'string' || (typeof URL !== 'undefined' && input instanceof URL))
           ? String(input)
           : (input && typeof input === 'object' && input.url ? String(input.url) : '');
-        const info = classifyDebotHttpUrl(rawUrl);
+        const reqMethod = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
+        const info = classifyDebotHttpUrl(rawUrl, reqMethod);
         if (!info || !promise || typeof promise.then !== 'function') return promise;
         promise.then(res => {
           try {
@@ -503,7 +537,8 @@
               if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
               return;
             }
-            const cloned = res.clone();
+            let cloned = null;
+            try { cloned = res.clone(); } catch { cloned = null; }
             if (!cloned) {
               if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
               return;

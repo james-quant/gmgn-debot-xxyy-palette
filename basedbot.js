@@ -1,7 +1,7 @@
 /* BasedBot XXYY palette coordinator, activity row classifier, structural tagger, and Shadow DOM quick-settings UI. */
 (() => {
-  const BUY_TEXT_RE = /^(?:买入|建仓|加仓|buy|bought)$/i;
-  const SELL_TEXT_RE = /^(?:卖出|减仓|清仓|sell|sold)$/i;
+  const BUY_TEXT_RE = /^(?:买入|建仓|加仓|增持|buy(?:\s*more)?|new\s*buy|first\s*buy|bought|open(?:\s*position)?|add(?:\s*position)?|increase(?:\s*position)?)$/i;
+  const SELL_TEXT_RE = /^(?:卖出|减仓|减持|清仓|平仓|sell(?:\s*all|\s*partial)?|sold|reduce(?:\s*position)?|close(?:\s*position)?|clear(?:\s*position)?)$/i;
 
   function parseRgbColor(colorStr) {
     if (typeof colorStr !== 'string' || !colorStr) return null;
@@ -308,7 +308,7 @@
     return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '';
   }
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.0';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.1';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };
@@ -1043,7 +1043,7 @@
     try {
       const out = [];
       const seen = new Set();
-      const chainMap = { '-1': 'solana', '1': 'eth', '56': 'bsc', '8453': 'base', '99901': 'elysium', '4663': 'robinhood', '42161': 'arbitrum', '43114': 'avalanche', '143': 'monad', '196': 'xlayer', '9745': 'plasma', '5042': 'arc', '988': 'stable', '645749': 'hyperevm' };
+      const chainMap = { '-1': 'solana', '1': 'eth', '56': 'bsc', '130': 'unichain', '143': 'monad', '196': 'xlayer', '988': 'stable', '1514': 'story', '2741': 'abstract', '4217': 'tempo', '4326': 'megaeth', '4663': 'robinhood', '5042': 'arc', '8453': 'base', '9745': 'plasma', '42161': 'arbitrum', '43114': 'avalanche', '57073': 'ink', '99901': 'elysium', '645749': 'hyperevm' };
       const saved = JSON.parse(localStorage.getItem('xxyy_basedbot_recent_v1') || '[]');
       if (Array.isArray(saved)) {
         for (const it of saved) {

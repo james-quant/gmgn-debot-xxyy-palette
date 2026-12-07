@@ -18,16 +18,25 @@
     arbitrum: 'ETH',
     arb: 'ETH',
     robinhood: 'ETH',
+    rbh: 'ETH',
     xlayer: 'OKB',
     okb: 'OKB',
     linea: 'ETH',
     zksync: 'ETH',
+    zk: 'ETH',
     scroll: 'ETH',
     manta: 'ETH',
     optimism: 'ETH',
     op: 'ETH',
     blast: 'ETH',
     elysium: 'ELY/ETH',
+    ely: 'ELY/ETH',
+    lava: 'ELY/ETH',
+    hyperevm: 'HYPE',
+    hype: 'HYPE',
+    hyperliquid: 'HYPE',
+    pharos: 'PROS',
+    pros: 'PROS',
     avax: 'AVAX',
     avalanche: 'AVAX',
     tron: 'TRX',
@@ -35,16 +44,20 @@
     sui: 'SUI',
     ton: 'TON',
     polygon: 'POL',
+    pol: 'POL',
     matic: 'POL',
     sonic: 'S',
     bera: 'BERA',
+    berachain: 'BERA',
     monad: 'MON',
+    mon: 'MON',
     arc: 'USDC',
     stable: 'USDT0',
-    mantle: 'MNT'
+    mantle: 'MNT',
+    mnt: 'MNT'
   };
 
-  const DEBOT_SUPPORTED_CHAINS = ['solana', 'bsc', 'base', 'eth', 'robinhood', 'xlayer', 'monad', 'arc', 'stable'];
+  const DEBOT_SUPPORTED_CHAINS = ['solana', 'bsc', 'base', 'eth', 'elysium', 'hyperevm', 'arbitrum', 'robinhood', 'xlayer', 'monad', 'arc', 'stable', 'pharos'];
   const DEBOT_CHAIN_LABELS = {
     auto: { zh: '随页', en: 'Auto', badge: 'Auto' },
     all: { zh: '全链', en: 'All', badge: 'All' },
@@ -52,22 +65,64 @@
     bsc: { zh: 'BSC', en: 'BSC', badge: 'BSC' },
     base: { zh: 'Base', en: 'Base', badge: 'Base' },
     eth: { zh: 'ETH', en: 'ETH', badge: 'ETH' },
+    elysium: { zh: 'Elysium', en: 'Elysium', badge: 'ELY' },
+    hyperevm: { zh: 'HyperEVM', en: 'HyperEVM', badge: 'Hyper' },
+    arbitrum: { zh: 'Arbitrum', en: 'Arbitrum', badge: 'ARB' },
     robinhood: { zh: 'Robinhood', en: 'Robinhood', badge: 'RBH' },
     xlayer: { zh: 'XLayer', en: 'XLayer', badge: 'XLayer' },
     monad: { zh: 'Monad', en: 'Monad', badge: 'Monad' },
     arc: { zh: 'Arc', en: 'Arc', badge: 'Arc' },
-    stable: { zh: 'Stable', en: 'Stable', badge: 'Stable' }
+    stable: { zh: 'Stable', en: 'Stable', badge: 'Stable' },
+    pharos: { zh: 'Pharos', en: 'Pharos', badge: 'Pharos' },
+    optimism: { zh: 'Optimism', en: 'Optimism', badge: 'OP' },
+    polygon: { zh: 'Polygon', en: 'Polygon', badge: 'POL' },
+    avalanche: { zh: 'Avalanche', en: 'Avalanche', badge: 'AVAX' },
+    tron: { zh: 'Tron', en: 'Tron', badge: 'TRX' },
+    sui: { zh: 'Sui', en: 'Sui', badge: 'SUI' },
+    ton: { zh: 'TON', en: 'TON', badge: 'TON' },
+    sonic: { zh: 'Sonic', en: 'Sonic', badge: 'Sonic' },
+    bera: { zh: 'Berachain', en: 'Berachain', badge: 'BERA' },
+    linea: { zh: 'Linea', en: 'Linea', badge: 'Linea' },
+    zksync: { zh: 'zkSync', en: 'zkSync', badge: 'zkSync' },
+    scroll: { zh: 'Scroll', en: 'Scroll', badge: 'Scroll' },
+    blast: { zh: 'Blast', en: 'Blast', badge: 'Blast' },
+    mantle: { zh: 'Mantle', en: 'Mantle', badge: 'MNT' },
+    manta: { zh: 'Manta', en: 'Manta', badge: 'Manta' }
   };
+
+  const DEBOT_CHAIN_NORM_ALIASES = Object.freeze({
+    follow: 'auto',
+    page: 'auto',
+    sol: 'solana',
+    bnb: 'bsc',
+    ethereum: 'eth',
+    ely: 'elysium',
+    lava: 'elysium',
+    hype: 'hyperevm',
+    hyperliquid: 'hyperevm',
+    hyper_evm: 'hyperevm',
+    'hyper-evm': 'hyperevm',
+    arb: 'arbitrum',
+    okb: 'xlayer',
+    'x-layer': 'xlayer',
+    x_layer: 'xlayer',
+    rbh: 'robinhood',
+    mon: 'monad',
+    pros: 'pharos',
+    op: 'optimism',
+    matic: 'polygon',
+    pol: 'polygon',
+    avax: 'avalanche',
+    trx: 'tron',
+    berachain: 'bera',
+    mnt: 'mantle',
+    zk: 'zksync'
+  });
 
   function normalizeDebotChainKey(raw = '') {
     const s = String(raw || '').trim().toLowerCase();
     if (!s) return '';
-    if (s === 'auto' || s === 'follow' || s === 'page') return 'auto';
-    if (s === 'all') return 'all';
-    if (s === 'sol' || s === 'solana') return 'solana';
-    if (s === 'bnb' || s === 'bsc') return 'bsc';
-    if (s === 'ethereum' || s === 'eth') return 'eth';
-    return s;
+    return DEBOT_CHAIN_NORM_ALIASES[s] || s;
   }
 
   function clampColWidth(w, fallback = 288) {
@@ -106,7 +161,9 @@
   function acceptedUnitsForDebotChain(chainOrPath = '', search = '') {
     const u = unitForDebotChain(chainOrPath, search);
     if (!u) return null;
-    if (u === 'ELY/ETH' || u === 'ELY') return new Set(['ELY', 'ETH', 'WETH', 'LAVA']);
+    if (u === 'ELY/ETH' || u === 'ELY') return new Set(['HYPE', 'WHYPE', 'ELY', 'ETH', 'WETH', 'LAVA']);
+    if (u === 'HYPE') return new Set(['HYPE', 'WHYPE']);
+    if (u === 'PROS') return new Set(['PROS', 'WPROS']);
     if (u === 'SOL') return new Set(['SOL', 'WSOL']);
     if (u === 'BNB') return new Set(['BNB', 'WBNB']);
     if (u === 'ETH') return new Set(['ETH', 'WETH']);
@@ -116,18 +173,37 @@
     return new Set([u]);
   }
 
+  const DEBOT_CHAIN_CANON_ALIASES = Object.freeze({
+    sol: 'solana',
+    bnb: 'bsc',
+    eth: 'ethereum',
+    ely: 'elysium',
+    lava: 'elysium',
+    hype: 'hyperevm',
+    hyperliquid: 'hyperevm',
+    hyper_evm: 'hyperevm',
+    'hyper-evm': 'hyperevm',
+    arb: 'arbitrum',
+    okb: 'xlayer',
+    'x-layer': 'xlayer',
+    x_layer: 'xlayer',
+    rbh: 'robinhood',
+    mon: 'monad',
+    pros: 'pharos',
+    op: 'optimism',
+    matic: 'polygon',
+    pol: 'polygon',
+    avax: 'avalanche',
+    trx: 'tron',
+    bera: 'berachain',
+    mnt: 'mantle',
+    zk: 'zksync'
+  });
+
   function canonicalDebotChain(raw = '') {
     const s = String(raw || '').trim().toLowerCase();
     if (!s) return '';
-    if (s === 'sol' || s === 'solana') return 'solana';
-    if (s === 'bnb' || s === 'bsc') return 'bsc';
-    if (s === 'eth' || s === 'ethereum') return 'ethereum';
-    if (s === 'arb' || s === 'arbitrum') return 'arbitrum';
-    if (s === 'op' || s === 'optimism') return 'optimism';
-    if (s === 'matic' || s === 'polygon') return 'polygon';
-    if (s === 'avax' || s === 'avalanche') return 'avalanche';
-    if (s === 'trx' || s === 'tron') return 'tron';
-    return s;
+    return DEBOT_CHAIN_CANON_ALIASES[s] || s;
   }
 
   function resolveTrackActionKey(itemOrSide) {
@@ -142,11 +218,11 @@
     }
     const s = compact(String(itemOrSide).replace(/\b买\s*0\b/g, ''));
     if (!s) return '';
-    if (/(?:卖出|卖单|减仓|清仓|\bsell\b|\bsold\b)/i.test(s) || /^(?:卖)$/i.test(s)) return 'sell';
+    if (/(?:卖出|卖单|减仓|清仓|销毁)|(?:^|[^a-z0-9])(?:sell|sold|reduce(?:_position)?|clear(?:_position)?|close(?:_position)?|burn)(?=$|[^a-z0-9])/i.test(s) || /^(?:卖)$/i.test(s)) return 'sell';
     if (/(?:转入|接收|收款|transfer[\s_-]*in|receive[d]?|deposit)/i.test(s)) return 'transfer_in';
-    if (/(?:转出|发送|transfer[\s_-]*out|\bsend\b|\bsent\b|withdraw)/i.test(s)) return 'transfer_out';
-    if (/(?:转账|\btransfer\b)/i.test(s)) return 'transfer';
-    if (/(?:买入|买单|建仓|加仓|\bbuy\b|\bbought\b)/i.test(s) || /^(?:买)$/i.test(s)) return 'buy';
+    if (/(?:转出|发送|transfer[\s_-]*out)|(?:^|[^a-z0-9])(?:send|sent|withdraw)(?=$|[^a-z0-9])/i.test(s)) return 'transfer_out';
+    if (/(?:转账)|(?:^|[^a-z0-9])transfer(?=$|[^a-z0-9])/i.test(s)) return 'transfer';
+    if (/(?:买入|买单|建仓|加仓)|(?:^|[^a-z0-9])(?:buy|bought|open(?:_position)?|increase(?:_position)?|add)(?=$|[^a-z0-9])/i.test(s) || /^(?:买)$/i.test(s)) return 'buy';
     return '';
   }
 
@@ -171,7 +247,11 @@
     if (expectedUnit) {
       const upper = String(expectedUnit).trim().toUpperCase();
       if (upper === 'ELY/ETH' || upper === 'ELY' || upper === 'ELYSIUM') {
-        allowed = new Set(['ELY', 'ETH', 'WETH', 'LAVA']);
+        allowed = new Set(['HYPE', 'WHYPE', 'ELY', 'ETH', 'WETH', 'LAVA']);
+      } else if (upper === 'HYPE' || upper === 'HYPEREVM' || upper === 'HYPERLIQUID') {
+        allowed = new Set(['HYPE', 'WHYPE']);
+      } else if (upper === 'PROS' || upper === 'PHAROS') {
+        allowed = new Set(['PROS', 'WPROS']);
       } else if (upper === 'SOL' || upper === 'SOLANA') {
         allowed = new Set(['SOL', 'WSOL']);
       } else if (upper === 'BNB' || upper === 'BSC') {
@@ -193,7 +273,7 @@
       }
     }
 
-    const re = /([+-]?\d[\d,]*(?:\.\d+)?)\s*([KMB])?\s*(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|USDC|USDT0|USDT|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)\b/gi;
+    const re = /([+-]?\d[\d,]*(?:\.\d+)?)\s*([KMB])?\s*(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|USDC|USDT0|USDT|WHYPE|HYPE|WPROS|PROS|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)\b/gi;
     let match;
     while ((match = re.exec(raw)) !== null) {
       const prefix = raw.slice(Math.max(0, match.index - 2), match.index);
@@ -507,14 +587,14 @@
         if (isValidWalletDataAvatar(cand)) return String(cand).trim();
         const info = unwrapImgUrl(cand, baseOrigin);
         if (!info || /\/emoji\//i.test(info.rawTarget)) continue;
-        if (/\/(?:chain|chains|network)s?\b|icon[-_](?:sol|solana|bsc|eth|base|arb|tron|sui|ton|avax|ely)/i.test(info.rawTarget)) continue;
+        if (/\/(?:chain|chains|network)s?\b|icon[-_](?:sol|solana|bsc|eth|base|arb|tron|sui|ton|avax|ely|hype|hyperevm|pharos|pros)/i.test(info.rawTarget)) continue;
         return info.src;
       }
     }
     return '';
   }
 
-  const DEBOT_CHAIN_ICON_RE = /(?:\/(?:chain|chains|network)s?(?:\/|\b)|icon[-_](?:sol|solana|bsc|bnb|eth|ethereum|base|arb|arbitrum|tron|sui|ton|avax|xlayer|okb|monad|robinhood|arc|stable|ely)\b|\/(?:sol|solana|bsc|bnb|eth|ethereum|base|arb|arbitrum|tron|sui|ton|avax|xlayer|okb|monad|robinhood|arc|stable)\.(?:svg|png|webp)$)/i;
+  const DEBOT_CHAIN_ICON_RE = /(?:\/(?:chain|chains|network)s?(?:\/|\b)|icon[-_](?:sol|solana|bsc|bnb|eth|ethereum|base|arb|arbitrum|tron|sui|ton|avax|xlayer|okb|monad|robinhood|arc|stable|ely|hype|hyperevm|pharos|pros)\b|\/(?:sol|solana|bsc|bnb|eth|ethereum|base|arb|arbitrum|tron|sui|ton|avax|xlayer|okb|monad|robinhood|arc|stable|ely|elysium|hype|hyperevm|pharos|pros)\.(?:svg|png|webp)$)/i;
 
   const LAUNCHPAD_META = {
     pump: { label: 'Pump.fun', color: '#22c55e', accent: '#ffffff' },
@@ -839,10 +919,10 @@
     for (const part of leafStrings(link)) {
       if (isNoiseToken(part)) continue;
       const cleaned = stripGluedAddr(part, targetHref);
-      if (cleaned && !isNoiseToken(cleaned)) return cleaned.slice(0, 18);
+      if (cleaned && !isNoiseToken(cleaned)) return cleaned;
     }
     const fb = stripGluedAddr((fallbackText.split(/\s+/)[0] || ''), targetHref);
-    if (fb && !isNoiseToken(fb)) return fb.slice(0, 18);
+    if (fb && !isNoiseToken(fb)) return fb;
     const { addr } = parseTokenHref(targetHref);
     return addr ? shortAddr(addr) : '';
   }
@@ -1713,6 +1793,485 @@
       .map(entry => entry.item);
   }
 
+  function getCurrentFavOrder() {
+    const raw = currentOpts?.favOrder;
+    if (globalThis.xxDebotPrefs?.cleanFavOrder) {
+      return globalThis.xxDebotPrefs.cleanFavOrder(raw);
+    }
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+      if (item === null || item === undefined) continue;
+      const s = String(item).trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+      if (out.length >= 500) break;
+    }
+    return out;
+  }
+
+  function getFavOrderKey(item, fallbackChain = '') {
+    if (!item || typeof item !== 'object') return '';
+    const rawHref = String(item.href || '').trim();
+    const rawChain = item.chain || fallbackChain || '';
+    const parsed = parseTokenHref(rawHref, rawChain);
+    const normChain = canonicalDebotChain(item.chain || parsed.chain || fallbackChain || '')
+      || normalizeDebotChainKey(item.chain || parsed.chain || fallbackChain || '');
+    let addr = String(parsed.addr || item.address || '').trim();
+    if (/^\d+_0x/i.test(addr)) addr = addr.replace(/^\d+_/, '');
+    if (/^0x/i.test(addr)) addr = addr.toLowerCase();
+    if (!normChain || !addr) return '';
+    return normChain + ':' + addr;
+  }
+
+  function applyFavManualOrder(items, favOrder, fallbackChain = '') {
+    const list = Array.isArray(items) ? items.slice() : [];
+    const order = Array.isArray(favOrder) ? favOrder : [];
+    if (list.length <= 1 || !order.length) return list;
+    const rankByKey = new Map();
+    for (let i = 0; i < order.length; i++) {
+      const k = String(order[i] || '').trim();
+      if (k && !rankByKey.has(k)) rankByKey.set(k, i);
+    }
+    if (!rankByKey.size) return list;
+    const matchedSlots = [];
+    const matchedEntries = [];
+    for (let i = 0; i < list.length; i++) {
+      const k = getFavOrderKey(list[i], fallbackChain);
+      const rank = k ? rankByKey.get(k) : undefined;
+      if (rank !== undefined) {
+        matchedSlots.push(i);
+        matchedEntries.push({ item: list[i], rank, origIdx: i });
+      }
+    }
+    if (matchedEntries.length <= 1) return list;
+    matchedEntries.sort((a, b) => (a.rank - b.rank) || (a.origIdx - b.origIdx));
+    for (let j = 0; j < matchedSlots.length; j++) {
+      list[matchedSlots[j]] = matchedEntries[j].item;
+    }
+    return list;
+  }
+
+  function mergeFavOrderAfterDrag(prevFavOrder, preDragDisplayItems, postDragDisplayItems, fallbackChain = '') {
+    const cleanPrev = [];
+    const seenPrev = new Set();
+    for (const entry of (Array.isArray(prevFavOrder) ? prevFavOrder : [])) {
+      if (entry === null || entry === undefined) continue;
+      const s = String(entry).trim();
+      if (!s || seenPrev.has(s)) continue;
+      seenPrev.add(s);
+      cleanPrev.push(s);
+    }
+    const postKeys = [];
+    const seenPost = new Set();
+    for (const it of (Array.isArray(postDragDisplayItems) ? postDragDisplayItems : [])) {
+      const k = getFavOrderKey(it, fallbackChain);
+      if (!k || seenPost.has(k)) continue;
+      seenPost.add(k);
+      postKeys.push(k);
+    }
+    if (!postKeys.length) return cleanPrev.slice(0, 500);
+
+    const visibleKeySet = new Set(postKeys);
+    for (const it of (Array.isArray(preDragDisplayItems) ? preDragDisplayItems : [])) {
+      const k = getFavOrderKey(it, fallbackChain);
+      if (k) visibleKeySet.add(k);
+    }
+
+    const prevSlots = [];
+    for (let i = 0; i < cleanPrev.length; i++) {
+      if (visibleKeySet.has(cleanPrev[i])) prevSlots.push(i);
+    }
+    if (!prevSlots.length) {
+      return [...cleanPrev, ...postKeys].slice(0, 500);
+    }
+
+    const postBuckets = [];
+    let pendingUnseen = [];
+    for (const k of postKeys) {
+      if (seenPrev.has(k)) {
+        postBuckets.push([...pendingUnseen, k]);
+        pendingUnseen = [];
+      } else {
+        pendingUnseen.push(k);
+      }
+    }
+    if (pendingUnseen.length) {
+      if (postBuckets.length) {
+        postBuckets[postBuckets.length - 1].push(...pendingUnseen);
+      } else {
+        postBuckets.push([...pendingUnseen]);
+      }
+    }
+
+    const out = [];
+    const emitted = new Set();
+    const pushKey = k => {
+      if (!k || emitted.has(k)) return;
+      emitted.add(k);
+      out.push(k);
+    };
+    let bucketIdx = 0;
+    for (let i = 0; i < cleanPrev.length; i++) {
+      const k = cleanPrev[i];
+      if (!visibleKeySet.has(k)) {
+        pushKey(k);
+      } else if (bucketIdx < postBuckets.length) {
+        for (const pk of postBuckets[bucketIdx++]) pushKey(pk);
+      }
+    }
+    while (bucketIdx < postBuckets.length) {
+      for (const pk of postBuckets[bucketIdx++]) pushKey(pk);
+    }
+    return out.slice(0, 500);
+  }
+
+  const FAV_TOMBSTONE_TTL_MS = 45000;
+  const FAV_TOMBSTONE_LS_KEY = 'debot_fav_tombstones';
+  const favTombstones = new Map();
+
+  function resolveFavTombstoneKey(itemOrKey, fallbackChain = '') {
+    if (!itemOrKey) return '';
+    if (typeof itemOrKey === 'string') {
+      const s = itemOrKey.trim();
+      const colon = s.indexOf(':');
+      if (colon > 0) {
+        const ch = canonicalDebotChain(s.slice(0, colon)) || normalizeDebotChainKey(s.slice(0, colon));
+        let addr = s.slice(colon + 1).trim().replace(/^\d+_/, '');
+        if (/^0x/i.test(addr)) addr = addr.toLowerCase();
+        return (ch && addr) ? (ch + ':' + addr) : s;
+      }
+      return s;
+    }
+    return getFavOrderKey(itemOrKey, fallbackChain);
+  }
+
+  function normalizeFavActionTarget(item, fallbackChain = '') {
+    if (!item || typeof item !== 'object') return { chain: '', addr: '', key: '' };
+    const parsed = parseTokenHref(String(item.href || '').trim(), item.chain || fallbackChain || '');
+    const chain = canonicalDebotChain(item.chain || parsed.chain || fallbackChain || '')
+      || normalizeDebotChainKey(item.chain || parsed.chain || fallbackChain || '')
+      || 'solana';
+    let addr = String(parsed.addr || item.address || '').trim().replace(/^\d+_/, '');
+    if (chain !== 'solana' && /^0x/i.test(addr)) addr = addr.toLowerCase();
+    const key = resolveFavTombstoneKey({ chain, address: addr, href: item.href || '' }, chain);
+    return { chain, addr, key };
+  }
+
+  function persistFavTombstonesOnly() {
+    const now = Date.now();
+    for (const [k, ts] of [...favTombstones.entries()]) {
+      if (!(Number(ts) > 0) || now - ts >= FAV_TOMBSTONE_TTL_MS) favTombstones.delete(k);
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (favTombstones.size) {
+          localStorage.setItem?.(FAV_TOMBSTONE_LS_KEY, JSON.stringify(Object.fromEntries(favTombstones)));
+        } else {
+          localStorage.removeItem?.(FAV_TOMBSTONE_LS_KEY);
+        }
+      }
+    } catch {}
+  }
+
+  function syncFavTombstonesStore(writeBack = false) {
+    const now = Date.now();
+    try {
+      if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+        const raw = localStorage.getItem(FAV_TOMBSTONE_LS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            for (const [k, v] of Object.entries(parsed)) {
+              const nk = resolveFavTombstoneKey(k);
+              const ts = Number(v) || 0;
+              if (nk && ts > 0 && now - ts < FAV_TOMBSTONE_TTL_MS) {
+                const cur = favTombstones.get(nk) || 0;
+                if (ts > cur) favTombstones.set(nk, ts);
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+    for (const [k, ts] of [...favTombstones.entries()]) {
+      if (!(Number(ts) > 0) || now - ts >= FAV_TOMBSTONE_TTL_MS) favTombstones.delete(k);
+    }
+    if (writeBack) {
+      persistFavTombstonesOnly();
+    }
+  }
+
+  function markFavTombstone(itemOrKey, fallbackChain = '') {
+    const k = resolveFavTombstoneKey(itemOrKey, fallbackChain);
+    if (!k) return;
+    syncFavTombstonesStore(false);
+    favTombstones.set(k, Date.now());
+    persistFavTombstonesOnly();
+  }
+
+  function unmarkFavTombstone(itemOrKey, fallbackChain = '') {
+    const k = resolveFavTombstoneKey(itemOrKey, fallbackChain);
+    if (!k) return;
+    syncFavTombstonesStore(false);
+    favTombstones.delete(k);
+    persistFavTombstonesOnly();
+  }
+
+  function isFavTombstoned(itemOrKey, fallbackChain = '') {
+    const k = resolveFavTombstoneKey(itemOrKey, fallbackChain);
+    if (!k) return false;
+    syncFavTombstonesStore(false);
+    const ts = favTombstones.get(k);
+    return Boolean(ts && Date.now() - ts < FAV_TOMBSTONE_TTL_MS);
+  }
+
+  function clearFavTombstones() {
+    favTombstones.clear();
+    try { localStorage?.removeItem?.(FAV_TOMBSTONE_LS_KEY); } catch {}
+  }
+
+  function filterFavTombstonedItems(items, fallbackChain = '') {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) return [];
+    syncFavTombstonesStore(false);
+    if (!favTombstones.size) return list;
+    return list.filter(it => !isFavTombstoned(it, fallbackChain));
+  }
+
+  function buildPinnedTopFavOrder(prevFavOrder, visibleItems, targetItem, fallbackChain = '') {
+    const targetKey = getFavOrderKey(targetItem, fallbackChain);
+    const cleanPrev = [];
+    const seen = new Set();
+    for (const entry of (Array.isArray(prevFavOrder) ? prevFavOrder : [])) {
+      if (entry === null || entry === undefined) continue;
+      const s = String(entry).trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      cleanPrev.push(s);
+    }
+    if (!targetKey) return cleanPrev.slice(0, 500);
+    const out = [targetKey];
+    const emitted = new Set([targetKey]);
+    for (const k of cleanPrev) {
+      if (!k || emitted.has(k)) continue;
+      emitted.add(k);
+      out.push(k);
+    }
+    for (const it of (Array.isArray(visibleItems) ? visibleItems : [])) {
+      const k = getFavOrderKey(it, fallbackChain);
+      if (!k || emitted.has(k)) continue;
+      emitted.add(k);
+      out.push(k);
+    }
+    return out.slice(0, 500);
+  }
+
+  function getFavVisibleDisplayItems(col, colChain) {
+    const raw = getCache(colChain, 'fav') || getCache('all', 'fav') || [];
+    const scoped = colChain && colChain !== 'all' ? filterItemsByDebotChain(raw, colChain) : raw;
+    const clean = filterFavTombstonedItems(scoped, colChain);
+    const tokSort = normalizeTokSortSpec(col?.tokSort);
+    let displayItems = sortTokenItems(clean, tokSort);
+    const favOrder = getCurrentFavOrder();
+    if (tokSort.dir === 'none' && favOrder.length) {
+      displayItems = applyFavManualOrder(displayItems, favOrder, colChain);
+    }
+    return displayItems;
+  }
+
+  function pinFavItemToTop(item, colId = '') {
+    const cols = getCols();
+    const targetCol = (colId ? cols.find(c => c.id === colId) : null) || cols.find(c => c.active === 'fav') || cols[0] || null;
+    const colChain = targetCol ? resolveColEffectiveChain(targetCol) : (normalizeDebotChainKey(item?.chain || activeChain) || 'solana');
+    const view = targetCol ? colViews.get(targetCol.id) : null;
+    const domRows = view?.list ? [...(view.list.children || [])].filter(el => el?.dataset?.xxdbSbKind === 'token' && el._xxItem).map(el => el._xxItem) : [];
+    const visibleItems = domRows.length ? domRows : getFavVisibleDisplayItems(targetCol, colChain);
+    const nextOrder = buildPinnedTopFavOrder(getCurrentFavOrder(), visibleItems, item, colChain);
+    if (!nextOrder.length) return [];
+
+    const savedScrolls = snapshotViewScrollTops();
+    currentOpts = { ...currentOpts, favOrder: nextOrder };
+    globalThis.xxDebotPrefs?.setFavOrder?.(nextOrder);
+    if (targetCol && normalizeTokSortSpec(targetCol.tokSort).dir !== 'none') {
+      mutateCol(targetCol.id, c => {
+        const prev = normalizeTokSortSpec(c.tokSort);
+        c.tokSort = { period: prev.period, dir: 'none' };
+      });
+    }
+
+    const latestCols = getCols();
+    for (const c of latestCols) {
+      if (c.active !== 'fav' || c.collapsed) continue;
+      const v = colViews.get(c.id);
+      if (!v) continue;
+      v.lastSig = '';
+      paintColumnView(v, c, latestCols.length);
+    }
+    restoreViewScrollTops(savedScrolls);
+
+    if (Array.isArray(favGroupsCache) && favGroupsCache.length === 1 && hasFetchImpl()) {
+      const gid = favGroupsCache[0]?.groupId;
+      const { chain: normChain, addr: normAddr } = normalizeFavActionTarget(item, colChain);
+      if (gid && normChain && normAddr) {
+        const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://debot.ai';
+        fetchJsonWithTimeout(`${baseOrigin}/api/self-select/token/group/pin_token`, {
+          method: 'POST',
+          body: { group_id: Number(gid) || gid, items: [{ chain: normChain, token_address: normAddr }] }
+        }).catch(() => {});
+      }
+    }
+    return nextOrder;
+  }
+
+  function snapshotAllFavCaches() {
+    const snapMem = new Map();
+    const snapTs = new Map();
+    const snapEmpty = new Map();
+    for (const [k, v] of memCache.entries()) {
+      const colon = k.indexOf(':');
+      const fk = colon > 0 ? k.slice(colon + 1) : k;
+      if (feedBaseKey(fk) !== 'fav') continue;
+      snapMem.set(k, Array.isArray(v) ? v.slice() : v);
+      if (warmCacheTs.has(k)) snapTs.set(k, warmCacheTs.get(k));
+    }
+    for (const [sk, msg] of feedEmptyMsg.entries()) {
+      if (sk.endsWith(':fav')) snapEmpty.set(sk, msg);
+    }
+    return { snapMem, snapTs, snapEmpty };
+  }
+
+  function restoreAllFavCaches(snap) {
+    if (!snap) return;
+    for (const k of [...memCache.keys()]) {
+      const colon = k.indexOf(':');
+      const fk = colon > 0 ? k.slice(colon + 1) : k;
+      if (feedBaseKey(fk) === 'fav') {
+        memCache.delete(k);
+        warmCacheTs.delete(k);
+      }
+    }
+    for (const [k, v] of snap.snapMem.entries()) {
+      memCache.set(k, Array.isArray(v) ? v.slice() : v);
+      if (snap.snapTs.has(k)) warmCacheTs.set(k, snap.snapTs.get(k));
+    }
+    for (const sk of [...feedEmptyMsg.keys()]) {
+      if (sk.endsWith(':fav')) feedEmptyMsg.delete(sk);
+    }
+    for (const [sk, msg] of snap.snapEmpty.entries()) {
+      feedEmptyMsg.set(sk, msg);
+    }
+    persistMemCache(true);
+  }
+
+  function paintActiveFavColumns(savedScrolls = null) {
+    const colsNow = getCols();
+    const zh = isZh();
+    for (const c of colsNow) {
+      if (c.active !== 'fav' || c.collapsed) continue;
+      const v = colViews.get(c.id);
+      if (!v) continue;
+      const colChain = resolveColEffectiveChain(c);
+      const scopeKey = scopeIdFor(colChain, feedKeyForCol(c));
+      const remaining = getCache(colChain, 'fav');
+      if (!remaining || !remaining.length) {
+        feedEmptyMsg.set(scopeKey, zh ? '暂无自选代币' : 'No watchlist tokens yet');
+      } else {
+        feedEmptyMsg.delete(scopeKey);
+      }
+      v.lastSig = '';
+      paintColumnView(v, c, colsNow.length);
+    }
+    if (savedScrolls) restoreViewScrollTops(savedScrolls);
+  }
+
+  async function unfavoriteFavItem(item, colId = '') {
+    const cols = getCols();
+    const targetCol = (colId ? cols.find(c => c.id === colId) : null) || cols.find(c => c.active === 'fav') || null;
+    const colChain = targetCol ? resolveColEffectiveChain(targetCol) : (normalizeDebotChainKey(item?.chain || activeChain) || 'solana');
+    const { chain: normChain, addr: normAddr, key: targetKey } = normalizeFavActionTarget(item, colChain);
+    if (!targetKey || !normAddr) return { ok: false, reason: 'invalid_item' };
+
+    const prevSnapshot = snapshotAllFavCaches();
+    const prevFavOrder = getCurrentFavOrder();
+    const savedScrolls = snapshotViewScrollTops();
+
+    markFavTombstone(targetKey, normChain);
+
+    for (const [k, v] of [...memCache.entries()]) {
+      const colon = k.indexOf(':');
+      const ch = colon > 0 ? k.slice(0, colon) : 'all';
+      const fk = colon > 0 ? k.slice(colon + 1) : k;
+      if (feedBaseKey(fk) !== 'fav' || !Array.isArray(v)) continue;
+      const next = v.filter(it => resolveFavTombstoneKey(it, ch) !== targetKey);
+      if (next.length) {
+        memCache.set(k, next);
+        warmCacheTs.set(k, Date.now());
+      } else {
+        memCache.delete(k);
+        warmCacheTs.delete(k);
+      }
+    }
+    persistMemCache(true);
+
+    const nextFavOrder = prevFavOrder.filter(k => resolveFavTombstoneKey(k) !== targetKey);
+    let favOrderWritePromise = null;
+    if (nextFavOrder.length !== prevFavOrder.length) {
+      currentOpts = { ...currentOpts, favOrder: nextFavOrder };
+      favOrderWritePromise = globalThis.xxDebotPrefs?.setFavOrder?.(nextFavOrder) || null;
+    }
+
+    paintActiveFavColumns(savedScrolls);
+
+    const syncKey = 'debot:favorite-token-sync:v2';
+    const oldSyncVal = typeof localStorage !== 'undefined' ? (localStorage.getItem?.(syncKey) ?? null) : null;
+    const newSyncVal = JSON.stringify({
+      items: [{ chain: normChain, tokenAddress: normAddr }],
+      isCollected: false,
+      changedAt: Date.now()
+    });
+    try { localStorage?.setItem?.(syncKey, newSyncVal); } catch {}
+    try {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        const ev = typeof StorageEvent === 'function'
+          ? new StorageEvent('storage', {
+            key: syncKey,
+            oldValue: oldSyncVal,
+            newValue: newSyncVal,
+            url: typeof location !== 'undefined' ? location.href : 'https://debot.ai/'
+          })
+          : { type: 'storage', key: syncKey, oldValue: oldSyncVal, newValue: newSyncVal };
+        window.dispatchEvent(ev);
+      }
+    } catch {}
+
+    if (hasFetchImpl()) {
+      const baseOrigin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://debot.ai';
+      const res = await fetchJsonWithTimeout(`${baseOrigin}/api/self-select/token/group/delete_token`, {
+        method: 'POST',
+        body: { delete_type: 1, chain: normChain, token_address: normAddr }
+      });
+      if (!res.ok && res.reason !== 'no_fetch' && (res.status >= 400 || res.reason === 'api_code')) {
+        const rbScrolls = snapshotViewScrollTops();
+        unmarkFavTombstone(targetKey, normChain);
+        restoreAllFavCaches(prevSnapshot);
+        currentOpts = { ...currentOpts, favOrder: prevFavOrder };
+        if (nextFavOrder.length !== prevFavOrder.length || prevFavOrder.length) {
+          await (globalThis.xxDebotPrefs?.setFavOrder?.(prevFavOrder) || Promise.resolve());
+        }
+        paintActiveFavColumns(rbScrolls);
+        return { ok: false, rolledBack: true, res };
+      }
+      if (favOrderWritePromise) await favOrderWritePromise;
+      return { ok: true, res };
+    }
+
+    if (favOrderWritePromise) await favOrderWritePromise;
+    return { ok: true, localOnly: true };
+  }
+
   function parseRgbColor(colorStr) {
     if (typeof colorStr !== 'string' || !colorStr) return null;
     const m = colorStr.match(/rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*[,/]\s*(\d+(?:\.\d+)?))?/i);
@@ -1934,7 +2493,7 @@
 
       const item = {
         kind: 'token',
-        title: title.slice(0, 36),
+        title,
         avatar: pickAvatarUrl(link, true) || pickAvatarUrl(link?.parentElement, true) || pickAvatarUrl(row, true),
         ...(resolvedLp.launchpad ? { launchpad: resolvedLp.launchpad } : {}),
         ...(resolvedLp.launchpadIcon ? { launchpadIcon: resolvedLp.launchpadIcon } : {}),
@@ -1980,14 +2539,14 @@
     if (docPath.startsWith('/favorite')) {
       const authOrEmpty = hasDeBotAuthOrEmptyState(doc);
       if (authOrEmpty.kind === 'empty' || authOrEmpty.kind === 'login') return [];
-      return readDeBotTokenList(doc, chainHint);
+      return filterFavTombstonedItems(readDeBotTokenList(doc, chainHint), chainHint);
     }
     const scroller = doc.querySelector?.('.favorite-bar-virtual-scroller');
     if (scroller && isStripTabActive(doc, ['观察代币', '自选', 'Watchlist', 'Watch'])) {
-      const stripItems = readDeBotTokenList(doc, chainHint, [scroller]);
+      const stripItems = filterFavTombstonedItems(readDeBotTokenList(doc, chainHint, [scroller]), chainHint);
       if (stripItems.length) return stripItems;
     }
-    return readDeBotTokenList(doc, chainHint);
+    return filterFavTombstonedItems(readDeBotTokenList(doc, chainHint), chainHint);
   }
 
   function readDeBotRecent(doc, chainHint = '', storage = null) {
@@ -2173,7 +2732,7 @@
         chain,
         address: rawAddr,
         ...(pair ? { pair } : {}),
-        title: symbol.slice(0, 18),
+        title: symbol,
         avatar: logo,
         ...(lp.launchpad ? { launchpad: lp.launchpad } : {}),
         ...(lp.launchpadIcon ? { launchpadIcon: lp.launchpadIcon } : {}),
@@ -2231,9 +2790,9 @@
     if (/--trans/i.test(inlineStyle)) return 'transfer';
     if (/--success|--dt-buy|--buy/i.test(inlineStyle)) return 'buy';
     const cls = String(el.className || '');
-    if (/\bsell\b|red|error|danger|down/i.test(cls)) return 'sell';
-    if (/\btransfer\b|trans\b/i.test(cls)) return 'transfer';
-    if (/\bbuy\b|green|success|up/i.test(cls) && !/fastbuy/i.test(cls)) return 'buy';
+    if (/(?:^|[^a-z0-9])(?:sell|red|error|danger|down|reduce|close|clear|burn)(?=$|[^a-z0-9])/i.test(cls)) return 'sell';
+    if (/(?:^|[^a-z0-9])(?:transfer|trans)(?=$|[^a-z0-9])/i.test(cls)) return 'transfer';
+    if (/(?:^|[^a-z0-9])(?:buy|green|success|up)(?=$|[^a-z0-9])/i.test(cls) && !/fastbuy/i.test(cls)) return 'buy';
     const win = el.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
     let colorStr = el.style?.color || '';
     if (!colorStr && typeof win?.getComputedStyle === 'function') {
@@ -2399,13 +2958,13 @@
           } else {
             amount = rawNative;
             nativeAmount = parseTrackNativeAmount(amount);
-            const uMatch = rawNative.match(/\b(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|USDC|USDT0|USDT|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)\b/i);
+            const uMatch = rawNative.match(/\b(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|USDC|USDT0|USDT|WHYPE|HYPE|WPROS|PROS|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)\b/i);
             if (uMatch) nativeUnit = uMatch[1].toUpperCase();
           }
         }
       }
       if (!amount) {
-        const nativeMatch = line.match(/([+-]?\d[\d,\u2080-\u2089]*(?:\.[\d\u2080-\u2089]+)?)\s*([KMB])?\s*(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|USDC|USDT0|USDT|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)\b/i);
+        const nativeMatch = line.match(/([+-]?\d[\d,\u2080-\u2089]*(?:\.[\d\u2080-\u2089]+)?)\s*([KMB])?\s*(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|USDC|USDT0|USDT|WHYPE|HYPE|WPROS|PROS|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)\b/i);
         if (nativeMatch) {
           const prefix = line.slice(Math.max(0, nativeMatch.index - 2), nativeMatch.index);
           if (!/[$¥€]/.test(prefix)) {
@@ -2704,7 +3263,7 @@
         const wLine = wRow && wRow !== card ? cleanTextWithoutNoise(wRow) : '';
         const wAct = resolveTrackActionKey(wLine);
         const wTime = wLine.match(/\b(\d+[smhdw])\b/)?.[1] || '';
-        const wAmt = wLine.match(/(\d[\d.,]*\s*(?:WSOL|SOL|WBNB|BNB|WETH|ETH|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)|\$[+-]?[\d.,]+[KMB]?)/i)?.[1] || '';
+        const wAmt = wLine.match(/(\d[\d.,]*\s*(?:WSOL|SOL|WBNB|BNB|WETH|ETH|WHYPE|HYPE|WPROS|PROS|ELY|LAVA|SUI|TRX|TON|AVAX|POL|MATIC|BERA|MON|MNT)|\$[+-]?[\d.,]+[KMB]?)/i)?.[1] || '';
         wallets.push({
           remark,
           address: wAddr || '',
@@ -3513,9 +4072,23 @@
       ].join('|');
     }
     if (item.kind === 'track') {
+      const rawActor = String(item.walletAddress || extractWalletAddr(item.makerHref || '') || item.makerHref || item.maker || '').trim();
+      const actor = /^0x/i.test(rawActor)
+        ? rawActor.toLowerCase()
+        : rawActor.replace(/(\/0x[^/?#]+)/ig, m => m.toLowerCase());
+      if (item.txHash) {
+        const rawTx = String(item.txHash).trim();
+        const normTx = /^0x/i.test(rawTx) ? rawTx.toLowerCase() : rawTx;
+        const tokKey = parseTokenHref(item.href || '', item.chain || '').key || String(item.href || '');
+        return 'tr:tx:' + [
+          normTx,
+          actor,
+          tokKey
+        ].join('|');
+      }
       return 'tr:' + [
         item.time || '',
-        item.makerHref || item.walletAddress || item.maker || '',
+        actor,
         item.dir || '',
         item.amount || '',
         item.symbol || '',
@@ -3560,33 +4133,79 @@
       return { items, newKeys: [] };
     }
 
-    const prevKeySet = new Set();
+    const prevByKey = new Map();
+    let prevMaxTs = 0;
     for (const it of prev) {
       const k = getStreamItemKey(it);
-      if (k) prevKeySet.add(k);
+      if (k && !prevByKey.has(k)) prevByKey.set(k, it);
+      const t = Number(it?.ts) || 0;
+      if (t > prevMaxTs) prevMaxTs = t;
     }
 
-    const newKeys = [];
+    const reconcileTrackIncoming = (it, prevIt) => {
+      if (!prevIt || it.kind !== 'track' || prevIt.kind !== 'track') return it;
+      if (!it.wsProvisional) return it;
+      if (!prevIt.wsProvisional) {
+        return {
+          ...it,
+          ...prevIt,
+          ...(it.side === prevIt.side && it.sideText && it.sideText !== '买入' && it.sideText !== '卖出' ? { sideText: it.sideText } : {}),
+          ...(prevIt.pnl ? { pnl: prevIt.pnl, pnlDown: prevIt.pnlDown } : (it.pnl ? { pnl: it.pnl, pnlDown: it.pnlDown } : {}))
+        };
+      }
+      const nextSym = (it.symbol && !isTruncatedAddr(it.symbol))
+        ? it.symbol
+        : ((prevIt.symbol && !isTruncatedAddr(prevIt.symbol)) ? prevIt.symbol : (it.symbol || prevIt.symbol || ''));
+      return {
+        ...prevIt,
+        ...it,
+        symbol: nextSym,
+        tokenAvatar: it.tokenAvatar || prevIt.tokenAvatar || '',
+        walletAvatar: it.walletAvatar || prevIt.walletAvatar || '',
+        makerColor: it.makerColor || prevIt.makerColor || '',
+        amount: (it.amount && it.amount !== '—') ? it.amount : (prevIt.amount || '—'),
+        nativeAmount: it.nativeAmount ?? prevIt.nativeAmount ?? null,
+        nativeUnit: it.nativeUnit || prevIt.nativeUnit || '',
+        mc: (it.mc && it.mc !== '—') ? it.mc : (prevIt.mc || '—'),
+        time: it.time || prevIt.time || '',
+        ts: Number(it.ts) || Number(prevIt.ts) || 0,
+        ago: it.ago || prevIt.ago || '',
+        pnl: it.pnl || prevIt.pnl || '',
+        pnlDown: it.pnl ? Boolean(it.pnlDown) : Boolean(prevIt.pnlDown)
+      };
+    };
 
-    for (const it of incoming) {
+    const newKeys = [];
+    const mergedPool = [];
+    let incomingMinTs = Infinity;
+
+    for (const rawIt of incoming) {
+      if (!rawIt) continue;
+      const k = getStreamItemKey(rawIt);
+      if (k && seen.has(k)) continue;
+      if (k) seen.add(k);
+      const prevIt = k ? prevByKey.get(k) : null;
+      const it = prevIt ? reconcileTrackIncoming(rawIt, prevIt) : rawIt;
+      mergedPool.push({ it, idx: mergedPool.length, ts: Number(it.ts) || 0 });
+      const t = Number(it.ts) || 0;
+      if (t > 0 && t < incomingMinTs) incomingMinTs = t;
+      if (prev.length > 0 && k && !prevByKey.has(k)) newKeys.push(k);
+    }
+
+    for (const it of prev) {
       if (!it) continue;
       const k = getStreamItemKey(it);
       if (k && seen.has(k)) continue;
       if (k) seen.add(k);
-      items.push(it);
-      if (prev.length > 0 && k && !prevKeySet.has(k)) newKeys.push(k);
-      if (items.length >= cap) break;
+      mergedPool.push({ it, idx: mergedPool.length, ts: Number(it.ts) || 0 });
     }
 
-    if (items.length < cap) {
-      for (const it of prev) {
-        if (!it) continue;
-        const k = getStreamItemKey(it);
-        if (k && seen.has(k)) continue;
-        if (k) seen.add(k);
-        items.push(it);
-        if (items.length >= cap) break;
-      }
+    if (prevMaxTs > 0 && incomingMinTs < prevMaxTs && mergedPool.every(e => e.ts > 0)) {
+      mergedPool.sort((a, b) => (b.ts - a.ts) || (a.idx - b.idx));
+    }
+
+    for (let i = 0; i < mergedPool.length && items.length < cap; i++) {
+      items.push(mergedPool[i].it);
     }
     return { items, newKeys };
   }
@@ -3749,6 +4368,10 @@
     if (fk === 'track' || String(fk || '').split('_')[0] === 'track') {
       out = out.filter(item => {
         if (!item || typeof item !== 'object') return false;
+        if (item.wsProvisional) return false;
+        const textSide = resolveTrackActionKey(item.sideText || item.action || '');
+        const storedSide = normalizeTrackSide(item.dir || item.side || '');
+        if (textSide && storedSide && textSide !== storedSide && !(textSide.startsWith('transfer') && storedSide === 'transfer')) return false;
         if (item.ts || item.txHash || item.time) return true;
         if (item.mc === '—' && item.walletAddress && (item.maker === shortAddr(item.walletAddress) || isTruncatedAddr(item.maker))) return false;
         return true;
@@ -4314,7 +4937,7 @@
         kind: 'token',
         chain: itemChain,
         address: addr,
-        title: symbol.slice(0, 36),
+        title: symbol,
         avatar,
         ...(lp.launchpad ? { launchpad: lp.launchpad } : {}),
         ...(lp.launchpadIcon ? { launchpadIcon: lp.launchpadIcon } : {}),
@@ -4429,7 +5052,7 @@
         kind: 'token',
         chain: itemChain,
         address: addr,
-        title: symbol.slice(0, 36),
+        title: symbol,
         avatar,
         ...(lp.launchpad ? { launchpad: lp.launchpad } : {}),
         ...(lp.launchpadIcon ? { launchpadIcon: lp.launchpadIcon } : {}),
@@ -4629,7 +5252,7 @@
       seen.add(k);
       const sym = compact(t.symbol || t.token_symbol || '') || shortAddr(addr);
       tokens.push({
-        symbol: sym.slice(0, 24),
+        symbol: sym,
         href: buildDebotTokenHref(ch, addr, acctPrefix),
         avatar: unwrapImgUrl(t.logo || t.icon || '', baseOrigin)?.src || ''
       });
@@ -4866,11 +5489,12 @@
     }
     const out = [];
     const seen = new Set();
-    const keys = new Set(['track_filter_group_ids']);
+    const keys = new Set(['track_filter_group_ids', 'follow_wallet_group_selection']);
     const acctNum = getCurrentAcctPrefix().replace(/_$/, '');
     if (acctNum) {
       keys.add('_' + acctNum + '_track_group_ids');
       keys.add(acctNum + '_track_group_ids');
+      keys.add('follow_wallet_group_selection:' + acctNum);
     }
     for (const st of stores) {
       try {
@@ -4888,6 +5512,7 @@
           if (uid) {
             keys.add('_' + uid + '_track_group_ids');
             keys.add(uid + '_track_group_ids');
+            keys.add('follow_wallet_group_selection:' + uid);
           }
         }
       } catch {}
@@ -4895,11 +5520,11 @@
         if (typeof st.length === 'number' && typeof st.key === 'function') {
           for (let i = 0; i < st.length; i++) {
             const k = st.key(i);
-            if (k && (k === 'track_filter_group_ids' || /^_?\d+_track_group_ids$/.test(k))) keys.add(k);
+            if (k && (k === 'track_filter_group_ids' || /^_?\d+_track_group_ids$/.test(k) || k === 'follow_wallet_group_selection' || k.startsWith('follow_wallet_group_selection:'))) keys.add(k);
           }
         } else {
           for (const k of Object.keys(st)) {
-            if (k === 'track_filter_group_ids' || /^_?\d+_track_group_ids$/.test(k)) keys.add(k);
+            if (k === 'track_filter_group_ids' || /^_?\d+_track_group_ids$/.test(k) || k === 'follow_wallet_group_selection' || k.startsWith('follow_wallet_group_selection:')) keys.add(k);
           }
         }
       } catch {}
@@ -4965,11 +5590,22 @@
 
     for (const tx of txs) {
       if (!tx || typeof tx !== 'object') continue;
-      const rawTok = String(tx.token || tx.address || '').trim().replace(/^\d+_/, '');
+      const txTokObj = (tx.token_info && typeof tx.token_info === 'object')
+        ? tx.token_info
+        : ((tx.token && typeof tx.token === 'object') ? tx.token : null);
+      const rawTokOrig = String(
+        tx.token_address
+        || (typeof tx.token === 'string' ? tx.token : (txTokObj?.address || txTokObj?.token_address || ''))
+        || tx.address
+        || ''
+      ).trim();
+      const pMatch = rawTokOrig.match(/^(\d+)_/);
+      const rawTok = rawTokOrig.replace(/^\d+_/, '');
       if (!rawTok) continue;
-      const tokMeta = metaTokens[rawTok] || metaTokens[rawTok.toLowerCase()] || null;
-      const itemChain = normalizeDebotChainKey(tx.chain || tokMeta?.chain || fallbackChain) || fallbackChain;
-      const trader = String(tx.trader || tx.wallet || '').trim();
+      const tokMeta = metaTokens[rawTokOrig] || metaTokens[rawTokOrig.toLowerCase()] || metaTokens[rawTok] || metaTokens[rawTok.toLowerCase()] || txTokObj || null;
+      const rawCh = tx.chain || tx.chain_id || tx.chainId || tokMeta?.chain || (pMatch ? DEBOT_CHAIN_ID_PREFIXES[pMatch[1]] : '') || fallbackChain;
+      const itemChain = normalizeDebotChainKey(DEBOT_CHAIN_ID_PREFIXES[String(rawCh)] || rawCh) || fallbackChain;
+      const trader = String(tx.trader || tx.wallet || tx.wallet_address || '').trim();
       const makerHref = trader ? ('/address/' + encodeURIComponent(itemChain) + '/' + encodeURIComponent(trader)) : '';
       const wMeta = (trader && (metaWallets[trader] || metaWallets[trader.toLowerCase()])) || null;
       const kol = (wMeta?.kol_smart_wallet && typeof wMeta.kol_smart_wallet === 'object') ? wMeta.kol_smart_wallet : null;
@@ -4984,33 +5620,45 @@
         ? String(rawAv).trim()
         : (unwrapImgUrl(rawAv, baseOrigin)?.src || '');
 
-      const op = String(tx.op || '').trim().toLowerCase();
-      const posAct = String(tx.position_action || op).trim().toLowerCase();
-      let side = 'buy';
-      let dir = 'buy';
-      let sideText = '买入';
-      if (posAct === 'trans_in' || posAct === 'transfer_in' || op === 'trans_in' || op === 'transfer_in') {
+      const rawOp = String(tx.op || tx.side || tx.action || '').trim().toLowerCase();
+      const rawPosAct = String(tx.position_action || '').trim().toLowerCase();
+      const POS_ACT_ALIAS = {
+        open_position: 'open',
+        increase_position: 'add',
+        reduce_position: 'reduce',
+        clear_position: 'close'
+      };
+      const posAct = POS_ACT_ALIAS[rawPosAct] || rawPosAct;
+      let side = '';
+      let dir = '';
+      let sideText = '';
+      if (posAct === 'trans_in' || posAct === 'transfer_in' || rawOp === 'trans_in' || rawOp === 'transfer_in') {
         side = 'transfer';
         dir = 'transfer_in';
         sideText = '转入';
-      } else if (posAct === 'trans_out' || posAct === 'transfer_out' || op === 'trans_out' || op === 'transfer_out') {
+      } else if (posAct === 'trans_out' || posAct === 'transfer_out' || rawOp === 'trans_out' || rawOp === 'transfer_out') {
         side = 'transfer';
         dir = 'transfer_out';
         sideText = '转出';
-      } else if (posAct === 'open') {
-        side = 'buy'; dir = 'buy'; sideText = '建仓';
-      } else if (posAct === 'add') {
-        side = 'buy'; dir = 'buy'; sideText = '加仓';
-      } else if (posAct === 'close') {
-        side = 'sell'; dir = 'sell'; sideText = '清仓';
-      } else if (posAct === 'reduce') {
-        side = 'sell'; dir = 'sell'; sideText = '减仓';
-      } else if (posAct === 'burn' || op === 'burn') {
-        side = 'sell'; dir = 'sell'; sideText = '销毁';
-      } else if (posAct === 'sell' || op === 'sell') {
-        side = 'sell'; dir = 'sell'; sideText = '卖出';
-      } else if (posAct === 'buy' || op === 'buy') {
-        side = 'buy'; dir = 'buy'; sideText = '买入';
+      } else if (posAct === 'transfer' || rawOp === 'transfer') {
+        side = 'transfer';
+        dir = 'transfer';
+        sideText = '转账';
+      } else if (rawOp === 'sell' || posAct === 'sell' || posAct === 'close' || posAct === 'reduce' || posAct === 'burn' || rawOp === 'burn') {
+        side = 'sell';
+        dir = 'sell';
+        if (posAct === 'close') sideText = '清仓';
+        else if (posAct === 'reduce') sideText = '减仓';
+        else if (posAct === 'burn' || rawOp === 'burn') sideText = '销毁';
+        else sideText = '卖出';
+      } else if (rawOp === 'buy' || posAct === 'buy' || posAct === 'open' || posAct === 'add') {
+        side = 'buy';
+        dir = 'buy';
+        if (posAct === 'open') sideText = '建仓';
+        else if (posAct === 'add') sideText = '加仓';
+        else sideText = '买入';
+      } else {
+        continue;
       }
 
       const rawUnit = unitForDebotChain(itemChain);
@@ -5051,16 +5699,16 @@
         }
       }
 
-      const rawT = Number(tx.time) || 0;
+      const rawT = Number(tx.unix_time ?? tx.time ?? tx.timestamp ?? tx.ts) || 0;
       const ts = rawT > 0 ? (rawT > 1e12 ? rawT : rawT * 1000) : 0;
       const unixSec = ts > 0 ? Math.floor(ts / 1000) : 0;
       const time = ts > 0 ? formatTrackMMDDHHMMSS(ts) : '';
       const ago = unixSec > 0 ? formatAgeFromTimestamp(unixSec) : '';
-      const symbol = compact(tokMeta?.symbol || tokMeta?.name || tx.token_symbol || '') || shortAddr(rawTok);
-      const rawTokLogo = tokMeta?.logo || tokMeta?.social_info?.logo || '';
+      const symbol = compact(tokMeta?.symbol || tokMeta?.name || tx.token_symbol || tx.symbol || '') || shortAddr(rawTok);
+      const rawTokLogo = tokMeta?.logo || tokMeta?.social_info?.logo || tx.logo || '';
       const tokenAvatar = unwrapImgUrl(rawTokLogo, baseOrigin)?.src || '';
       const href = buildDebotTokenHref(itemChain, rawTok, acctPrefix);
-      const txHash = String(tx.uuid || tx.tx || '');
+      const txHash = String(tx.tx || tx.tx_hash || tx.hash || tx.uuid || '');
 
       items.push({
         kind: 'track',
@@ -5462,6 +6110,7 @@
     if (!Array.isArray(arr)) return null;
     const acctPrefix = getCurrentAcctPrefix();
     const targetNorm = normalizeDebotChainKey(chainHint) || 'solana';
+    const fallbackChain = targetNorm !== 'all' ? targetNorm : (normalizeDebotChainKey(activeChain || 'solana') || 'solana');
     const out = [];
     const byKey = new Map();
 
@@ -5470,7 +6119,7 @@
       const raw = (entry.token_info && typeof entry.token_info === 'object') ? { ...entry.token_info, ...entry } : entry;
       const addr = String(raw.address || raw.token || raw.token_address || '').trim().replace(/^\d+_/, '');
       if (!addr) continue;
-      const itemChain = normalizeDebotChainKey(raw.chain || targetNorm) || targetNorm;
+      const itemChain = normalizeDebotChainKey(raw.chain || fallbackChain) || fallbackChain;
       const dedupeKey = itemChain + ':' + (/^0x/i.test(addr) ? addr.toLowerCase() : addr);
 
       const rawAdded = Number(raw.added_time ?? raw.addedTime ?? raw.add_time ?? entry.added_time ?? entry.addedTime ?? 0);
@@ -5525,7 +6174,7 @@
         kind: 'token',
         chain: itemChain,
         address: addr,
-        title: symbol.slice(0, 36),
+        title: symbol,
         avatar,
         ...(lp.launchpad ? { launchpad: lp.launchpad } : {}),
         ...(lp.launchpadIcon ? { launchpadIcon: lp.launchpadIcon } : {}),
@@ -5554,7 +6203,7 @@
       out.sort((a, b) => (b.addedTime || 0) - (a.addedTime || 0));
     }
     persistMetricsCache();
-    return out.slice(0, 60);
+    return filterFavTombstonedItems(out, fallbackChain).slice(0, 60);
   }
 
   function extractGroupIdsFromRaw(rawVal) {
@@ -5581,6 +6230,10 @@
         if (Array.isArray(val.list)) walk(val.list);
         if (Array.isArray(val.groups)) walk(val.groups);
         if (Array.isArray(val.selected)) walk(val.selected);
+        if (Array.isArray(val.groupIds)) walk(val.groupIds);
+        if (Array.isArray(val.group_ids)) walk(val.group_ids);
+        if (Array.isArray(val.ids)) walk(val.ids);
+        if (val.value !== undefined) walk(val.value);
         return;
       }
       const s = String(val).trim();
@@ -5715,6 +6368,7 @@
     const byKey = new Map();
     let anyOk = false;
     let anyRecognized = false;
+    let rawEntryCount = 0;
     let firstErr = null;
     for (const r of rankResponses) {
       if (!r?.ok) {
@@ -5722,6 +6376,9 @@
         continue;
       }
       anyOk = true;
+      const rawData = r.json?.data;
+      const rawArr = Array.isArray(rawData) ? rawData : (rawData?.list || rawData?.tokens || rawData?.items || rawData?.ranks || []);
+      if (Array.isArray(rawArr)) rawEntryCount += rawArr.length;
       const parsed = parseFavRankApiPayload(r.json, chain, baseOrigin);
       if (parsed === null) continue;
       anyRecognized = true;
@@ -5758,8 +6415,8 @@
     if (merged.some(it => (it.addedTime || 0) > 0)) {
       merged.sort((a, b) => (b.addedTime || 0) - (a.addedTime || 0));
     }
-    const items = filterItemsByDebotChain(merged, chain).slice(0, 60);
-    return { ok: true, items, groupIds: groupIdsOrdered };
+    const items = filterFavTombstonedItems(filterItemsByDebotChain(merged, chain), chain).slice(0, 60);
+    return { ok: true, items, groupIds: groupIdsOrdered, hadRawEntries: rawEntryCount > 0 };
   }
 
   function raceTimeout(promise, ms) {
@@ -5782,7 +6439,7 @@
     const rawTargetLower = String(targetChain || '').trim().toLowerCase();
     const chain = base === 'twitter'
       ? 'all'
-      : ((rawTargetLower === 'all' && base === 'track')
+      : ((rawTargetLower === 'all' && (base === 'track' || base === 'fav'))
         ? 'all'
         : (normalizeDebotChainKey((rawTargetLower === 'all' ? activeChain : targetChain) || activeChain || 'solana') || 'solana'));
     const page = Math.max(1, Number(opts?.page) || 1);
@@ -5847,14 +6504,24 @@
       if (base === 'track') {
         const isAll = chain === 'all';
         const chains = isAll ? [...DEBOT_SUPPORTED_CHAINS] : [chain];
+        const forceMeta = Boolean(opts?.force || opts?.forceGroups);
         const localGroups = readLocalTrackGroupIds(opts?.storage);
-        const cachedApiIds = Array.isArray(walletGroupsCache) ? walletGroupsCache.map(g => g.groupId) : [];
-        const groupsPromise = ensureWalletGroupsLoaded(opts).catch(() => walletGroupsCache || []);
-        const remarksPromise = ensureWalletRemarksLoaded(opts).catch(() => remarkApiMap);
+        const cachedApiIds = (!forceMeta && Array.isArray(walletGroupsCache)) ? walletGroupsCache.map(g => g.groupId) : [];
+        let groupsResolved = false;
+        let resolvedGroupsList = null;
+        const groupsPromise = ensureWalletGroupsLoaded(forceMeta ? { ...opts, force: true } : opts)
+          .catch(() => walletGroupsCache || [])
+          .then(g => {
+            groupsResolved = true;
+            resolvedGroupsList = Array.isArray(g) ? g : (Array.isArray(walletGroupsCache) ? walletGroupsCache : []);
+            return resolvedGroupsList;
+          });
+        const remarksPromise = ensureWalletRemarksLoaded(forceMeta ? { ...opts, force: true } : opts).catch(() => remarkApiMap);
 
-        // Wait up to 35ms for group/list (0ms when cached or mocked, bounds cold-network stall)
-        await raceTimeout(groupsPromise, 35);
-        const resolvedGroups = Array.isArray(walletGroupsCache) ? walletGroupsCache : [];
+        // Wait up to 35ms for group/list normally, or 1200ms when force/forceGroups is set
+        await raceTimeout(groupsPromise, forceMeta ? 1200 : 35);
+        const groupsSettledBeforePost = groupsResolved;
+        const resolvedGroups = Array.isArray(resolvedGroupsList) ? resolvedGroupsList : (Array.isArray(walletGroupsCache) ? walletGroupsCache : []);
         const groupIds = collectNumericGroupIds(resolvedGroups.map(g => g.groupId), cachedApiIds, localGroups);
         const postBody = gIds => ({
           ...(gIds.length ? { group_ids: gIds } : {}),
@@ -5871,18 +6538,41 @@
         let parsed = parseTrackTransactionsApiPayload(res.json, chain, remarks, baseOrigin);
         if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
 
-        // If group/list finished slow (>35ms) and had extra groups when initial list was empty, retry once with full group_ids
-        if (!cursor && parsed.items.length === 0) {
-          const lateGroups = await raceTimeout(groupsPromise, 300);
-          if (Array.isArray(lateGroups)) {
-            const fullIds = collectNumericGroupIds(lateGroups.map(g => g.groupId), localGroups);
-            if (fullIds.some(id => !groupIds.includes(id))) {
-              const res2 = await fetchJsonWithTimeout('/api/wallet/track/transactions', { ...opts, method: 'POST', body: postBody(fullIds) });
-              if (res2.ok) {
-                const parsed2 = parseTrackTransactionsApiPayload(res2.json, chain, getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null), baseOrigin);
-                if (parsed2) parsed = parsed2;
-              }
+        const runLateGroupRetry = async (lateGroups, backgroundMerge = false) => {
+          if (!Array.isArray(lateGroups)) return null;
+          const fullIds = collectNumericGroupIds(lateGroups.map(g => g.groupId), localGroups);
+          if (!fullIds.some(id => !groupIds.includes(id))) return null;
+          const res2 = await fetchJsonWithTimeout('/api/wallet/track/transactions', { ...opts, method: 'POST', body: postBody(fullIds) });
+          if (!res2.ok) return null;
+          const parsed2 = parseTrackTransactionsApiPayload(res2.json, chain, opts?.remarksMap || getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null), baseOrigin);
+          if (!parsed2) return null;
+          const items2 = isAll ? parsed2.items : filterItemsByDebotChain(parsed2.items, chain);
+          if (backgroundMerge && items2.length > 0) {
+            const scopeKey = scopeIdFor(chain, feedKey);
+            clearApiFallback(scopeKey);
+            feedEmptyMsg.delete(scopeKey);
+            const prev = getCache(chain, feedKey) || [];
+            const merged = mergeStreamItems(prev, items2, cacheCapForFeed(feedKey), isAll ? {} : { chain });
+            saveCache(chain, feedKey, merged.items);
+            if (isDomConnected(dock) && !opts?.background) {
+              syncViewsForScope(feedKey, chain, merged.items, '', merged.newKeys);
+              syncFooterForScope(feedKey, chain);
             }
+          }
+          return { parsed2, items2 };
+        };
+
+        // If group/list finished slow (>35ms) and had extra groups, retry with full group_ids
+        if (!cursor && !opts?.force && !groupsSettledBeforePost) {
+          if (parsed.items.length === 0) {
+            const lateGroups = await raceTimeout(groupsPromise, 1200);
+            const retried = await runLateGroupRetry(lateGroups, false).catch(() => null);
+            if (retried?.parsed2) parsed = retried.parsed2;
+          } else {
+            raceTimeout(groupsPromise, 1200).then(lateGroups => {
+              if (lateGroups === '__timeout__') return;
+              return runLateGroupRetry(lateGroups, true);
+            }).catch(() => {});
           }
         }
 
@@ -5988,16 +6678,25 @@
           if (syncKnownIds.length >= 6) break;
         }
 
-        const rankUrl = gid => `/api/self-select/token/group/rank?group_id=${encodeURIComponent(gid)}&chain=${encodeURIComponent(chain)}&duration=24h&sort_field=added_time&sort_order=desc&filter=%7B%7D`;
+        const rankUrl = gid => `/api/self-select/token/group/rank?group_id=${encodeURIComponent(gid)}${chain === 'all' ? '' : '&chain=' + encodeURIComponent(chain)}&duration=24h&sort_field=added_time&sort_order=desc&filter=%7B%7D`;
         const groupsPromise = ensureFavGroupsLoaded(opts);
         const knownRankPromise = syncKnownIds.length
           ? Promise.all(syncKnownIds.map(gid => fetchJsonWithTimeout(rankUrl(gid), opts)))
           : Promise.resolve([]);
 
-        if (!opts?.force && syncKnownIds.length > 0 && !opts?.waitForAllGroups) {
+        const existingFav = getCache(chain, feedKey);
+        const groupsKnownComplete = Array.isArray(favGroupsCache)
+          && favGroupsCache.length > 0
+          && favGroupsCache.every(g => seenSync.has(String(g?.groupId || '').trim()));
+        const allowFastPartial = !opts?.force
+          && !opts?.waitForAllGroups
+          && syncKnownIds.length > 0
+          && !(existingFav && existingFav.length > 0 && !groupsKnownComplete);
+
+        if (allowFastPartial) {
           const fastResponses = await knownRankPromise;
           const fastMerged = mergeFavRankResponses(fastResponses, syncKnownIds, chain, baseOrigin);
-          if (fastMerged.ok && fastMerged.items.length > 0) {
+          if (fastMerged.ok && fastMerged.items.length > 0 && !(existingFav && existingFav.length > fastMerged.items.length)) {
             apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
             clearApiFallback(scopeIdFor(chain, feedKey));
             // Quietly inspect any extra server-discovered groups not yet queried
@@ -6048,6 +6747,11 @@
           return { ok: false, fallback: true, status: finalMerged.status, code: finalMerged.code, reason: finalMerged.reason };
         }
         if (!finalMerged.items.length) {
+          if (finalMerged.hadRawEntries) {
+            apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
+            clearApiFallback(scopeIdFor(chain, feedKey));
+            return finishSnapshot({ ok: true, items: [], chain, tombstonedOnly: true });
+          }
           return { ok: false, fallback: true, reason: 'empty_fav_api' };
         }
         apiLastFetchedAt.set(apiKeyForScope(chain, feedKey), Date.now());
@@ -6077,6 +6781,7 @@
   const frameStateByUrl = new Map();
   const chainTabSyncState = new Map();
   const feedEmptyMsg = new Map();
+  const wsDirectTrackFreshAt = new Map();
   const loadingFeeds = new Set();
   const feedTries = new Map();
   const colViews = new Map();
@@ -6118,7 +6823,7 @@
     const fk = feedKeyForCol(col);
     if (!isChainDependentFeed(fk)) return 'all';
     const raw = resolveColChain(col, fallbackChain);
-    if (raw === 'all' && fk !== 'track' && fk !== 'recent') {
+    if (raw === 'all' && fk !== 'track' && fk !== 'fav' && fk !== 'recent') {
       return normalizeDebotChainKey(fallbackChain || 'solana') || 'solana';
     }
     return raw;
@@ -6190,27 +6895,39 @@
     bsc: '#F0B90B', bnb: '#F0B90B', solana: '#B07CFF', sol: '#B07CFF', robinhood: '#CCFF00',
     abstract: '#2DD881', megaeth: '#FF8FA3', ink: '#9B6BFF', unichain: '#FF4FD8', monad: '#9D8CFF',
     avalanche: '#E84142', avax: '#E84142', hyperevm: '#97FCE4', hype: '#97FCE4', elysium: '#F5A623',
-    story: '#E2E8F0', plasma: '#4FD1C5', xlayer: '#D7DCE5', okb: '#D7DCE5', tempo: '#7DD3FC',
-    arc: '#60A5FA', stable: '#26A17B', polygon: '#A47CF5', linea: '#61DFFF', blast: '#FCFC03',
-    sonic: '#FE9A4C', berachain: '#C58B4E', tron: '#FF4D4F', sui: '#4DA2FF', ton: '#0098EA',
-    zksync: '#8C8DFC', scroll: '#F4C998', mantle: '#65B3AE'
+    lava: '#F5A623', pharos: '#38BDF8', pros: '#38BDF8', story: '#E2E8F0', plasma: '#4FD1C5',
+    xlayer: '#D7DCE5', okb: '#D7DCE5', tempo: '#7DD3FC', arc: '#60A5FA', stable: '#26A17B',
+    polygon: '#A47CF5', linea: '#61DFFF', blast: '#FCFC03', sonic: '#FE9A4C', berachain: '#C58B4E',
+    bera: '#C58B4E', tron: '#FF4D4F', sui: '#4DA2FF', ton: '#0098EA', zksync: '#8C8DFC',
+    scroll: '#F4C998', mantle: '#65B3AE', manta: '#67E8F9'
   });
-  const CHAIN_UNIT_ALIASES = Object.freeze({ arb: 'arbitrum', op: 'optimism', matic: 'polygon', trx: 'tron', bera: 'berachain' });
+  const CHAIN_UNIT_ALIASES = Object.freeze({
+    arb: 'arbitrum', op: 'optimism', matic: 'polygon', pol: 'polygon', trx: 'tron',
+    bera: 'berachain', ely: 'elysium', lava: 'elysium', hype: 'hyperevm', hyperliquid: 'hyperevm',
+    'hyper-evm': 'hyperevm', hyper_evm: 'hyperevm', pros: 'pharos', okb: 'xlayer',
+    'x-layer': 'xlayer', x_layer: 'xlayer', rbh: 'robinhood', mon: 'monad', zk: 'zksync',
+    mnt: 'mantle', avax: 'avalanche', sol: 'solana', bnb: 'bsc'
+  });
   const CHAIN_UNIT_NAMES = Object.freeze({
     base: 'Base', eth: 'Ethereum', ethereum: 'Ethereum', arbitrum: 'Arbitrum', optimism: 'Optimism', bsc: 'BNB Chain',
     bnb: 'BNB Chain', solana: 'Solana', sol: 'Solana', robinhood: 'Robinhood', abstract: 'Abstract', megaeth: 'MegaETH',
     ink: 'Ink', unichain: 'Unichain', monad: 'Monad', avalanche: 'Avalanche', avax: 'Avalanche', hyperevm: 'HyperEVM',
-    hype: 'HyperEVM', elysium: 'Elysium', story: 'Story', plasma: 'Plasma', xlayer: 'X Layer', okb: 'X Layer',
-    tempo: 'Tempo', arc: 'Arc', stable: 'Stable', polygon: 'Polygon', linea: 'Linea', blast: 'Blast', sonic: 'Sonic',
-    berachain: 'Berachain', tron: 'Tron', sui: 'Sui', ton: 'TON', zksync: 'zkSync', scroll: 'Scroll', mantle: 'Mantle'
+    hype: 'HyperEVM', elysium: 'Elysium', pharos: 'Pharos', pros: 'Pharos', story: 'Story', plasma: 'Plasma',
+    xlayer: 'X Layer', okb: 'X Layer', tempo: 'Tempo', arc: 'Arc', stable: 'Stable', polygon: 'Polygon',
+    linea: 'Linea', blast: 'Blast', sonic: 'Sonic', berachain: 'Berachain', bera: 'Berachain', tron: 'Tron',
+    sui: 'Sui', ton: 'TON', zksync: 'zkSync', scroll: 'Scroll', mantle: 'Mantle', manta: 'Manta'
   });
 
   const EXTRA_NATIVE_UNITS = Object.freeze({
-    hyperevm: ['HYPE', 'WHYPE'], hype: ['HYPE', 'WHYPE'], abstract: ['ETH', 'WETH'], megaeth: ['ETH', 'WETH'],
+    hyperevm: ['HYPE', 'WHYPE'], hype: ['HYPE', 'WHYPE'], hyperliquid: ['HYPE', 'WHYPE'],
+    elysium: ['HYPE', 'WHYPE', 'ELY', 'ETH', 'WETH', 'LAVA'],
+    pharos: ['PROS', 'WPROS'], pros: ['PROS', 'WPROS'],
+    abstract: ['ETH', 'WETH'], megaeth: ['ETH', 'WETH'],
     ink: ['ETH', 'WETH'], unichain: ['ETH', 'WETH'], story: ['IP', 'WIP'], plasma: ['XPL', 'WXPL'],
-    berachain: ['BERA', 'WBERA'], tempo: ['TEMPO', 'ETH', 'WETH'], polygon: ['POL', 'WPOL', 'MATIC', 'WMATIC'],
-    avalanche: ['AVAX', 'WAVAX'], avax: ['AVAX', 'WAVAX'], sonic: ['S', 'WS'], tron: ['TRX', 'WTRX'],
-    mantle: ['MNT', 'WMNT']
+    berachain: ['BERA', 'WBERA'], bera: ['BERA', 'WBERA'], tempo: ['TEMPO', 'ETH', 'WETH'],
+    polygon: ['POL', 'WPOL', 'MATIC', 'WMATIC'], avalanche: ['AVAX', 'WAVAX'], avax: ['AVAX', 'WAVAX'],
+    sonic: ['S', 'WS'], tron: ['TRX', 'WTRX'], mantle: ['MNT', 'WMNT'], manta: ['ETH', 'WETH', 'MANTA'],
+    linea: ['ETH', 'WETH'], zksync: ['ETH', 'WETH'], scroll: ['ETH', 'WETH'], blast: ['ETH', 'WETH']
   });
 
   function chainUnitKey(raw) {
@@ -6553,7 +7270,25 @@
     }
   }
 
-  function makeAvatarBox(cls, url, fallbackText) {
+  const LEADING_EMOJI_RE = /^(?:[\u{1F1E6}-\u{1F1FF}]{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/u;
+
+  function startsWithLeadingEmoji(text) {
+    return LEADING_EMOJI_RE.test(String(text || '').trim());
+  }
+
+  function avatarFallbackGlyph(text) {
+    const s = String(text || '').trim();
+    if (!s) return '·';
+    const m = s.match(LEADING_EMOJI_RE);
+    if (m) {
+      const rest = s.slice(m[0].length).replace(/^[\s\-_.:/]+/, '');
+      if (rest) return Array.from(rest)[0] || m[0];
+      return m[0];
+    }
+    return Array.from(s)[0] || '·';
+  }
+
+  function makeAvatarBox(cls, url, fallbackText, opts = null) {
     const box = document.createElement('span');
     box.className = cls;
     if (url) {
@@ -6564,14 +7299,20 @@
       img.referrerPolicy = 'no-referrer';
       img.onerror = () => {
         img.remove();
+        box.dataset.failedUrl = url;
+        if (typeof opts?.onFail === 'function') opts.onFail(url);
+        if (cls === 'xxdb-sb-av-tok' && startsWithLeadingEmoji(fallbackText)) {
+          box.remove();
+          return;
+        }
         const i = document.createElement('i');
-        i.textContent = Array.from(fallbackText || '·')[0];
+        i.textContent = avatarFallbackGlyph(fallbackText);
         box.append(i);
       };
       box.append(img);
     } else {
       const i = document.createElement('i');
-      i.textContent = Array.from(fallbackText || '·')[0];
+      i.textContent = avatarFallbackGlyph(fallbackText);
       box.append(i);
     }
     return box;
@@ -6748,10 +7489,34 @@
     }));
     const target = cols.find(c => c.id === colId);
     if (!target) return;
+    const before = {
+      ...target,
+      tabs: [...target.tabs],
+      fonts: cleanColFonts(target.fonts),
+      trFilter: cleanColTrFilter(target.trFilter),
+      tokSort: normalizeTokSortSpec(target.tokSort)
+    };
     mutator(target, cols);
     const cleaned = globalThis.xxDebotPrefs?.cleanCols ? globalThis.xxDebotPrefs.cleanCols(cols) : cols;
     currentOpts = { ...currentOpts, sidebarCols: cleaned };
-    globalThis.xxDebotPrefs?.setCols(cleaned);
+    const prefs = globalThis.xxDebotPrefs;
+    if (mutator.length <= 1 && typeof prefs?.updateCol === 'function') {
+      const cleanedTarget = cleaned.find(c => c.id === colId);
+      if (cleanedTarget) {
+        const diff = {};
+        for (const k of Object.keys(cleanedTarget)) {
+          if (k === 'id') continue;
+          if (JSON.stringify(cleanedTarget[k]) !== JSON.stringify(before[k])) {
+            diff[k] = cleanedTarget[k];
+          }
+        }
+        if (Object.keys(diff).length > 0) {
+          prefs.updateCol(colId, diff);
+        }
+        return;
+      }
+    }
+    prefs?.setCols(cleaned);
   }
 
   function applyColBgChoice(colId, rawBg) {
@@ -6802,7 +7567,120 @@
     else prefs?.opt?.('tokenPriceTop', priceTop);
   }
 
-  function buildTokenLinkNode(item, zh, newTab, curPath, period = '24h') {
+  function makeFavOverlaySvg(kind) {
+    const create = tag => (typeof document?.createElementNS === 'function'
+      ? document.createElementNS(SVG_NS, tag)
+      : document.createElement(tag));
+    const svg = create('svg');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('viewBox', '0 0 12 12');
+    svg.setAttribute('aria-hidden', 'true');
+    if (kind === 'pin') {
+      svg.setAttribute('fill', 'none');
+      for (const d of ['M2.5 2.2h7', 'M6 4.2v5.8', 'M3.5 6.7 6 4.2l2.5 2.5']) {
+        const p = create('path');
+        p.setAttribute('d', d);
+        p.setAttribute('stroke', 'currentColor');
+        p.setAttribute('stroke-width', '1.35');
+        p.setAttribute('stroke-linecap', 'round');
+        p.setAttribute('stroke-linejoin', 'round');
+        svg.append(p);
+      }
+    } else {
+      svg.setAttribute('fill', 'currentColor');
+      const p = create('path');
+      p.setAttribute('d', 'M6 1.5l1.38 2.8 3.09.45-2.24 2.18.53 3.08L6 8.56 3.24 10.01l.53-3.08L1.53 4.75l3.09-.45L6 1.5z');
+      p.setAttribute('fill', 'currentColor');
+      p.setAttribute('stroke', 'currentColor');
+      p.setAttribute('stroke-width', '0.8');
+      p.setAttribute('stroke-linejoin', 'round');
+      svg.append(p);
+    }
+    return svg;
+  }
+
+  function syncFavRowActions(row, { isFav = false, isAtTop = false, zh = true } = {}) {
+    if (!row) return;
+    const existing = row.querySelector?.('[data-fav-actions="true"]') || null;
+    if (!isFav || row.dataset?.xxdbSbKind !== 'token') {
+      if (existing) existing.remove();
+      if (row.hasAttribute?.('data-fav-draggable') || row.dataset?.favDraggable) {
+        row.removeAttribute?.('data-fav-draggable');
+        if (row.dataset) delete row.dataset.favDraggable;
+      }
+      return;
+    }
+
+    row.setAttribute?.('data-fav-draggable', 'true');
+    if (row.dataset) row.dataset.favDraggable = 'true';
+
+    let wrap = existing;
+    let pinBtn = wrap?.querySelector?.('[data-fav-act="pin"]') || null;
+    let unfavBtn = wrap?.querySelector?.('[data-fav-act="unfav"]') || null;
+    if (!wrap || !pinBtn || !unfavBtn) {
+      if (existing) existing.remove();
+      wrap = document.createElement('span');
+      wrap.className = 'xxdb-sb-fav-acts';
+      wrap.setAttribute('data-fav-actions', 'true');
+      wrap.dataset.favActions = 'true';
+
+      pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'xxdb-sb-fav-act-btn';
+      pinBtn.setAttribute('data-fav-act', 'pin');
+      pinBtn.dataset.favAct = 'pin';
+      pinBtn.append(makeFavOverlaySvg('pin'));
+      pinBtn.addEventListener('pointerdown', e => {
+        e?.stopPropagation?.();
+      });
+      pinBtn.addEventListener('click', e => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        e?.stopImmediatePropagation?.();
+        const item = row._xxItem;
+        if (!item) return;
+        const colId = row.parentElement?._xxView?.id || row.closest?.('aside[data-xxdb-sb]')?.dataset?.colId || '';
+        pinFavItemToTop(item, colId);
+      });
+
+      unfavBtn = document.createElement('button');
+      unfavBtn.type = 'button';
+      unfavBtn.className = 'xxdb-sb-fav-act-btn';
+      unfavBtn.setAttribute('data-fav-act', 'unfav');
+      unfavBtn.dataset.favAct = 'unfav';
+      unfavBtn.append(makeFavOverlaySvg('unfav'));
+      unfavBtn.addEventListener('pointerdown', e => {
+        e?.stopPropagation?.();
+      });
+      unfavBtn.addEventListener('click', e => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        e?.stopImmediatePropagation?.();
+        const item = row._xxItem;
+        if (!item) return;
+        const colId = row.parentElement?._xxView?.id || row.closest?.('aside[data-xxdb-sb]')?.dataset?.colId || '';
+        unfavoriteFavItem(item, colId);
+      });
+
+      wrap.append(pinBtn, unfavBtn);
+      row.append(wrap);
+    }
+
+    const pinLabel = isAtTop ? (zh ? '已置顶' : 'At top') : (zh ? '置顶' : 'Pin to top');
+    pinBtn.dataset.pinnedTop = String(Boolean(isAtTop));
+    pinBtn.setAttribute('data-pinned-top', String(Boolean(isAtTop)));
+    pinBtn.title = pinLabel;
+    pinBtn.setAttribute('title', pinLabel);
+    pinBtn.setAttribute('aria-label', pinLabel);
+
+    const unfavLabel = zh ? '取消收藏' : 'Unfavorite';
+    unfavBtn.title = unfavLabel;
+    unfavBtn.setAttribute('title', unfavLabel);
+    unfavBtn.setAttribute('aria-label', unfavLabel);
+  }
+
+  function buildTokenLinkNode(item, zh, newTab, curPath, period = '24h', favOpts = null) {
     const row = part('a', 'row');
     row._xxItem = item;
     row.setAttribute('data-xxdb-sb-kind', 'token');
@@ -6813,7 +7691,16 @@
     if (item.href) {
       row.href = item.href;
       if (newTab) { row.target = '_blank'; row.rel = 'noopener noreferrer'; }
-      row.addEventListener('click', e => navigateHref(row._xxItem?.href || item.href, e));
+      row.addEventListener('click', e => {
+        const listView = row.parentElement?._xxView;
+        if (listView && Date.now() <= (listView.suppressFavClickUntil || 0)) {
+          e?.preventDefault?.();
+          e?.stopPropagation?.();
+          e?.stopImmediatePropagation?.();
+          return;
+        }
+        navigateHref(row._xxItem?.href || item.href, e);
+      });
     }
 
     const av = makeAvatarBox('xxdb-sb-tok-av', item.avatar, item.title);
@@ -6853,6 +7740,9 @@
     pct.textContent = dispPct.text || '';
 
     row.append(av, top, val, sub, pct);
+    if (favOpts?.isFav) {
+      syncFavRowActions(row, { isFav: true, isAtTop: Boolean(favOpts.isAtTop), zh });
+    }
     return row;
   }
 
@@ -7004,11 +7894,19 @@
       syncUnitAmount(amt, item.amount || '—', resolveItemUnitChain(item));
       const pill = document.createElement('span');
       pill.className = 'xxdb-sb-tok-pill';
-      const avT = makeAvatarBox('xxdb-sb-av-tok', item.tokenAvatar, item.symbol);
+      pill.title = item.symbol || '';
+      const hideDupEmojiAv = !item.tokenAvatar && startsWithLeadingEmoji(item.symbol);
       const sym = document.createElement('em');
       sym.textContent = item.symbol || '—';
       sym.title = item.symbol || '';
-      pill.append(avT, sym);
+      if (hideDupEmojiAv) {
+        pill.append(sym);
+      } else {
+        const avT = makeAvatarBox('xxdb-sb-av-tok', item.tokenAvatar, item.symbol, {
+          onFail: u => { pill._failedTokAv = u; }
+        });
+        pill.append(avT, sym);
+      }
       r3.append(dot, side, amt, pill);
 
       const r4 = document.createElement('div');
@@ -7169,6 +8067,7 @@
           const btn = document.createElement('a');
           btn.className = 'xxdb-sb-tw-ca';
           btn.href = tok.href;
+          if (tok.symbol) btn.title = tok.symbol;
           if (newTab) { btn.target = '_blank'; btn.rel = 'noopener noreferrer'; }
           if (tok.avatar) {
             const tImg = document.createElement('img');
@@ -7215,7 +8114,7 @@
     return tokNode;
   }
 
-  function updateTokenLinkInPlace(row, item, zh, curPath, period = '24h') {
+  function updateTokenLinkInPlace(row, item, zh, curPath, period = '24h', favOpts = null) {
     if (!row) return;
     row._xxItem = item;
     const hp = normPath(item.href);
@@ -7229,33 +8128,65 @@
     if (avBox) {
       const avImg = [...(avBox.children || [])].find(c => c.tagName === 'IMG');
       const avFallback = [...(avBox.children || [])].find(c => c.tagName === 'I');
-      if (item.avatar) {
+      const failedAvUrl = avBox.dataset?.failedUrl || '';
+      const effectiveAv = (item.avatar && item.avatar !== failedAvUrl) ? item.avatar : '';
+      if (effectiveAv) {
+        if (avBox.dataset?.failedUrl) delete avBox.dataset.failedUrl;
         if (avImg) {
-          if (avImg.getAttribute('src') !== item.avatar) avImg.src = item.avatar;
+          if (avImg.getAttribute('src') !== effectiveAv) {
+            avImg.src = effectiveAv;
+            avImg.onerror = () => {
+              avImg.remove();
+              avBox.dataset.failedUrl = effectiveAv;
+              const existingI = [...(avBox.children || [])].find(c => c.tagName === 'I');
+              if (!existingI) {
+                const i = document.createElement('i');
+                i.textContent = avatarFallbackGlyph(item.title);
+                avBox.insertBefore(i, avBox.firstElementChild || null);
+              }
+            };
+          }
         } else {
           if (avFallback) avFallback.remove();
-          const nextAv = makeAvatarBox('xxdb-sb-tok-av', item.avatar, item.title);
-          const nextImg = [...(nextAv.children || [])].find(c => c.tagName === 'IMG');
-          if (nextImg) avBox.insertBefore(nextImg, avBox.firstElementChild || null);
+          const img = document.createElement('img');
+          img.src = effectiveAv;
+          img.alt = '';
+          img.loading = 'lazy';
+          img.referrerPolicy = 'no-referrer';
+          img.onerror = () => {
+            img.remove();
+            avBox.dataset.failedUrl = effectiveAv;
+            const existingI = [...(avBox.children || [])].find(c => c.tagName === 'I');
+            if (!existingI) {
+              const i = document.createElement('i');
+              i.textContent = avatarFallbackGlyph(item.title);
+              avBox.insertBefore(i, avBox.firstElementChild || null);
+            }
+          };
+          avBox.insertBefore(img, avBox.firstElementChild || null);
         }
       } else if (avImg) {
         avImg.remove();
         if (!avFallback) {
           const i = document.createElement('i');
-          i.textContent = Array.from(item.title || '·')[0];
+          i.textContent = avatarFallbackGlyph(item.title);
           avBox.insertBefore(i, avBox.firstElementChild || null);
         }
       } else if (avFallback) {
-        const wantCh = Array.from(item.title || '·')[0];
+        const wantCh = avatarFallbackGlyph(item.title);
         if (avFallback.textContent !== wantCh) avFallback.textContent = wantCh;
+      } else {
+        const i = document.createElement('i');
+        i.textContent = avatarFallbackGlyph(item.title);
+        avBox.insertBefore(i, avBox.firstElementChild || null);
       }
       syncLaunchpadBadge(avBox, item);
     }
 
     const titleEl = row.querySelector('[data-xxdb-sb-part="title"]');
-    if (titleEl && item.title && titleEl.textContent !== item.title) {
-      titleEl.textContent = item.title;
-      titleEl.title = item.title || '';
+    if (titleEl && item.title) {
+      if (titleEl.textContent !== item.title) titleEl.textContent = item.title;
+      if (titleEl.title !== item.title) titleEl.title = item.title;
     }
     const topEl = row.querySelector('.xxdb-sb-tok-top');
     const liveAge = resolveItemDisplayAge(item);
@@ -7296,6 +8227,17 @@
       else delete pctEl.dataset.solo;
       const wantPct = dispPct.text || '';
       if (pctEl.textContent !== wantPct) pctEl.textContent = wantPct;
+    }
+    if (favOpts && typeof favOpts === 'object') {
+      syncFavRowActions(row, { isFav: Boolean(favOpts.isFav), isAtTop: Boolean(favOpts.isAtTop), zh });
+    } else if (row.dataset?.favDraggable === 'true') {
+      syncFavRowActions(row, {
+        isFav: true,
+        isAtTop: row.querySelector?.('[data-fav-act="pin"]')?.dataset?.pinnedTop === 'true',
+        zh
+      });
+    } else {
+      syncFavRowActions(row, { isFav: false, isAtTop: false, zh });
     }
   }
 
@@ -7564,6 +8506,7 @@
             const btn = document.createElement('a');
             btn.className = 'xxdb-sb-tw-ca';
             btn.href = tok.href;
+            if (tok.symbol) btn.title = tok.symbol;
             if (newTab) { btn.target = '_blank'; btn.rel = 'noopener noreferrer'; }
             if (tok.avatar) {
               const tImg = document.createElement('img');
@@ -7660,13 +8603,42 @@
       }
       const amtEl = node.querySelector('.xxdb-sb-amt');
       if (amtEl) syncUnitAmount(amtEl, item.amount || '—', resolveItemUnitChain(item));
+      const pill = node.querySelector('.xxdb-sb-tok-pill');
       const symEl = node.querySelector('.xxdb-sb-tok-pill > em');
+      if (pill) {
+        const wantTitle = item.symbol || '';
+        if (pill.title !== wantTitle) pill.title = wantTitle;
+        const effectiveTokAv = (item.tokenAvatar && item.tokenAvatar !== pill._failedTokAv) ? item.tokenAvatar : '';
+        if (effectiveTokAv) pill._failedTokAv = '';
+        const hideDupEmojiAv = !effectiveTokAv && startsWithLeadingEmoji(item.symbol);
+        const avBox = pill.querySelector('.xxdb-sb-av-tok');
+        if (hideDupEmojiAv) {
+          if (avBox) avBox.remove();
+        } else if (effectiveTokAv) {
+          const avImg = avBox ? [...(avBox.children || [])].find(c => c.tagName === 'IMG') : null;
+          if (!avBox || !avImg || avImg.getAttribute('src') !== effectiveTokAv) {
+            if (avBox) avBox.remove();
+            pill.insertBefore(makeAvatarBox('xxdb-sb-av-tok', effectiveTokAv, item.symbol, {
+              onFail: u => { pill._failedTokAv = u; }
+            }), symEl || null);
+          }
+        } else {
+          const wantGlyph = avatarFallbackGlyph(item.symbol);
+          const avImg = avBox ? [...(avBox.children || [])].find(c => c.tagName === 'IMG') : null;
+          const avI = avBox ? [...(avBox.children || [])].find(c => c.tagName === 'I') : null;
+          if (avBox && !avImg && avI) {
+            if (avI.textContent !== wantGlyph) avI.textContent = wantGlyph;
+          } else {
+            if (avBox) avBox.remove();
+            pill.insertBefore(makeAvatarBox('xxdb-sb-av-tok', '', item.symbol), symEl || null);
+          }
+        }
+      }
       if (symEl) {
         const wantSym = item.symbol || '—';
-        if (symEl.textContent !== wantSym) {
-          symEl.textContent = wantSym;
-          symEl.title = item.symbol || '';
-        }
+        if (symEl.textContent !== wantSym) symEl.textContent = wantSym;
+        const wantTitle = item.symbol || '';
+        if (symEl.title !== wantTitle) symEl.title = wantTitle;
       }
       const footEl = node.querySelector('.xxdb-sb-tr-foot');
       if (footEl) {
@@ -8033,15 +9005,18 @@
   }
 
   function renderItemsIntoView(view, col, items, emptyOverride = '', newKeys = []) {
+    if (view?.favDragging) return;
     const newTab = Boolean(currentOpts.sidebarNewTab);
     const curPath = (typeof location !== 'undefined' ? location.pathname : '').toLowerCase();
     const fk = feedKeyForCol(col);
     const colChain = resolveColEffectiveChain(col);
     const isStream = feedBaseKey(fk) === 'twitter' || fk === 'track';
     const isTokenFeed = TOKEN_FEED_SET.has(col.active);
+    const isFavFeed = col.active === 'fav';
     const tokSort = isTokenFeed ? normalizeTokSortSpec(col.tokSort) : null;
     const displayPeriod = tokSort ? tokSort.period : '24h';
     const expectedUnit = colChain === 'all' ? '' : unitForDebotChain(colChain);
+    const favOrder = isFavFeed ? getCurrentFavOrder() : [];
 
     let displayItems = items;
     let filterChanged = false;
@@ -8056,6 +9031,9 @@
       view.lastFilterSig = '';
       if (isTokenFeed) {
         displayItems = sortTokenItems(items, tokSort);
+        if (isFavFeed && (tokSort?.dir || 'none') === 'none' && favOrder.length) {
+          displayItems = applyFavManualOrder(displayItems, favOrder, colChain);
+        }
       }
     }
 
@@ -8070,7 +9048,7 @@
         : `No trades match filter (${items.length} buffered)`;
     }
 
-    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', displayItems, newTab, currentLang, effectiveEmpty]);
+    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', isFavFeed ? favOrder : null, displayItems, newTab, currentLang, effectiveEmpty]);
     if (sig === view.lastSig && view.streamScope === scope) {
       syncCurrentMarkers(view.list, curPath);
       syncViewFooter(view, col, displayItems.length);
@@ -8097,7 +9075,7 @@
       const rawCf = cleanColChainFilter(col.chainFilter);
       const baseFk = feedBaseKey(fk);
       const showAutoBtn = rawCf !== 'auto' && isChainDependentFeed(fk);
-      const showAllBtn = (baseFk === 'track' || baseFk === 'recent') && colChain !== 'all';
+      const showAllBtn = (baseFk === 'track' || baseFk === 'fav' || baseFk === 'recent') && colChain !== 'all';
       if (showAutoBtn || showAllBtn) {
         const acts = document.createElement('div');
         acts.className = 'xxdb-sb-empty-actions';
@@ -8200,6 +9178,12 @@
           newlyAddedCount++;
         }
       }
+      if (isFavFeed && node?.dataset?.xxdbSbKind === 'token') {
+        const isAtTop = i === 0 && (tokSort?.dir || 'none') === 'none';
+        syncFavRowActions(node, { isFav: true, isAtTop, zh });
+      } else {
+        syncFavRowActions(node, { isFav: false, isAtTop: false, zh });
+      }
       nextMap.set(rowKey, { node, sig: itemSig });
       desiredNodes.push(node);
     }
@@ -8231,8 +9215,10 @@
 
     if (scopeChanged) {
       view.list.scrollTop = 0;
+      view.savedScrollTop = 0;
     } else if (isStream && prevScrollTop <= 20) {
       view.list.scrollTop = 0;
+      view.savedScrollTop = 0;
     } else if (prevScrollTop > 20) {
       const nextHeight = Number(view.list.scrollHeight) || 0;
       if (anchorNode && anchorNode.parentElement === view.list && typeof anchorNode.offsetTop === 'number' && Number.isFinite(anchorNode.offsetTop) && nextHeight > 0) {
@@ -8506,8 +9492,10 @@
       id: col.id, aside, headTop, colLabel, chainBtn, chainMenu, chainMenuOpen: false, chainMenuSig: '',
       tabsRow, tabsWrap, trToggleBtn, trDrawerOpen: false, actionsWrap, cfgBtn, addBtn, refreshBtn, openLink,
       collapseBtn, closeBtn, expandBtn, configBox, trbar, sortbar, xbar, xbarStat: null, body, list, footer, newPill,
-      trInput: null, rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0
+      trInput: null, rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0,
+      savedScrollTop: 0, favDragging: false, suppressFavClickUntil: 0
     };
+    list._xxView = view;
     trToggleBtn.addEventListener('click', e => {
       e.stopPropagation();
       for (const v of colViews.values()) {
@@ -8551,6 +9539,7 @@
     });
     chainMenu.addEventListener('click', e => e.stopPropagation());
     attachResizer(view, col.id);
+    attachFavDragHandlers(view, col.id);
 
     newPill.addEventListener('click', e => {
       e.stopPropagation();
@@ -8559,6 +9548,7 @@
       try { list.scrollTo({ top: 0, behavior: 'smooth' }); } catch { list.scrollTop = 0; }
     });
     list.addEventListener('scroll', () => {
+      view.savedScrollTop = Number(list.scrollTop) || 0;
       if (list.scrollTop <= 18 && view.unreadCount > 0) {
         view.unreadCount = 0;
         newPill.hidden = true;
@@ -8583,6 +9573,224 @@
     }, { passive: true });
     colViews.set(col.id, view);
     return view;
+  }
+
+  function getElementVerticalRect(el) {
+    if (typeof el?.getBoundingClientRect === 'function') {
+      const r = el.getBoundingClientRect();
+      if (r && (r.height > 0 || r.bottom > r.top || r.top !== 0)) {
+        const top = Number(r.top) || 0;
+        const height = Number(r.height) || ((Number(r.bottom) || 0) - top);
+        return { top, bottom: top + height, height };
+      }
+    }
+    const top = Number(el?.offsetTop) || 0;
+    const height = Number(el?.offsetHeight) || 48;
+    return { top, bottom: top + height, height };
+  }
+
+  function attachFavDragHandlers(view, colId) {
+    const list = view?.list;
+    if (!list || typeof list.addEventListener !== 'function') return;
+
+    list.addEventListener('dragstart', e => {
+      const targetRow = e?.target?.closest
+        ? e.target.closest('a[data-xxdb-sb-kind="token"][data-fav-draggable="true"]')
+        : (e?.target?.dataset?.favDraggable === 'true' ? e.target : null);
+      if (targetRow) e.preventDefault?.();
+    });
+
+    list.addEventListener('click', e => {
+      if (view.suppressFavClickUntil && Date.now() <= view.suppressFavClickUntil) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
+      }
+    }, true);
+
+    const getDraggableRows = () => [...(list.children || [])].filter(
+      el => el?.dataset?.xxdbSbKind === 'token' && el?.dataset?.favDraggable === 'true'
+    );
+
+    const docObj = typeof document !== 'undefined' ? document : null;
+    const winObj = typeof window !== 'undefined' ? window : null;
+
+    list.addEventListener('pointerdown', e => {
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      if (e?.target?.closest?.('[data-fav-actions], [data-fav-act]') || e?.target?.dataset?.favAct || e?.target?.dataset?.favActions) return;
+      const curCol = getCols().find(c => c.id === colId);
+      if (!curCol || curCol.collapsed || curCol.active !== 'fav') return;
+      const row = e?.target?.closest
+        ? e.target.closest('a[data-xxdb-sb-kind="token"][data-fav-draggable="true"]')
+        : (e?.target?.dataset?.favDraggable === 'true' ? e.target : null);
+      if (!row || row.parentElement !== list) return;
+
+      const startX = Number(e.clientX) || 0;
+      const startY = Number(e.clientY) || 0;
+      let lastClientY = startY;
+      const pointerId = e.pointerId;
+      let active = false;
+      let finished = false;
+      let lastMoveEv = null;
+      let autoScrollRaf = 0;
+      const preDragNodes = getDraggableRows();
+      const preDragItems = preDragNodes.map(r => r._xxItem).filter(Boolean);
+
+      const stopAutoScroll = () => {
+        if (autoScrollRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(autoScrollRaf);
+        }
+        autoScrollRaf = 0;
+      };
+
+      const stepAutoScroll = () => {
+        if (!active) { autoScrollRaf = 0; return; }
+        if (typeof list.getBoundingClientRect === 'function') {
+          const lr = list.getBoundingClientRect();
+          if (lr && lr.height > 60) {
+            const edge = 28;
+            let delta = 0;
+            if (lastClientY < lr.top + edge) {
+              delta = -Math.max(2, Math.round(((lr.top + edge) - lastClientY) / 4));
+            } else if (lastClientY > lr.bottom - edge) {
+              delta = Math.max(2, Math.round((lastClientY - (lr.bottom - edge)) / 4));
+            }
+            if (delta !== 0) {
+              const maxScroll = Math.max(0, (Number(list.scrollHeight) || 0) - (Number(list.clientHeight) || 0));
+              list.scrollTop = Math.max(0, Math.min(maxScroll, (Number(list.scrollTop) || 0) + delta));
+            }
+          }
+        }
+        if (active && typeof requestAnimationFrame === 'function') {
+          autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+        }
+      };
+
+      const repositionByPointer = clientY => {
+        const siblings = getDraggableRows().filter(r => r !== row);
+        if (!siblings.length) return;
+        const firstRect = siblings[0] && typeof siblings[0].getBoundingClientRect === 'function'
+          ? siblings[0].getBoundingClientRect()
+          : null;
+        const usingViewportRect = Boolean(firstRect && (firstRect.height > 0 || firstRect.bottom > firstRect.top || firstRect.top !== 0));
+        let cmpY = clientY;
+        if (!usingViewportRect) {
+          const lr = typeof list.getBoundingClientRect === 'function' ? list.getBoundingClientRect() : null;
+          const listTop = lr && Number.isFinite(lr.top) ? lr.top : 0;
+          cmpY = clientY - listTop + (Number(list.scrollTop) || 0);
+        }
+        let targetBefore = null;
+        for (const sib of siblings) {
+          const rect = getElementVerticalRect(sib);
+          const mid = rect.top + (rect.height / 2);
+          if (cmpY < mid) {
+            targetBefore = sib;
+            break;
+          }
+        }
+        const childrenArr = [...(list.children || [])];
+        const idxRow = childrenArr.indexOf(row);
+        if (targetBefore) {
+          const idxBefore = childrenArr.indexOf(targetBefore);
+          if (idxRow !== idxBefore - 1) {
+            list.insertBefore(row, targetBefore);
+          }
+        } else {
+          const lastSib = siblings[siblings.length - 1];
+          const idxLast = childrenArr.indexOf(lastSib);
+          if (idxRow !== idxLast + 1) {
+            const afterLast = lastSib?.nextElementSibling || (view.footer?.parentElement === list ? view.footer : null);
+            list.insertBefore(row, afterLast);
+          }
+        }
+      };
+
+      const onMove = ev => {
+        if (finished || ev === lastMoveEv) return;
+        if (pointerId !== undefined && ev?.pointerId !== undefined && ev.pointerId !== pointerId) return;
+        lastMoveEv = ev;
+        const cx = Number(ev.clientX) || 0;
+        const cy = Number(ev.clientY) || 0;
+        lastClientY = cy;
+        if (!active) {
+          if (Math.hypot(cx - startX, cy - startY) < 5) return;
+          active = true;
+          view.favDragging = true;
+          if (list.dataset) list.dataset.favDragging = 'true';
+          list.setAttribute?.('data-fav-dragging', 'true');
+          if (row.dataset) row.dataset.favDragActive = 'true';
+          row.setAttribute?.('data-fav-drag-active', 'true');
+          if (typeof requestAnimationFrame === 'function') {
+            autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+          }
+        }
+        ev.preventDefault?.();
+        repositionByPointer(cy);
+      };
+
+      const finishDrag = ev => {
+        if (finished) return;
+        if (pointerId !== undefined && ev?.pointerId !== undefined && ev.pointerId !== pointerId) return;
+        finished = true;
+        stopAutoScroll();
+        winObj?.removeEventListener?.('pointermove', onMove);
+        winObj?.removeEventListener?.('pointerup', finishDrag);
+        winObj?.removeEventListener?.('pointercancel', finishDrag);
+        docObj?.removeEventListener?.('pointermove', onMove);
+        docObj?.removeEventListener?.('pointerup', finishDrag);
+        docObj?.removeEventListener?.('pointercancel', finishDrag);
+        list.removeEventListener?.('pointermove', onMove);
+        list.removeEventListener?.('pointerup', finishDrag);
+        list.removeEventListener?.('pointercancel', finishDrag);
+
+        view.favDragging = false;
+        if (list.dataset) delete list.dataset.favDragging;
+        list.removeAttribute?.('data-fav-dragging');
+        if (row.dataset) delete row.dataset.favDragActive;
+        row.removeAttribute?.('data-fav-drag-active');
+
+        if (!active) return;
+        view.suppressFavClickUntil = Date.now() + 350;
+
+        if (ev?.type === 'pointercancel') {
+          const curNow = getCols().find(c => c.id === colId);
+          if (curNow) {
+            view.lastSig = '';
+            paintColumnView(view, curNow, getCols().length);
+          }
+          return;
+        }
+
+        const postDragNodes = getDraggableRows();
+        const postDragItems = postDragNodes.map(r => r._xxItem).filter(Boolean);
+        const curNow = getCols().find(c => c.id === colId);
+        if (curNow && postDragItems.length) {
+          const colChain = resolveColEffectiveChain(curNow);
+          const nextOrder = mergeFavOrderAfterDrag(getCurrentFavOrder(), preDragItems, postDragItems, colChain);
+          currentOpts = { ...currentOpts, favOrder: nextOrder };
+          globalThis.xxDebotPrefs?.setFavOrder?.(nextOrder);
+          if (normalizeTokSortSpec(curNow.tokSort).dir !== 'none') {
+            mutateCol(curNow.id, c => {
+              const prev = normalizeTokSortSpec(c.tokSort);
+              c.tokSort = { period: prev.period, dir: 'none' };
+            });
+          }
+          view.lastSig = '';
+          const updatedCol = getCols().find(c => c.id === colId) || curNow;
+          paintColumnView(view, updatedCol, getCols().length);
+        }
+      };
+
+      winObj?.addEventListener?.('pointermove', onMove);
+      winObj?.addEventListener?.('pointerup', finishDrag);
+      winObj?.addEventListener?.('pointercancel', finishDrag);
+      docObj?.addEventListener?.('pointermove', onMove);
+      docObj?.addEventListener?.('pointerup', finishDrag);
+      docObj?.addEventListener?.('pointercancel', finishDrag);
+      list.addEventListener('pointermove', onMove);
+      list.addEventListener('pointerup', finishDrag);
+      list.addEventListener('pointercancel', finishDrag);
+    });
   }
 
   function paintTokenSortBar(view, col, zh) {
@@ -8631,8 +9839,26 @@
         if (updated) paintColumnView(view, updated, getCols().length);
       });
 
-      view.sortbar.append(group, defBtn);
+      const favResetBtn = document.createElement('button');
+      favResetBtn.type = 'button';
+      favResetBtn.className = 'xxdb-sb-fav-order-reset';
+      favResetBtn.dataset.favOrderReset = 'true';
+      favResetBtn.setAttribute('data-fav-order-reset', 'true');
+      favResetBtn.hidden = true;
+      favResetBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        currentOpts = { ...currentOpts, favOrder: [] };
+        globalThis.xxDebotPrefs?.setFavOrder?.([]);
+        const updated = getCols().find(c => c.id === col.id);
+        if (updated) {
+          view.lastSig = '';
+          paintColumnView(view, updated, getCols().length);
+        }
+      });
+
+      view.sortbar.append(group, defBtn, favResetBtn);
       view.sortDefBtn = defBtn;
+      view.favOrderResetBtn = favResetBtn;
     }
 
     for (const p of TOKEN_SORT_PERIODS) {
@@ -8646,6 +9872,13 @@
     }
     view.sortDefBtn.textContent = zh ? '默认' : 'Default';
     view.sortDefBtn.setAttribute('aria-pressed', String(curSort.dir === 'none'));
+    const favOrder = getCurrentFavOrder();
+    if (view.favOrderResetBtn) {
+      const showFavReset = col.active === 'fav' && favOrder.length > 0;
+      view.favOrderResetBtn.hidden = !showFavReset;
+      view.favOrderResetBtn.textContent = zh ? '还原' : 'Reset';
+      view.favOrderResetBtn.title = zh ? '还原自选默认排序' : 'Reset custom watchlist order';
+    }
   }
 
   function paintTrackFilterBar(view, col, zh) {
@@ -9110,6 +10343,7 @@
       view.chainMenu.hidden = true;
       view.chainBtn.setAttribute('aria-expanded', 'false');
     } else {
+      const supportsAll = col.active === 'track' || col.active === 'fav' || col.active === 'recent';
       const isPinned = rawChainFilter !== 'auto';
       view.chainBtn.dataset.pinned = String(isPinned);
       view.chainBtn.dataset.chain = colChain;
@@ -9119,6 +10353,10 @@
         const badge = DEBOT_CHAIN_LABELS[colChain]?.badge || colChain.toUpperCase();
         view.chainBtn._lbl.textContent = (zh ? '随·' : 'Auto·') + badge;
         view.chainBtn.title = zh ? `当前链：跟随页面 (${badge})` : `Chain: Follow page (${badge})`;
+      } else if (rawChainFilter === 'all' && !supportsAll) {
+        const badge = DEBOT_CHAIN_LABELS[colChain]?.badge || colChain.toUpperCase();
+        view.chainBtn._lbl.textContent = (zh ? '全·' : 'All·') + badge;
+        view.chainBtn.title = zh ? `已锁定全链（此栏当前按 ${badge} 显示）` : `All chains pinned (showing ${badge} here)`;
       } else if (rawChainFilter === 'all') {
         view.chainBtn._lbl.textContent = zh ? '全链' : 'All';
         view.chainBtn.title = zh ? '当前链：全部链' : 'Chain: All chains';
@@ -9132,7 +10370,6 @@
       if (view.chainMenuSig !== menuSig) {
         view.chainMenuSig = menuSig;
         view.chainMenu.replaceChildren();
-        const supportsAll = col.active === 'track' || col.active === 'recent';
         const menuKeys = ['auto', ...(supportsAll ? ['all'] : []), ...DEBOT_SUPPORTED_CHAINS];
         for (const optKey of menuKeys) {
           const optBtn = document.createElement('button');
@@ -9642,11 +10879,21 @@
     feedTries.clear();
   }
 
+  const walletMutationFollowupTimers = new Set();
+  function clearWalletMutationFollowupTimers() {
+    for (const t of walletMutationFollowupTimers) {
+      try { clearTimeout(t); } catch {}
+    }
+    walletMutationFollowupTimers.clear();
+  }
+
   function unmount() {
     closeAllTrDrawers();
     destroyFrames();
     cancelDebotWsMetricsRefresh();
     cancelDebotNativeFeedRefreshes();
+    clearWalletMutationFollowupTimers();
+    wsDirectTrackFreshAt.clear();
     if (mainDocSyncTimer) { clearTimeout(mainDocSyncTimer); mainDocSyncTimer = 0; }
     if (mainDocObserver) { try { mainDocObserver.disconnect(); } catch {} mainDocObserver = null; mainDocObserverRoot = null; }
     if (cacheDirty) flushMemCacheNow();
@@ -9874,19 +11121,29 @@
     bsc: /^(?:bsc|bnb)$/i,
     ethereum: /^(?:eth|ethereum)$/i,
     base: /^(?:base)$/i,
+    elysium: /^(?:ely|elysium|lava)$/i,
+    hyperevm: /^(?:hyperevm|hyper\s*evm|hyperliquid|hype)$/i,
+    arbitrum: /^(?:arb|arbitrum)$/i,
     robinhood: /^(?:robinhood|rbh)$/i,
     xlayer: /^(?:xlayer|x\s*layer|okb)$/i,
     monad: /^(?:monad|mon)$/i,
     arc: /^(?:arc)$/i,
     stable: /^(?:stable)$/i,
-    arbitrum: /^(?:arb|arbitrum)$/i,
+    pharos: /^(?:pharos|pros)$/i,
     optimism: /^(?:op|optimism)$/i,
     tron: /^(?:trx|tron)$/i,
     sui: /^(?:sui)$/i,
     ton: /^(?:ton)$/i,
     polygon: /^(?:pol|matic|polygon)$/i,
     avalanche: /^(?:avax|avalanche)$/i,
-    elysium: /^(?:ely|elysium|lava)$/i
+    berachain: /^(?:bera|berachain)$/i,
+    linea: /^(?:linea)$/i,
+    zksync: /^(?:zk|zksync)$/i,
+    scroll: /^(?:scroll)$/i,
+    blast: /^(?:blast)$/i,
+    mantle: /^(?:mnt|mantle)$/i,
+    manta: /^(?:manta)$/i,
+    sonic: /^(?:sonic)$/i
   };
 
   function syncDeBotFrameChainTab(doc, chain, stKey) {
@@ -9941,10 +11198,10 @@
       return filterItemsByDebotChain(readDeBotTrending(document, wantNorm), wantNorm);
     }
     if (base === 'fav' && matchesPageChain) {
-      if (path.startsWith('/favorite')) return filterItemsByDebotChain(readDeBotFav(document, wantNorm), wantNorm);
+      if (path.startsWith('/favorite')) return filterFavTombstonedItems(filterItemsByDebotChain(readDeBotFav(document, wantNorm), wantNorm), wantNorm);
       const scroller = document.querySelector?.('.favorite-bar-virtual-scroller');
       if (scroller && isStripTabActive(document, ['观察代币', '自选', 'Watchlist', 'Watch'])) {
-        return filterItemsByDebotChain(readDeBotTokenList(document, wantNorm, [scroller]), wantNorm);
+        return filterFavTombstonedItems(filterItemsByDebotChain(readDeBotTokenList(document, wantNorm, [scroller]), wantNorm), wantNorm);
       }
     }
     if (base === 'track' && matchesPageChain) {
@@ -10168,25 +11425,45 @@
             syncViewsForScope(feedKey, colChain, merged.items, '', force ? [] : merged.newKeys);
             syncFooterForScope(feedKey, colChain);
           } else {
-            clearCache(colChain, feedKey);
-            const lm = getLoadMoreState(scopeKey);
-            lm.nextCursor = '';
-            lm.ended = true;
-            const zh = isZh();
-            const unitLabel = colChain === 'all'
-              ? (zh ? '全部链' : 'All chains')
-              : (unitForDebotChain(colChain) || colChain.toUpperCase());
-            let msg;
-            if (res.trackedCount === 0) {
-              msg = zh ? `当前链 (${unitLabel}) 尚未添加追踪地址` : `No tracked wallets on ${unitLabel}`;
-            } else if ((typeof res.trackedCount === 'number' && res.trackedCount > 0) || res.trackedCount === '5+') {
-              msg = zh ? `当前链 (${unitLabel}) 已追踪 ${res.trackedCount} 个地址，近期暂无交易记录` : `${res.trackedCount} tracked wallet(s) on ${unitLabel}, no recent trades`;
+            const wsFresh = !force && (Date.now() - (wsDirectTrackFreshAt.get(scopeKey) || 0) < 15000);
+            const existing = wsFresh ? (getCache(colChain, feedKey) || []) : [];
+            if (existing.length > 0) {
+              feedEmptyMsg.delete(scopeKey);
+              syncViewsForScope(feedKey, colChain, existing);
+              syncFooterForScope(feedKey, colChain);
             } else {
-              msg = zh ? `当前链 (${unitLabel}) 暂无追踪交易记录` : `No track trades on ${unitLabel} yet`;
+              clearCache(colChain, feedKey);
+              const lm = getLoadMoreState(scopeKey);
+              lm.nextCursor = '';
+              lm.ended = true;
+              const zh = isZh();
+              const unitLabel = colChain === 'all'
+                ? (zh ? '全部链' : 'All chains')
+                : (unitForDebotChain(colChain) || colChain.toUpperCase());
+              let msg;
+              if (res.trackedCount === 0) {
+                msg = zh ? `当前链 (${unitLabel}) 尚未添加追踪地址` : `No tracked wallets on ${unitLabel}`;
+              } else if ((typeof res.trackedCount === 'number' && res.trackedCount > 0) || res.trackedCount === '5+') {
+                msg = zh ? `当前链 (${unitLabel}) 已追踪 ${res.trackedCount} 个地址，近期暂无交易记录` : `${res.trackedCount} tracked wallet(s) on ${unitLabel}, no recent trades`;
+              } else {
+                msg = zh ? `当前链 (${unitLabel}) 暂无追踪交易记录` : `No track trades on ${unitLabel} yet`;
+              }
+              feedEmptyMsg.set(scopeKey, msg);
+              syncViewsForScope(feedKey, colChain, [], msg);
             }
-            feedEmptyMsg.set(scopeKey, msg);
-            syncViewsForScope(feedKey, colChain, [], msg);
           }
+          pruneUnusedFeederFrames(collectActiveWantedUrls(getCols()));
+          if (!clock) setTimer(1800);
+          return;
+        }
+        if (res && res.ok && base === 'fav' && res.tombstonedOnly) {
+          feedTries.set(scopeKey, 0);
+          loadingFeeds.delete(scopeKey);
+          clearCache(colChain, feedKey);
+          const zh = isZh();
+          const msg = zh ? '暂无自选代币' : 'No watchlist tokens yet';
+          feedEmptyMsg.set(scopeKey, msg);
+          syncViewsForScope(feedKey, colChain, [], msg);
           pruneUnusedFeederFrames(collectActiveWantedUrls(getCols()));
           if (!clock) setTimer(1800);
           return;
@@ -10226,8 +11503,10 @@
         } else {
           markApiFallback(scopeKey);
           if (isDomConnected(dock)) {
+            const prevFav = base === 'fav' ? (getCache(colChain, feedKey) || []) : [];
             const live = !force ? readLiveDocumentFastPath(feedKey, colChain) : [];
-            if (live.length) {
+            const allowDomWrite = live.length && !(base === 'fav' && prevFav.length > live.length);
+            if (allowDomWrite) {
               loadingFeeds.delete(scopeKey);
               saveCache(colChain, feedKey, live);
               syncViewsForScope(feedKey, colChain, live);
@@ -10256,8 +11535,9 @@
     }
 
     if (!force) {
+      const prevFav = base === 'fav' ? (getCache(colChain, feedKey) || []) : [];
       const live = readLiveDocumentFastPath(feedKey, colChain);
-      if (live.length) {
+      if (live.length && !(base === 'fav' && prevFav.length > live.length)) {
         loadingFeeds.delete(scopeKey);
         const isStream = base === 'twitter' || base === 'track';
         let finalItems = live;
@@ -10292,7 +11572,16 @@
     view.chainBtn?.setAttribute?.('aria-expanded', 'false');
     const prevCol = getCols().find(c => c.id === colId);
     const prevScopeKey = prevCol ? scopeIdFor(resolveColEffectiveChain(prevCol), feedKeyForCol(prevCol)) : '';
-    mutateCol(colId, c => { c.chainFilter = optKey; });
+    const nextCf = cleanColChainFilter(optKey);
+    const prefs = globalThis.xxDebotPrefs;
+    if (typeof prefs?.setColChainFilter === 'function') {
+      const cols = getCols().map(c => (c.id === colId ? { ...c, chainFilter: nextCf } : c));
+      const cleaned = prefs.cleanCols ? prefs.cleanCols(cols) : cols;
+      currentOpts = { ...currentOpts, sidebarCols: cleaned };
+      prefs.setColChainFilter(colId, nextCf);
+    } else {
+      mutateCol(colId, c => { c.chainFilter = nextCf; });
+    }
     const colsNow = getCols();
     const updated = colsNow.find(c => c.id === colId);
     if (updated) {
@@ -10306,6 +11595,7 @@
         }
       }
       feedEmptyMsg.delete(nextScopeKey);
+      seedChainCacheFromAll(nextChain, nextFk);
       view.lastSig = '';
       view.streamScope = '';
       view.lastFilterSig = '';
@@ -10446,9 +11736,9 @@
       return base * mult;
     })();
     const nextEntry = {
-      price: mcChanged ? 0 : (prev?.price || 0),
-      priceNum: mcChanged ? 0 : (prev?.priceNum ?? prev?.price ?? 0),
-      priceText: mcChanged ? '' : (prev?.priceText || ''),
+      price: prev?.price || 0,
+      priceNum: prev?.priceNum ?? prev?.price ?? 0,
+      priceText: prev?.priceText || '',
       mcNum: (mcChanged && parsedDomMcNum > 0) ? parsedDomMcNum : (prev?.mcNum || parsedDomMcNum || 0),
       mc: mcChanged ? domMc : (prev?.mc || domMc),
       pct5mNum: p5Changed ? pct5mNum : (prev?.pct5mNum ?? pct5mNum),
@@ -10554,7 +11844,14 @@
     '137': 'polygon',
     '43114': 'avalanche',
     '195': 'tron',
-    '999': 'hyperliquid'
+    '999': 'hyperevm',
+    '99901': 'elysium',
+    '4663': 'robinhood',
+    '5042': 'arc',
+    '988': 'stable',
+    '1672': 'pharos',
+    '196': 'xlayer',
+    '143': 'monad'
   };
 
   function handleDebotTapMessage(ev) {
@@ -10582,46 +11879,97 @@
       if (data.transport === 'http') {
         const tapPath = String(data.path || '');
         const tapSearch = String(data.search || '');
+        const tapMethod = String(data.method || '').trim().toUpperCase();
+        const isExplicitReadMethod = tapMethod === 'GET' || tapMethod === 'HEAD' || tapMethod === 'OPTIONS';
         const isReadPath = tapPath.startsWith('/api/wallet/track/transactions')
           || tapPath.startsWith('/api/wallet/remark/list')
+          || tapPath.startsWith('/api/wallet/remark/wallets/')
           || tapPath.startsWith('/api/wallet/group/list')
+          || tapPath.startsWith('/api/wallet/track/list')
+          || tapPath.startsWith('/api/wallet/track/token/wallets')
+          || tapPath.startsWith('/api/wallet/track/tokens')
+          || tapPath.startsWith('/api/wallet/track/collected/group')
+          || tapPath.startsWith('/api/wallet/track_and_remark/count')
+          || tapPath.startsWith('/api/wallet/group/hot_token_wallets/')
           || tapPath.startsWith('/api/self-select/token/group/list')
           || tapPath.startsWith('/api/self-select/token/group/rank')
+          || tapPath.startsWith('/api/self-select/token/group/bytoken')
+          || tapPath.startsWith('/api/self-select/token/get')
+          || tapPath.startsWith('/api/self-select/token/collected')
           || tapPath.startsWith('/api/token/group/list')
           || tapPath.startsWith('/api/token/group/rank')
+          || tapPath.startsWith('/api/token/group/bytoken')
+          || tapPath.startsWith('/api/token/remark/')
           || tapPath.startsWith('/api/social/subscribe/list');
-        const isMutation = !isReadPath && (
+        const isReadSuffix = (tapPath.startsWith('/api/self-select/') || tapPath.startsWith('/api/token/group/'))
+          && /\/(?:list|rank|bytoken|get|collected|check|count|info|detail|status)(?:\/|$)/.test(tapPath);
+        const isMutation = !isExplicitReadMethod && !isReadPath && !isReadSuffix && (
           data.event === 'mutation'
-          || /^\/api\/(?:wallet\/(?:remark|track|group)\/|self-select\/|token\/group\/|social\/subscribe\/)/.test(tapPath)
+          || /^\/api\/(?:wallet\/(?:remark|track|group)(?:\/|$)|dt_trading\/wallet\/group(?:\/|$)|me\/tracking(?:\/|$)|self-select(?:\/|$)|token\/group(?:\/|$)|social\/subscribe(?:\/|$)|user\/twitter\/remark(?:\/|$))/.test(tapPath)
         );
         if (isMutation) {
-          if (tapPath.startsWith('/api/wallet/remark/') || tapPath.startsWith('/api/wallet/track/') || tapPath.startsWith('/api/wallet/group/')) {
+          const isWalletMutation = tapPath.startsWith('/api/wallet/')
+            || tapPath.startsWith('/api/dt_trading/wallet/group')
+            || tapPath.startsWith('/api/me/tracking');
+          const isFavMutation = tapPath.startsWith('/api/self-select') || tapPath.startsWith('/api/token/group');
+          const isTwMutation = tapPath.startsWith('/api/social/subscribe') || tapPath.startsWith('/api/user/twitter/remark');
+          if (isWalletMutation) {
             remarkApiCacheTs = 0;
             walletGroupsCache = null;
             walletGroupsCacheTs = 0;
+            trackWalletCountCache.clear();
+            ownTokenWalletsCache.clear();
+            wsDirectTrackFreshAt.clear();
+            for (const ak of [...apiLastFetchedAt.keys()]) {
+              if (ak.endsWith(':track') || ak.endsWith(':monitor')) apiLastFetchedAt.delete(ak);
+            }
             try { localStorage?.removeItem?.(WALLET_GROUPS_LS_KEY); } catch {}
             ensureWalletRemarksLoaded({ force: true }).catch(() => {});
+            ensureWalletGroupsLoaded({ force: true }).catch(() => {});
           }
-          if (tapPath.startsWith('/api/self-select/') || tapPath.startsWith('/api/token/group/')) {
+          if (isFavMutation) {
             favGroupsCache = null;
             favGroupsCacheTs = 0;
             try { localStorage?.removeItem?.(FAV_GROUPS_LS_KEY); } catch {}
+            if (!/(?:del|delete|remove|uncollect)/i.test(tapPath)) {
+              clearFavTombstones();
+            }
           }
-          if (tapPath.startsWith('/api/social/subscribe/')) {
+          if (isTwMutation) {
             twitterSubsCache = null;
             twitterSubsCacheTs = 0;
             try { localStorage?.removeItem?.(TW_SUBS_LS_KEY); } catch {}
           }
           if (isDomConnected(dock) && !(typeof document !== 'undefined' && document.hidden)) {
             const targetBases = new Set();
-            if (tapPath.startsWith('/api/wallet/')) { targetBases.add('track'); targetBases.add('monitor'); }
-            if (tapPath.startsWith('/api/self-select/') || tapPath.startsWith('/api/token/group/')) targetBases.add('fav');
+            if (isWalletMutation) { targetBases.add('track'); targetBases.add('monitor'); }
+            if (isFavMutation) targetBases.add('fav');
             if (tapPath.startsWith('/api/social/')) targetBases.add('twitter');
             for (const sc of collectActiveScopes(getCols())) {
               if (!targetBases.has(sc.base)) continue;
               clearApiFallback(sc.scopeKey);
               apiLastFetchedAt.delete(apiKeyForScope(sc.colChain, sc.fk));
-              triggerColFeedLoad(sc.fk, false, sc.colChain, { bypassInFlight: true });
+              triggerColFeedLoad(sc.fk, false, sc.colChain, {
+                bypassInFlight: true,
+                ...(isWalletMutation ? { forceGroups: true } : {})
+              });
+            }
+            if (isWalletMutation && typeof setTimeout === 'function') {
+              clearWalletMutationFollowupTimers();
+              for (const delayMs of [700, 1800]) {
+                const t = setTimeout(() => {
+                  walletMutationFollowupTimers.delete(t);
+                  if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return;
+                  for (const sc2 of collectActiveScopes(getCols())) {
+                    if (sc2.base !== 'track' && sc2.base !== 'monitor') continue;
+                    clearApiFallback(sc2.scopeKey);
+                    apiLastFetchedAt.delete(apiKeyForScope(sc2.colChain, sc2.fk));
+                    triggerColFeedLoad(sc2.fk, false, sc2.colChain, { bypassInFlight: true, forceGroups: true });
+                  }
+                }, delayMs);
+                if (typeof t?.unref === 'function') t.unref();
+                walletMutationFollowupTimers.add(t);
+              }
             }
           }
           return true;
@@ -10654,7 +12002,7 @@
             return true;
           }
         } else if (tapPath.startsWith('/api/social/subscribe/list')) {
-          const subIds = parseTwitterSubListPayload(body);
+          const subIds = parseTwitterSubsPayload(body);
           if (subIds) {
             twitterSubsCache = subIds;
             twitterSubsCacheTs = Date.now();
@@ -10665,16 +12013,24 @@
           const remarks = getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null);
           const parsedTr = parseTrackTransactionsApiPayload(body, tapChain, remarks, baseOrigin);
           if (parsedTr && parsedTr.items.length) {
+            const prevAll = getCache('all', 'track') || [];
+            const mergedAll = mergeStreamItems(prevAll, parsedTr.items, cacheCapForFeed('track'), {});
+            saveCache('all', 'track', mergedAll.items, { immediate: false });
             for (const sc of collectActiveScopes(getCols())) {
               if (sc.base !== 'track') continue;
               const items = sc.colChain === 'all' ? parsedTr.items : filterItemsByDebotChain(parsedTr.items, sc.colChain);
               if (!items.length) continue;
               clearApiFallback(sc.scopeKey);
+              feedEmptyMsg.delete(sc.scopeKey);
               apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
-              const prev = getCache(sc.colChain, sc.fk) || [];
-              const merged = mergeStreamItems(prev, items, cacheCapForFeed(sc.fk), sc.colChain !== 'all' ? { chain: sc.colChain } : {});
-              saveCache(sc.colChain, sc.fk, merged.items, { immediate: false });
-              syncViewsForScope(sc.fk, sc.colChain, merged.items, '', merged.newKeys);
+              if (sc.colChain === 'all') {
+                syncViewsForScope(sc.fk, sc.colChain, mergedAll.items, '', mergedAll.newKeys);
+              } else {
+                const prev = getCache(sc.colChain, sc.fk) || [];
+                const merged = mergeStreamItems(prev, items, cacheCapForFeed(sc.fk), { chain: sc.colChain });
+                saveCache(sc.colChain, sc.fk, merged.items, { immediate: false });
+                syncViewsForScope(sc.fk, sc.colChain, merged.items, '', merged.newKeys);
+              }
             }
             return true;
           }
@@ -10708,24 +12064,60 @@
             return true;
           }
         } else if ((tapPath.startsWith('/api/self-select/token/group/rank') || tapPath.startsWith('/api/token/group/rank')) && isDomConnected(dock)) {
-          const parsedFav = parseFavRankApiPayload(body, tapChain, baseOrigin);
+          const rawQChain = sp.get('chain');
+          const favTapChain = rawQChain ? (normalizeDebotChainKey(rawQChain) || pageChain) : 'all';
+          const tapGroupId = String(sp.get('group_id') || sp.get('groupId') || '').trim();
+          const parsedFav = parseFavRankApiPayload(body, favTapChain, baseOrigin);
           if (parsedFav) {
-            const singleGroup = !Array.isArray(favGroupsCache) || favGroupsCache.length <= 1;
-            if (parsedFav.length > 0 && singleGroup) {
+            const localIds = readLocalFavGroupIds(typeof localStorage !== 'undefined' ? localStorage : null);
+            const multiGroupKnown = (Array.isArray(favGroupsCache) && favGroupsCache.length > 1)
+              || localIds.length > 1
+              || (Array.isArray(favGroupsCache) && favGroupsCache.length === 1 && tapGroupId && String(favGroupsCache[0]?.groupId || '') !== tapGroupId);
+            if (parsedFav.length > 0 && !multiGroupKnown) {
+              if (favTapChain === 'all' && (Array.isArray(favGroupsCache) || !(getCache('all', 'fav')?.length > 0))) {
+                saveCache('all', 'fav', parsedFav.slice(0, cacheCapForFeed('fav')), { immediate: false });
+              }
               for (const sc of collectActiveScopes(getCols())) {
-                if (sc.base !== 'fav' || sc.colChain !== tapChain) continue;
-                const items = filterItemsByDebotChain(parsedFav, sc.colChain).slice(0, 60);
-                clearApiFallback(sc.scopeKey);
-                apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
-                saveCache(sc.colChain, sc.fk, items, { immediate: false });
-                syncViewsForScope(sc.fk, sc.colChain, items);
+                if (sc.base !== 'fav') continue;
+                const existingFav = getCache(sc.colChain, sc.fk);
+                if (!Array.isArray(favGroupsCache) && existingFav?.length > 0) {
+                  if (favTapChain === 'all' || sc.colChain === favTapChain) {
+                    const apiKey = apiKeyForScope(sc.colChain, sc.fk);
+                    if (!(Date.now() - (apiLastFetchedAt.get(apiKey) || 0) < 1500)) {
+                      clearApiFallback(sc.scopeKey);
+                      apiLastFetchedAt.delete(apiKey);
+                      triggerColFeedLoad(sc.fk, false, sc.colChain, { bypassInFlight: true, waitForAllGroups: true });
+                    }
+                  }
+                  continue;
+                }
+                if (favTapChain === 'all') {
+                  const items = sc.colChain === 'all'
+                    ? parsedFav.slice(0, 60)
+                    : filterItemsByDebotChain(parsedFav, sc.colChain).slice(0, 60);
+                  if (sc.colChain !== 'all' && !items.length) continue;
+                  clearApiFallback(sc.scopeKey);
+                  apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
+                  saveCache(sc.colChain, sc.fk, items, { immediate: false });
+                  syncViewsForScope(sc.fk, sc.colChain, items);
+                } else if (sc.colChain === favTapChain) {
+                  const items = filterItemsByDebotChain(parsedFav, sc.colChain).slice(0, 60);
+                  clearApiFallback(sc.scopeKey);
+                  apiLastFetchedAt.set(apiKeyForScope(sc.colChain, sc.fk), Date.now());
+                  saveCache(sc.colChain, sc.fk, items, { immediate: false });
+                  syncViewsForScope(sc.fk, sc.colChain, items);
+                }
               }
             } else {
               for (const sc of collectActiveScopes(getCols())) {
-                if (sc.base !== 'fav' || sc.colChain !== tapChain) continue;
+                if (sc.base !== 'fav') continue;
+                if (favTapChain !== 'all' && sc.colChain !== favTapChain) continue;
+                const existingFav = getCache(sc.colChain, sc.fk);
+                const apiKey = apiKeyForScope(sc.colChain, sc.fk);
+                if (existingFav?.length && (Date.now() - (apiLastFetchedAt.get(apiKey) || 0) < 1500)) continue;
                 clearApiFallback(sc.scopeKey);
-                apiLastFetchedAt.delete(apiKeyForScope(sc.colChain, sc.fk));
-                triggerColFeedLoad(sc.fk, false, sc.colChain, { bypassInFlight: true });
+                apiLastFetchedAt.delete(apiKey);
+                triggerColFeedLoad(sc.fk, false, sc.colChain, { bypassInFlight: true, waitForAllGroups: true });
               }
             }
             return true;
@@ -10752,6 +12144,12 @@
       let updated = false;
       const touchedMetricsKeys = new Set();
       const wsTxs = [];
+      const wsDirectTrackTxs = [];
+      const wsDirectSeen = new Set();
+      const wsDirectMetaTokens = {};
+      const wsDirectMetaWallets = {};
+      const wsEventName = String(data.event || body.event || body.type || '').trim().toLowerCase();
+      const isDirectWalletTrackEvent = wsEventName === 'wallet-track' || wsEventName === 'wallet-position-track';
       const wsMonitorResults = [];
       const wsTweets = [];
       const DEBOT_MAIN_LIST_KEYS = new Set([
@@ -10776,6 +12174,21 @@
         } catch {
           return null;
         }
+      };
+      const parsedStringChildMap = new WeakMap();
+      const getParsedChildObj = (parent, key) => {
+        if (!parent || typeof parent !== 'object') return null;
+        const val = parent[key];
+        if (typeof val !== 'string') return (val && typeof val === 'object') ? val : null;
+        let perParent = parsedStringChildMap.get(parent);
+        if (perParent && Object.hasOwn(perParent, key)) return perParent[key];
+        const parsed = parseJsonIfBracketed(val);
+        if (!perParent) {
+          perParent = Object.create(null);
+          parsedStringChildMap.set(parent, perParent);
+        }
+        perParent[key] = parsed;
+        return parsed;
       };
 
       const visitDebotWsObject = node => {
@@ -10810,8 +12223,46 @@
             if (mk) touchedMetricsKeys.add(mk);
           }
         }
+        if (node.meta && typeof node.meta === 'object') {
+          if (node.meta.token && typeof node.meta.token === 'object') {
+            for (const [mk, mv] of Object.entries(node.meta.token)) {
+              if (!mv || typeof mv !== 'object') continue;
+              const cleanMk = String(mk || '').trim().replace(/^\d+_/, '');
+              wsDirectMetaTokens[mk] = mv;
+              if (cleanMk) wsDirectMetaTokens[cleanMk] = mv;
+            }
+          }
+          if (node.meta.wallet && typeof node.meta.wallet === 'object') {
+            for (const [wk, wv] of Object.entries(node.meta.wallet)) {
+              if (!wv || typeof wv !== 'object') continue;
+              const cleanWk = String(wk || '').trim().replace(/^\d+_/, '');
+              wsDirectMetaWallets[wk] = wv;
+              if (cleanWk) wsDirectMetaWallets[cleanWk] = wv;
+            }
+          }
+        }
+        const rawNodeData = getParsedChildObj(node, 'data');
+        const hasGroupEnvelope = Boolean(node.user_infos && Array.isArray(node.user_infos.group_id_list) && rawNodeData && typeof rawNodeData === 'object');
+        if (hasGroupEnvelope) {
+          const candidates = Array.isArray(rawNodeData)
+            ? rawNodeData
+            : (Array.isArray(rawNodeData.transactions) ? rawNodeData.transactions : [rawNodeData]);
+          for (const cand of candidates) {
+            if (!cand || typeof cand !== 'object' || wsDirectSeen.has(cand)) continue;
+            const cTok = cand.token_address || cand.address || (typeof cand.token === 'string' ? cand.token : (cand.token?.address || cand.token?.token_address || ''));
+            const cTrader = cand.trader || cand.wallet || cand.wallet_address || cand.maker || cand.from_address || '';
+            if (cTok && cTrader && (cand.op || cand.position_action || cand.side || cand.action)) {
+              wsDirectSeen.add(cand);
+              wsDirectTrackTxs.push({ raw: cand, userInfos: node.user_infos });
+            }
+          }
+        }
         if ((node.trader || node.wallet || node.wallet_address || node.maker || node.from_address) && addr && (node.op || node.position_action || node.side || node.action)) {
           wsTxs.push(node);
+          if (isDirectWalletTrackEvent && !wsDirectSeen.has(node)) {
+            wsDirectSeen.add(node);
+            wsDirectTrackTxs.push({ raw: node, userInfos: node.user_infos || null });
+          }
         }
         if (node.monitor_data?.record_data || (node.record_data && (node.record_data.token || node.record_data.address))) {
           wsMonitorResults.push(node);
@@ -10852,10 +12303,9 @@
           }
           visitDebotWsObject(node);
           for (const k of DEBOT_CHILD_KEYS) {
-            let child = node[k];
-            if (typeof child === 'string' && (k === 'data' || k === 'payload' || k === 'Payload' || k === 'msg' || k === 'args')) {
-              child = parseJsonIfBracketed(child);
-            }
+            const child = (typeof node[k] === 'string' && (k === 'data' || k === 'payload' || k === 'Payload' || k === 'msg' || k === 'args'))
+              ? getParsedChildObj(node, k)
+              : node[k];
             if (!child || typeof child !== 'object') continue;
             if (Array.isArray(child) && DEBOT_MAIN_LIST_KEYS.has(k) && depth <= 3 && totalMainElements < MAX_MAIN_ELEMENTS) {
               const remaining = MAX_MAIN_ELEMENTS - totalMainElements;
@@ -10880,7 +12330,117 @@
       if (touchedMetricsKeys.size) {
         scheduleDebotWsMetricsRefresh(touchedMetricsKeys);
       }
-      if (wsTxs.length) {
+      if (wsDirectTrackTxs.length) {
+        const normTxs = [];
+        for (const entry of wsDirectTrackTxs) {
+          const rawTx = entry.raw;
+          const rawTokObj = (rawTx.token && typeof rawTx.token === 'object') ? rawTx.token : null;
+          const rawTokStr = String(
+            rawTx.token_address || rawTx.address
+            || (typeof rawTx.token === 'string' ? rawTx.token : (rawTokObj?.address || rawTokObj?.token_address || rawTokObj?.meta?.address || ''))
+          ).trim();
+          const pMatch = rawTokStr.match(/^(\d+)_/);
+          const cleanTok = rawTokStr.replace(/^\d+_/, '');
+          const cleanTrader = String(rawTx.trader || rawTx.wallet || rawTx.wallet_address || rawTx.maker || rawTx.from_address || '').trim();
+          if (!cleanTok || !cleanTrader) continue;
+          const tokInfo = (rawTx.token_info && typeof rawTx.token_info === 'object') ? rawTx.token_info : rawTokObj;
+          const chRaw = rawTx.chain || rawTx.chain_id || rawTx.chainId || tokInfo?.chain || (pMatch ? DEBOT_CHAIN_ID_PREFIXES[pMatch[1]] : '') || pageChain;
+          const normCh = normalizeDebotChainKey(DEBOT_CHAIN_ID_PREFIXES[String(chRaw)] || chRaw) || pageChain;
+          const txHashVal = String(rawTx.tx || rawTx.tx_hash || rawTx.hash || rawTx.uuid || '').trim();
+          const WS_POS_ACTION_MAP = {
+            open_position: 'open',
+            increase_position: 'add',
+            reduce_position: 'reduce',
+            clear_position: 'close'
+          };
+          const rawOp = String(rawTx.op || rawTx.side || rawTx.action || '').trim().toLowerCase();
+          const rawPosAct = String(rawTx.position_action || '').trim().toLowerCase();
+          const normPosAct = WS_POS_ACTION_MAP[rawPosAct] || rawPosAct;
+          let opVal = rawOp;
+          if (!opVal) {
+            if (normPosAct === 'reduce' || normPosAct === 'close') opVal = 'sell';
+            else if (normPosAct === 'open' || normPosAct === 'add') opVal = 'buy';
+            else if (normPosAct === 'buy' || normPosAct === 'sell' || normPosAct === 'burn' || normPosAct === 'trans_in' || normPosAct === 'transfer_in' || normPosAct === 'trans_out' || normPosAct === 'transfer_out' || normPosAct === 'transfer') opVal = normPosAct;
+          }
+          if (!opVal) continue;
+          const posActVal = normPosAct || opVal;
+          const symVal = compact(tokInfo?.symbol || tokInfo?.name || rawTx.token_symbol || rawTx.symbol || '');
+          const logoVal = tokInfo?.logo || tokInfo?.social_info?.logo || rawTx.logo || '';
+          if (symVal || logoVal || tokInfo) {
+            wsDirectMetaTokens[cleanTok] = {
+              ...(wsDirectMetaTokens[cleanTok] || {}),
+              ...(tokInfo || {}),
+              chain: normCh,
+              address: cleanTok,
+              ...(symVal ? { symbol: symVal } : {}),
+              ...(logoVal && !tokInfo?.logo ? { logo: logoVal } : {})
+            };
+          }
+          const walRemark = compact(rawTx.wallet_remark || rawTx.remark || rawTx.wallet_name || rawTx.alias || entry.userInfos?.remark || entry.userInfos?.alias || '');
+          if (rawTx.kol_smart_wallet || (walRemark && !isGenericSmartWalletAlias(walRemark) && !isTruncatedAddr(walRemark))) {
+            wsDirectMetaWallets[cleanTrader] = {
+              ...(wsDirectMetaWallets[cleanTrader] || {}),
+              kol_smart_wallet: rawTx.kol_smart_wallet || { alias: walRemark, avatar_url: rawTx.avatar_url || '' }
+            };
+          }
+          normTxs.push({
+            ...rawTx,
+            tx: txHashVal,
+            uuid: String(rawTx.uuid || txHashVal || ''),
+            trader: cleanTrader,
+            token: cleanTok,
+            chain: normCh,
+            op: opVal,
+            position_action: posActVal,
+            base_token_amount: rawTx.base_token_amount ?? rawTx.base_amount ?? rawTx.native_amount,
+            volume: rawTx.volume ?? rawTx.volume_usd ?? rawTx.amount_usd,
+            time: rawTx.unix_time ?? rawTx.time ?? rawTx.timestamp ?? rawTx.ts ?? Math.floor(Date.now() / 1000)
+          });
+        }
+        if (normTxs.length) {
+          const remarks = getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null);
+          const parsedDirect = parseTrackTransactionsApiPayload(
+            { code: 0, data: { meta: { token: wsDirectMetaTokens, wallet: wsDirectMetaWallets }, transactions: normTxs } },
+            pageChain,
+            remarks,
+            expectedOrigin
+          );
+          if (parsedDirect && parsedDirect.items.length) {
+            for (const wsIt of parsedDirect.items) wsIt.wsProvisional = true;
+            const nowWsTs = Date.now();
+            wsDirectTrackFreshAt.set(scopeIdFor('all', 'track'), nowWsTs);
+            for (const it of parsedDirect.items) {
+              if (it.chain) wsDirectTrackFreshAt.set(scopeIdFor(it.chain, 'track'), nowWsTs);
+            }
+            const prevAll = getCache('all', 'track') || [];
+            const mergedAll = mergeStreamItems(prevAll, parsedDirect.items, cacheCapForFeed('track'), {});
+            saveCache('all', 'track', mergedAll.items, { immediate: false });
+            if (isDomConnected(dock)) {
+              for (const sc of collectActiveScopes(getCols())) {
+                if (sc.base !== 'track') continue;
+                if (sc.colChain === 'all') {
+                  clearApiFallback(sc.scopeKey);
+                  feedEmptyMsg.delete(sc.scopeKey);
+                  wsDirectTrackFreshAt.set(sc.scopeKey, nowWsTs);
+                  syncViewsForScope(sc.fk, sc.colChain, mergedAll.items, '', mergedAll.newKeys);
+                } else {
+                  const scopedItems = filterItemsByDebotChain(parsedDirect.items, sc.colChain);
+                  if (!scopedItems.length) continue;
+                  clearApiFallback(sc.scopeKey);
+                  feedEmptyMsg.delete(sc.scopeKey);
+                  wsDirectTrackFreshAt.set(sc.scopeKey, nowWsTs);
+                  const prev = getCache(sc.colChain, sc.fk) || [];
+                  const merged = mergeStreamItems(prev, scopedItems, cacheCapForFeed(sc.fk), { chain: sc.colChain });
+                  saveCache(sc.colChain, sc.fk, merged.items, { immediate: false });
+                  syncViewsForScope(sc.fk, sc.colChain, merged.items, '', merged.newKeys);
+                }
+              }
+            }
+            updated = true;
+          }
+        }
+      }
+      if (wsTxs.length || wsDirectTrackTxs.length) {
         scheduleDebotNativeFeedRefresh('track');
         updated = true;
       }
@@ -10932,7 +12492,7 @@
     if (typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return;
     const routePath = typeof location !== 'undefined' ? String(location.pathname || '') : '';
     const routeSearch = typeof location !== 'undefined' ? String(location.search || '') : '';
-    const routeChain = normalizeDebotChainKey(detectDebotChain(routePath, routeSearch) || 'solana') || 'solana';
+    const routeChain = normalizeDebotChainKey(detectDebotChain(routePath, routeSearch) || activeChain || 'solana') || 'solana';
     if (activeChain && routeChain !== activeChain) {
       renderDeBotSidebar(true, currentLang, currentOpts);
       return;
@@ -10993,14 +12553,18 @@
         const apiKey = apiKeyForScope(colChain, feedKey);
         const lastAt = apiLastFetchedAt.get(apiKey) || 0;
         const interval = API_REFRESH_INTERVAL_MS[base] || 4000;
-        const fastDom = readLiveDocumentFastPath(feedKey, colChain);
-        if (fastDom.length) {
-          feedTries.set(scopeKey, 0);
-          loadingFeeds.delete(scopeKey);
-          const isStream = base === 'twitter' || base === 'track';
-          const skipPartialStrip = (base === 'fav' || base === 'monitor' || base === 'trending')
-            && (lastAt > 0 || Boolean(getCache(colChain, feedKey)?.length));
-          if (!skipPartialStrip) {
+        const wsTrackFresh = base === 'track' && (
+          wsDirectTrackFreshAt.has(scopeKey)
+          || wsDirectTrackFreshAt.has(scopeIdFor('all', 'track'))
+        );
+        const skipDomFastPath = (base === 'fav' || base === 'monitor' || base === 'trending' || base === 'track')
+          && (lastAt > 0 || wsTrackFresh || Boolean(getCache(colChain, feedKey)?.length) || (base === 'track' && apiInFlight.has(apiKey)));
+        if (!skipDomFastPath) {
+          const fastDom = readLiveDocumentFastPath(feedKey, colChain);
+          if (fastDom.length) {
+            feedTries.set(scopeKey, 0);
+            loadingFeeds.delete(scopeKey);
+            const isStream = base === 'twitter' || base === 'track';
             let finalItems = fastDom;
             let newKeys = [];
             if (isStream) {
@@ -11041,13 +12605,14 @@
       const fastLive = (lmStPre?.scrollingFeeder || lmStPre?.needScroll)
         ? []
         : readLiveDocumentFastPath(feedKey, colChain);
-      if (fastLive.length) {
+      const prev = getCache(colChain, feedKey) || [];
+      const allowFastLive = fastLive.length && !(base === 'fav' && prev.length > fastLive.length);
+      if (allowFastLive) {
         feedTries.set(scopeKey, 0);
         loadingFeeds.delete(scopeKey);
         const isStream = base === 'twitter' || base === 'track';
         let finalItems = fastLive;
         let newKeys = [];
-        const prev = getCache(colChain, feedKey) || [];
         if (isStream) {
           const merged = mergeStreamItems(prev, fastLive, cacheCapForFeed(feedKey), isChainDependentFeed(feedKey) ? { chain: colChain } : {});
           finalItems = merged.items;
@@ -11569,6 +13134,42 @@
     return null;
   }
 
+  function snapshotViewScrollTops() {
+    const saved = new Map();
+    for (const [id, v] of colViews) {
+      const liveSt = Number(v?.list?.scrollTop) || 0;
+      const st = liveSt > 0 ? liveSt : (Number(v?.savedScrollTop) || 0);
+      if (st > 0) saved.set(id, st);
+    }
+    return saved;
+  }
+
+  function restoreViewScrollTops(saved) {
+    if (!saved || !saved.size) return;
+    for (const [id, st] of saved) {
+      const v = colViews.get(id);
+      if (v?.list && Number(v.list.scrollTop) !== st) {
+        v.list.scrollTop = st;
+        v.savedScrollTop = st;
+      }
+    }
+  }
+
+  function seedChainCacheFromAll(targetChain, fk) {
+    const base = feedBaseKey(fk);
+    const normChain = normalizeDebotChainKey(targetChain || '');
+    if (!normChain || normChain === 'all') return false;
+    if (base !== 'fav') return false;
+    if (getCache(normChain, fk)?.length) return false;
+    const allItems = getCache('all', fk);
+    if (!Array.isArray(allItems) || !allItems.length) return false;
+    const seeded = filterItemsByDebotChain(allItems, normChain);
+    if (!seeded.length) return false;
+    feedEmptyMsg.delete(scopeIdFor(normChain, fk));
+    saveCache(normChain, fk, seeded, { immediate: false });
+    return true;
+  }
+
   function ensureDock() {
     const host = findDockHost();
     if (!host) return false;
@@ -11583,7 +13184,9 @@
       dock.dataset.xxdbSbDock = '';
     }
     if (dock.parentElement !== host || host.firstElementChild !== dock) {
+      const savedScrolls = snapshotViewScrollTops();
       host.insertBefore(dock, host.firstChild);
+      restoreViewScrollTops(savedScrolls);
     }
     return true;
   }
@@ -11597,7 +13200,10 @@
     }
 
     currentLang = lang === 'en' ? 'en' : 'zh';
-    currentOpts = opts || {};
+    const nextOpts = (opts && typeof opts === 'object') ? opts : {};
+    currentOpts = Object.hasOwn(nextOpts, 'favOrder')
+      ? nextOpts
+      : { ...nextOpts, ...(Array.isArray(currentOpts?.favOrder) ? { favOrder: currentOpts.favOrder } : {}) };
 
     if (!on) {
       unmount();
@@ -11610,7 +13216,7 @@
       }
     }
 
-    const chain = normalizeDebotChainKey(detectDebotChain(path, typeof location !== 'undefined' ? location.search : '') || 'solana') || 'solana';
+    const chain = normalizeDebotChainKey(detectDebotChain(path, typeof location !== 'undefined' ? location.search : '') || activeChain || 'solana') || 'solana';
     const chainChanged = Boolean(activeChain && chain !== activeChain);
     const cols = getCols();
     if (chainChanged) {
@@ -11641,9 +13247,18 @@
     }
 
     for (const col of cols) {
+      const fk = feedKeyForCol(col);
+      seedChainCacheFromAll(resolveColEffectiveChain(col), fk);
       let view = colViews.get(col.id);
       if (!view) view = createColView(col);
-      if (view.aside.parentElement !== dock) dock.append(view.aside);
+      if (view.aside.parentElement !== dock) {
+        const prevSt = Math.max(Number(view.list?.scrollTop) || 0, Number(view.savedScrollTop) || 0);
+        dock.append(view.aside);
+        if (prevSt > 0 && view.list) {
+          view.list.scrollTop = prevSt;
+          view.savedScrollTop = prevSt;
+        }
+      }
       paintColumnView(view, col, cols.length);
     }
 
@@ -11766,6 +13381,9 @@
   globalThis.xxDebotSidebarHelpers = {
     DEBOT_CHAIN_UNITS,
     DEBOT_SUPPORTED_CHAINS,
+    DEBOT_CHAIN_LABELS,
+    DEBOT_CHAIN_ID_PREFIXES,
+    getActiveChain: () => activeChain,
     FEED_ORDER,
     FEEDS,
     CACHE_KEY,
@@ -11819,6 +13437,17 @@
     fetchDebotTokenMetrics,
     resolveTokenDisplayPct,
     sortTokenItems,
+    getFavOrderKey,
+    applyFavManualOrder,
+    mergeFavOrderAfterDrag,
+    buildPinnedTopFavOrder,
+    pinFavItemToTop,
+    unfavoriteFavItem,
+    isFavTombstoned,
+    clearFavTombstones,
+    readCurrentDeBotTokenDomMeta,
+    handleDebotTapMessage,
+    ensureDock,
     triggerDebotSpaNav,
     normalizeFeederUrl,
     frameStateKeyFor,

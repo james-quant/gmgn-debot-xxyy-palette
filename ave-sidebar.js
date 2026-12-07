@@ -364,7 +364,7 @@
   function sanitizeHttpUrl(raw, baseOrigin = 'https://ave.ai') {
     if (typeof raw !== 'string') return '';
     let s = raw.trim();
-    if (!s) return '';
+    if (!s || /^(?:null|undefined|none|nil|nan|false|\[object\s+object\])$/i.test(s)) return '';
     if (s.startsWith('//')) s = 'https:' + s;
     try {
       const u = new URL(s, baseOrigin);
@@ -414,23 +414,86 @@
   }
 
   function resolveTrackActionKey(itemOrSide) {
-    if (!itemOrSide) return '';
+    if (itemOrSide === null || itemOrSide === undefined || itemOrSide === '') return '';
     if (typeof itemOrSide === 'object') {
       const st = compact(itemOrSide.sideText || itemOrSide.action || '');
       const fromText = resolveTrackActionKey(st);
       if (fromText) return fromText;
       const d = String(itemOrSide.side || itemOrSide.dir || '').trim().toLowerCase();
       if (d === 'buy' || d === 'sell' || d === 'transfer_in' || d === 'transfer_out' || d === 'transfer') return d;
-      return '';
+      return resolveAveRecordAction(itemOrSide).actKey;
     }
-    const s = compact(String(itemOrSide));
-    if (!s) return '';
-    if (/(?:卖出|卖单|减仓|清仓|\bsell\b|\bsold\b)/i.test(s) || /^卖$/i.test(s)) return 'sell';
-    if (/(?:转入|接收|收款|transfer[\s_-]*in|receive[d]?|deposit)/i.test(s)) return 'transfer_in';
-    if (/(?:转出|发送|transfer[\s_-]*out|\bsend\b|\bsent\b|withdraw)/i.test(s)) return 'transfer_out';
-    if (/(?:转账|\btransfer\b)/i.test(s)) return 'transfer';
-    if (/(?:买入|买单|建仓|加仓|\bbuy\b|\bbought\b)/i.test(s) || /^买$/i.test(s)) return 'buy';
+    const rawStr = compact(String(itemOrSide));
+    if (!rawStr) return '';
+    const norm = rawStr
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (/(?:卖出|卖单|减仓|清仓|销毁|\bsell\b|\bsold\b|\breduce\b|\bclose\b|\bclear\s+position\b|\bburn\b|\bremove\s+liq(?:uidity)?\b)/i.test(norm) || /^卖$/i.test(norm)) return 'sell';
+    if (/(?:转入|接收|收款|\btransfer\s+in\b|\breceived?\b|\bdeposit\b)/i.test(norm)) return 'transfer_in';
+    if (/(?:转出|发送|\btransfer\s+out\b|\bsend\b|\bsent\b|\bwithdraw\b)/i.test(norm)) return 'transfer_out';
+    if (/(?:转账|\btransfer\b)/i.test(norm)) return 'transfer';
+    if (/(?:买入|买单|建仓|加仓|\bbuy\b|\bbought\b|\b(?:create|open|add)\s+position\b)/i.test(norm) || /^买$/i.test(norm)) return 'buy';
     return '';
+  }
+
+  function resolveAveRecordAction(raw) {
+    if (!raw || typeof raw !== 'object') return { actKey: '', sideText: '' };
+    const textFields = [
+      raw.side,
+      raw.direction,
+      raw.dir,
+      raw.action,
+      raw.action_type,
+      raw.trade_type,
+      raw.op,
+      raw.type,
+      typeof raw.tx_type === 'string' && !/^\d+$/.test(raw.tx_type.trim()) ? raw.tx_type : '',
+      raw.sideText
+    ];
+    for (const f of textFields) {
+      if (typeof f === 'string' && f.trim()) {
+        const k = resolveTrackActionKey(f);
+        if (k) return { actKey: k, sideText: '' };
+      }
+    }
+    const posRaw = raw.position_type ?? raw.positionType;
+    if (posRaw !== undefined && posRaw !== null && posRaw !== '' && typeof posRaw !== 'boolean') {
+      const posNum = Number(posRaw);
+      if (Number.isFinite(posNum)) {
+        if (posNum === 0) return { actKey: 'buy', sideText: '建仓' };
+        if (posNum === 1) return { actKey: 'buy', sideText: '加仓' };
+        if (posNum === 2) return { actKey: 'sell', sideText: '减仓' };
+        if (posNum === 3) return { actKey: 'sell', sideText: '清仓' };
+      } else {
+        const k = resolveTrackActionKey(String(posRaw));
+        if (k) return { actKey: k, sideText: '' };
+      }
+    }
+    const txRaw = raw.tx_type ?? raw.txType;
+    if (txRaw !== undefined && txRaw !== null && txRaw !== '' && typeof txRaw !== 'boolean') {
+      const txNum = Number(txRaw);
+      if (Number.isFinite(txNum)) {
+        if (txNum === 0) return { actKey: 'buy', sideText: '买入' };
+        if (txNum === 1) return { actKey: 'sell', sideText: '卖出' };
+        if (txNum === 2) return { actKey: 'transfer', sideText: '转账' };
+      } else {
+        const k = resolveTrackActionKey(String(txRaw));
+        if (k) return { actKey: k, sideText: '' };
+      }
+    }
+    const isBuy = raw.is_buy ?? raw.isBuy;
+    if (typeof isBuy === 'boolean') return { actKey: isBuy ? 'buy' : 'sell', sideText: '' };
+    if (typeof isBuy === 'number' && (isBuy === 0 || isBuy === 1)) {
+      return { actKey: isBuy === 1 ? 'buy' : 'sell', sideText: '' };
+    }
+    if (typeof isBuy === 'string') {
+      const b = isBuy.trim().toLowerCase();
+      if (b === 'true' || b === '1') return { actKey: 'buy', sideText: '' };
+      if (b === 'false' || b === '0') return { actKey: 'sell', sideText: '' };
+    }
+    return { actKey: '', sideText: '' };
   }
 
   function normalizeTrackSide(itemOrSide) {
@@ -451,7 +514,7 @@
     const raw = expandSubscriptNumber(compact(String(amountText ?? '')));
     if (!raw) return null;
     const allowed = expectedUnit ? (acceptedUnitsForAveChain(expectedUnit) || new Set([String(expectedUnit).toUpperCase()])) : null;
-    const re = /([+-]?\d[\d,]*(?:\.\d+)?)\s*([KMB])?\s*(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|MON|WAVAX|AVAX|WMATIC|POL|MATIC|WTRX|TRX|SUI|TON|BERA|MNT|FTM|CRO|HYPE|APT|NEAR|SEI|CORE|PLS)\b/gi;
+    const re = /([+-]?\d[\d,]*(?:\.\d+)?)\s*([KMB])?\s*(WSOL|SOL|WBNB|BNB|WETH|ETH|WOKB|OKB|WMON|MON|WAVAX|AVAX|WMATIC|POL|MATIC|WTRX|TRX|SUI|TON|BERA|MNT|FTM|CRO|HYPE|APT|NEAR|SEI|CORE|PLS|XPL|KAVA|CELO|XDAI|GLMR|METIS|ZETA|KAIA|KLAY|ONE|STRK|OSMO|INJ|RON|USDC|USDT)\b/gi;
     let match;
     while ((match = re.exec(raw)) !== null) {
       const prefix = raw.slice(Math.max(0, match.index - 2), match.index);
@@ -595,15 +658,17 @@
 
   function parseAveTimestampMs(val, nowMs = Date.now()) {
     if (val === undefined || val === null || val === '') return 0;
-    if (typeof val === 'number') {
-      if (!Number.isFinite(val) || val <= 0) return 0;
-      return val < 1e12 ? val * 1000 : val;
-    }
+    const normNum = n => {
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      if (n >= 1e18) return Math.floor(n / 1e6);
+      if (n >= 1e15) return Math.floor(n / 1e3);
+      return n < 1e12 ? Math.round(n * 1000) : Math.round(n);
+    };
+    if (typeof val === 'number') return normNum(val);
     const s = String(val).trim();
     if (!s) return 0;
-    if (/^\d{10,13}$/.test(s)) {
-      const n = Number(s);
-      return n < 1e12 ? n * 1000 : n;
+    if (/^\d{10,19}(?:\.\d+)?$/.test(s)) {
+      return normNum(Number(s));
     }
     const parsed = Date.parse(s);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
@@ -690,6 +755,259 @@
         return diff !== 0 ? diff : (a.idx - b.idx);
       })
       .map(entry => entry.item);
+  }
+
+  function cleanFavOrderList(raw) {
+    if (typeof globalThis.xxAvePrefs?.cleanFavOrder === 'function') {
+      return globalThis.xxAvePrefs.cleanFavOrder(raw);
+    }
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const entry of raw) {
+      if (typeof entry !== 'string') continue;
+      const trimmed = entry.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+      if (out.length >= 500) break;
+    }
+    return out;
+  }
+
+  function normalizeFavOrderKey(rawKey) {
+    if (typeof rawKey !== 'string') return '';
+    const trimmed = rawKey.trim();
+    if (!trimmed) return '';
+    const colonIdx = trimmed.indexOf(':');
+    if (colonIdx === -1) return /^0x/i.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+    const rawChain = trimmed.slice(0, colonIdx);
+    const rawAddr = trimmed.slice(colonIdx + 1).trim();
+    const chain = normalizeAveChainKey(rawChain) || rawChain.toLowerCase();
+    const addr = /^0x/i.test(rawAddr) ? rawAddr.toLowerCase() : rawAddr;
+    return addr ? `${chain}:${addr}` : '';
+  }
+
+  function getFavOrderKey(item, fallbackChain = activeChain) {
+    if (!item || typeof item !== 'object') return '';
+    const parsed = parseAveTokenHref(item.href || '', fallbackChain || activeChain || 'solana');
+    const chain = normalizeAveChainKey(item.chain || '')
+      || parsed.chain
+      || normalizeAveChainKey(fallbackChain || activeChain || 'solana')
+      || 'solana';
+    const rawAddr = String(item.address || parsed.address || '').trim();
+    const addr = /^0x/i.test(rawAddr)
+      ? rawAddr.toLowerCase()
+      : (rawAddr || String(item.href || item.symbol || item.title || '').trim());
+    return addr ? `${chain}:${addr}` : '';
+  }
+
+  function applyFavManualOrder(items, favOrder, fallbackChain = activeChain) {
+    const list = Array.isArray(items) ? items.slice() : [];
+    const order = cleanFavOrderList(favOrder);
+    if (list.length <= 1 || !order.length) return list;
+    const rankMap = new Map();
+    for (let i = 0; i < order.length; i++) {
+      const k = normalizeFavOrderKey(order[i]);
+      if (k && !rankMap.has(k)) rankMap.set(k, i);
+    }
+    const matchedIndices = [];
+    const matchedEntries = [];
+    for (let i = 0; i < list.length; i++) {
+      const k = getFavOrderKey(list[i], fallbackChain);
+      if (k && rankMap.has(k)) {
+        matchedIndices.push(i);
+        matchedEntries.push({ item: list[i], rank: rankMap.get(k), idx: i });
+      }
+    }
+    if (matchedEntries.length <= 1) return list;
+    matchedEntries.sort((a, b) => (a.rank - b.rank) || (a.idx - b.idx));
+    for (let j = 0; j < matchedIndices.length; j++) {
+      list[matchedIndices[j]] = matchedEntries[j].item;
+    }
+    return list;
+  }
+
+  function mergeFavOrderAfterDrag(prevFavOrder, preDragDisplayItems, postDragDisplayItems, fallbackChain = activeChain) {
+    const postKeys = [];
+    const postSeen = new Set();
+    for (const it of (Array.isArray(postDragDisplayItems) ? postDragDisplayItems : [])) {
+      const k = getFavOrderKey(it, fallbackChain);
+      if (k && !postSeen.has(k)) {
+        postSeen.add(k);
+        postKeys.push(k);
+      }
+    }
+    const prevRaw = cleanFavOrderList(prevFavOrder);
+    const cleanedPrev = [];
+    const prevSeen = new Set();
+    for (const raw of prevRaw) {
+      const nk = normalizeFavOrderKey(raw);
+      if (nk && !prevSeen.has(nk)) {
+        prevSeen.add(nk);
+        cleanedPrev.push(nk);
+      }
+    }
+    if (!postKeys.length) return cleanedPrev.slice(0, 500);
+
+    const matchedSlots = [];
+    for (let i = 0; i < cleanedPrev.length; i++) {
+      if (postSeen.has(cleanedPrev[i])) matchedSlots.push(i);
+    }
+    const merged = [...cleanedPrev];
+    const rankedInPost = postKeys.filter(k => prevSeen.has(k));
+    for (let j = 0; j < matchedSlots.length && j < rankedInPost.length; j++) {
+      merged[matchedSlots[j]] = rankedInPost[j];
+    }
+    const placedSet = new Set(merged);
+    // Insert newly-ordered items that precede an already-placed item right before it,
+    // then append/follow any trailing new items after their predecessor.
+    for (let i = postKeys.length - 1; i >= 0; i--) {
+      const k = postKeys[i];
+      if (placedSet.has(k)) continue;
+      const nextKey = i + 1 < postKeys.length ? postKeys[i + 1] : '';
+      if (nextKey && placedSet.has(nextKey)) {
+        const idx = merged.indexOf(nextKey);
+        if (idx !== -1) {
+          merged.splice(idx, 0, k);
+          placedSet.add(k);
+        }
+      }
+    }
+    for (let i = 0; i < postKeys.length; i++) {
+      const k = postKeys[i];
+      if (placedSet.has(k)) continue;
+      const prevKey = i > 0 ? postKeys[i - 1] : '';
+      if (prevKey && placedSet.has(prevKey)) {
+        const idx = merged.indexOf(prevKey);
+        if (idx !== -1) {
+          merged.splice(idx + 1, 0, k);
+          placedSet.add(k);
+          continue;
+        }
+      }
+      merged.push(k);
+      placedSet.add(k);
+    }
+    return cleanFavOrderList(merged);
+  }
+
+  function buildPinnedTopFavOrder(prevFavOrder, visibleItems, targetItem, fallbackChain = activeChain) {
+    const targetKey = normalizeFavOrderKey(getFavOrderKey(targetItem, fallbackChain));
+    const prevRaw = cleanFavOrderList(prevFavOrder);
+    const rest = [];
+    const seen = new Set(targetKey ? [targetKey] : []);
+    for (const raw of prevRaw) {
+      const nk = normalizeFavOrderKey(raw);
+      if (!nk || seen.has(nk)) continue;
+      seen.add(nk);
+      rest.push(nk);
+    }
+    for (const it of (Array.isArray(visibleItems) ? visibleItems : [])) {
+      const nk = normalizeFavOrderKey(getFavOrderKey(it, fallbackChain));
+      if (!nk || seen.has(nk)) continue;
+      seen.add(nk);
+      rest.push(nk);
+    }
+    return cleanFavOrderList(targetKey ? [targetKey, ...rest] : rest);
+  }
+
+  const FAV_TOMBSTONE_LS_KEY = 'ave_fav_tombstones';
+  const FAV_TOMBSTONE_TTL_MS = 45000;
+  const favTombstones = new Map();
+
+  function loadFavTombstonesFromLs() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(FAV_TOMBSTONE_LS_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+      const now = Date.now();
+      for (const [k, exp] of Object.entries(parsed)) {
+        const nk = normalizeFavOrderKey(k);
+        const expNum = Number(exp) || 0;
+        if (nk && expNum > now) {
+          const prev = Number(favTombstones.get(nk)) || 0;
+          if (expNum > prev) favTombstones.set(nk, expNum);
+        }
+      }
+    } catch {}
+  }
+
+  function persistFavTombstonesToLs() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const now = Date.now();
+      const obj = {};
+      let count = 0;
+      for (const [k, exp] of favTombstones.entries()) {
+        if (exp > now) {
+          obj[k] = exp;
+          count++;
+        } else {
+          favTombstones.delete(k);
+        }
+      }
+      if (count > 0) localStorage.setItem(FAV_TOMBSTONE_LS_KEY, JSON.stringify(obj));
+      else localStorage.removeItem(FAV_TOMBSTONE_LS_KEY);
+    } catch {}
+  }
+
+  function pruneFavTombstones(now = Date.now()) {
+    let pruned = false;
+    for (const [k, exp] of favTombstones.entries()) {
+      if (!(Number(exp) > now)) {
+        favTombstones.delete(k);
+        pruned = true;
+      }
+    }
+    if (pruned) persistFavTombstonesToLs();
+  }
+
+  function isFavTombstoned(itemOrKey, fallbackChain = activeChain) {
+    loadFavTombstonesFromLs();
+    const now = Date.now();
+    pruneFavTombstones(now);
+    const key = typeof itemOrKey === 'string'
+      ? normalizeFavOrderKey(itemOrKey)
+      : normalizeFavOrderKey(getFavOrderKey(itemOrKey, fallbackChain));
+    if (!key) return false;
+    const exp = Number(favTombstones.get(key)) || 0;
+    return exp > now;
+  }
+
+  function recordFavTombstone(itemOrKey, fallbackChain = activeChain) {
+    const key = typeof itemOrKey === 'string'
+      ? normalizeFavOrderKey(itemOrKey)
+      : normalizeFavOrderKey(getFavOrderKey(itemOrKey, fallbackChain));
+    if (!key) return '';
+    favTombstones.set(key, Date.now() + FAV_TOMBSTONE_TTL_MS);
+    persistFavTombstonesToLs();
+    return key;
+  }
+
+  function removeFavTombstone(itemOrKey, fallbackChain = activeChain) {
+    const key = typeof itemOrKey === 'string'
+      ? normalizeFavOrderKey(itemOrKey)
+      : normalizeFavOrderKey(getFavOrderKey(itemOrKey, fallbackChain));
+    if (!key) return;
+    if (favTombstones.delete(key)) persistFavTombstonesToLs();
+  }
+
+  function clearFavTombstones() {
+    favTombstones.clear();
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(FAV_TOMBSTONE_LS_KEY);
+    } catch {}
+  }
+
+  function filterNonTombstonedFav(items, fallbackChain = activeChain) {
+    if (!Array.isArray(items) || !items.length) return [];
+    loadFavTombstonesFromLs();
+    pruneFavTombstones(Date.now());
+    if (!favTombstones.size) return items;
+    return items.filter(it => !isFavTombstoned(it, fallbackChain));
   }
 
   const OWN_MUT_SEL = '[data-xxav-sb-dock],[data-xxav-sb-root],[data-xxav-sb],[data-xxav-frame],[data-xxyy-ave-trigger],[data-xxyy-ave-popover-host],[data-xxyy-ave-ui]';
@@ -818,6 +1136,7 @@
   const tokenMetaMap = new Map();
   const avePairToToken = new Map();
   const knownTrackedWallets = new Set();
+  const aveWalletRemarks = new Map();
   const feedEmptyMsg = new Map();
   const loadingFeeds = new Set();
   const RECENT_LS_MEMO_TTL_MS = 1500;
@@ -1047,11 +1366,27 @@
       warmCacheTs.set('all:' + fk, now);
     } else {
       const cid = cacheId(targetChain, fk);
+      const baseFk = feedBaseKey(fk);
       memCache.set(cid, sliced);
       warmCacheTs.set(cid, now);
-      if (targetChain !== 'all') {
+      if (targetChain === 'all' && baseFk === 'fav') {
+        for (const k of [...memCache.keys()]) {
+          if (k === 'all:' + fk || !k.endsWith(':' + fk)) continue;
+          const kChain = k.slice(0, k.length - (fk.length + 1));
+          const sub = filterItemsByAveChain(sliced, kChain);
+          if (sub.length) {
+            memCache.set(k, sub);
+            warmCacheTs.set(k, now);
+          } else {
+            memCache.delete(k);
+            warmCacheTs.delete(k);
+          }
+        }
+      } else if (targetChain !== 'all') {
         const allKey = 'all:' + fk;
-        const mergedAll = appendUniqueTokenItems(sliced, memCache.get(allKey) || [], cacheCapForFeed(fk)).items;
+        const mergedAll = (baseFk === 'track' || baseFk === 'twitter')
+          ? mergeStreamItems(memCache.get(allKey) || [], sliced, cacheCapForFeed(fk)).items
+          : appendUniqueTokenItems(sliced, memCache.get(allKey) || [], cacheCapForFeed(fk)).items;
         if (mergedAll.length) {
           memCache.set(allKey, mergedAll);
           warmCacheTs.set(allKey, now);
@@ -1062,7 +1397,7 @@
   }
 
   function clearCache(chain, fk) {
-    if (!isChainDependentFeed(fk)) {
+    if (!isChainDependentFeed(fk) || (normalizeAveChainKey(chain || 'all') === 'all' && feedBaseKey(fk) === 'fav')) {
       for (const k of [...memCache.keys()]) {
         if (k.endsWith(':' + fk)) {
           memCache.delete(k);
@@ -1092,10 +1427,24 @@
       ].join('|');
     }
     if (item.kind === 'track') {
+      const rawW = String(item.walletAddress || item.makerHref || item.maker || '').trim();
+      const normW = /^0x/i.test(rawW) ? rawW.toLowerCase() : rawW;
+      const txH = String(item.txHash || '').trim();
+      if (txH) {
+        const tokId = String(item.address || item.href || '').trim();
+        const normTok = /^0x/i.test(tokId) ? tokId.toLowerCase() : tokId;
+        return 'tr:tx:' + [
+          txH.toLowerCase(),
+          normW,
+          normalizeAveChainKey(item.chain || ''),
+          normTok
+        ].join('|');
+      }
+      const act = String(item.dir || item.side || '').trim().toLowerCase();
       return 'tr:' + [
-        item.txHash || item.time || item.ts || '',
-        item.makerHref || item.walletAddress || item.maker || '',
-        item.dir || item.side || '',
+        item.time || item.ts || '',
+        normW,
+        act,
         item.amount || '',
         item.symbol || '',
         item.href || ''
@@ -1212,7 +1561,176 @@
     return { items, appendedCount };
   }
 
+  function unwrapAveApiEnvelope(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+    const dt = Number(payload.data_type);
+    if (dt === 1 && typeof payload.data === 'string' && payload.data.trim()) {
+      try {
+        const parsed = JSON.parse(payload.data);
+        if (parsed && typeof parsed === 'object') return { ...payload, data: parsed };
+      } catch {}
+    } else if ((dt === 2 || dt === 3) && typeof payload.encode_data === 'string' && payload.encode_data.trim()) {
+      try {
+        if (typeof atob === 'function') {
+          const decoded = decodeURIComponent(atob(payload.encode_data).replace(/\+/g, ' '));
+          const parsed = JSON.parse(decoded);
+          if (parsed && typeof parsed === 'object') return { ...payload, data: parsed };
+        }
+      } catch {}
+    }
+    return payload;
+  }
+
+  function normalizeWalletAddrKey(addr) {
+    const s = String(addr || '').trim();
+    if (!s) return '';
+    return /^0x/i.test(s) ? s.toLowerCase() : s;
+  }
+
+  function rememberAveWalletRemark(chain, addr, remark) {
+    const cleanAddr = normalizeWalletAddrKey(addr);
+    const cleanRemark = compact(String(remark || ''));
+    if (!cleanAddr || !cleanRemark || isTruncatedAddr(cleanRemark)) return false;
+    const normChain = normalizeAveChainKey(chain || '');
+    let changed = false;
+    if (normChain && normChain !== 'all' && normChain !== 'auto') {
+      const ck = normChain + ':' + cleanAddr;
+      if (aveWalletRemarks.get(ck) !== cleanRemark) {
+        aveWalletRemarks.set(ck, cleanRemark);
+        changed = true;
+      }
+    }
+    const wk = '*:' + cleanAddr;
+    if (/^0x[0-9a-f]{40}$/i.test(cleanAddr) || !aveWalletRemarks.has(wk)) {
+      if (aveWalletRemarks.get(wk) !== cleanRemark) {
+        aveWalletRemarks.set(wk, cleanRemark);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function lookupAveWalletRemark(chain, addr) {
+    const cleanAddr = normalizeWalletAddrKey(addr);
+    if (!cleanAddr) return '';
+    const normChain = normalizeAveChainKey(chain || '');
+    if (normChain && normChain !== 'all' && normChain !== 'auto') {
+      const hit = aveWalletRemarks.get(normChain + ':' + cleanAddr);
+      if (hit) return hit;
+    }
+    return aveWalletRemarks.get('*:' + cleanAddr) || '';
+  }
+
+  function ingestAveWalletRemarks(payload, chainHint = '') {
+    const unwrapped = unwrapAveApiEnvelope(payload);
+    if (!unwrapped || typeof unwrapped !== 'object') return false;
+    let changed = false;
+    const remarksMap = (unwrapped.remarks && typeof unwrapped.remarks === 'object' && !Array.isArray(unwrapped.remarks))
+      ? unwrapped.remarks
+      : ((unwrapped.data?.remarks && typeof unwrapped.data.remarks === 'object' && !Array.isArray(unwrapped.data.remarks))
+        ? unwrapped.data.remarks
+        : null);
+    if (remarksMap) {
+      for (const [k, v] of Object.entries(remarksMap)) {
+        const val = (v && typeof v === 'object') ? (v.remark || v.alias || v.name || '') : v;
+        if (!val) continue;
+        const idx = k.indexOf(':');
+        if (idx > 0) {
+          const chPart = k.slice(0, idx);
+          const addrPart = k.slice(idx + 1);
+          if (rememberAveWalletRemark(chPart === 'evm' ? '' : chPart, addrPart, val)) changed = true;
+        } else if (rememberAveWalletRemark(chainHint, k, val)) {
+          changed = true;
+        }
+      }
+    }
+    const list = extractRecordsFromAvePayload(unwrapped);
+    for (const row of list) {
+      if (!row || typeof row !== 'object') continue;
+      const addr = String(
+        row.target_address || row.user_address || row.wallet_address || row.walletAddress
+        || row.maker_address || row.maker || row.address || ''
+      ).trim();
+      const rem = compact(row.address_remark || row.remark || row.maker_alias || row.wallet_alias || row.wallet_name || row.walletName || row.alias || row.label || '');
+      const ch = row.target_chain || row.user_chain || row.chain || chainHint || '';
+      if (addr && rem) {
+        if (rememberAveWalletRemark(ch, addr, rem)) changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function applyWalletRemarksToCaches() {
+    if (!aveWalletRemarks.size) return false;
+    let anyChanged = false;
+    const updatedKeys = [];
+    for (const [k, list] of memCache.entries()) {
+      if (!Array.isArray(list) || !list.length) continue;
+      if (k.endsWith(':track')) {
+        let listChanged = false;
+        const next = list.map(it => {
+          if (!it || typeof it !== 'object' || !it.walletAddress) return it;
+          const rem = lookupAveWalletRemark(it.chain, it.walletAddress);
+          if (!rem) return it;
+          const cur = compact(it.maker || '');
+          if (!cur || cur === 'Wallet' || cur === 'Trader' || isTruncatedAddr(cur) || cur === shortAddr(it.walletAddress)) {
+            if (cur !== rem) {
+              listChanged = true;
+              return { ...it, maker: rem };
+            }
+          }
+          return it;
+        });
+        if (listChanged) {
+          memCache.set(k, next);
+          updatedKeys.push(k);
+          anyChanged = true;
+        }
+      } else if (k.endsWith(':monitor')) {
+        let listChanged = false;
+        const next = list.map(it => {
+          if (!it || typeof it !== 'object' || !Array.isArray(it.wallets) || !it.wallets.length) return it;
+          let wChanged = false;
+          const nextW = it.wallets.map(w => {
+            if (!w || typeof w !== 'object' || !w.address) return w;
+            const rem = lookupAveWalletRemark(it.chain, w.address);
+            if (!rem) return w;
+            const cur = compact(w.remark || '');
+            if (!cur || isTruncatedAddr(cur) || cur === shortAddr(w.address)) {
+              if (cur !== rem) {
+                wChanged = true;
+                return { ...w, remark: rem };
+              }
+            }
+            return w;
+          });
+          if (wChanged) {
+            listChanged = true;
+            return { ...it, wallets: nextW };
+          }
+          return it;
+        });
+        if (listChanged) {
+          memCache.set(k, next);
+          updatedKeys.push(k);
+          anyChanged = true;
+        }
+      }
+    }
+    if (anyChanged) {
+      persistMemCache(false);
+      for (const k of updatedKeys) {
+        const idx = k.indexOf(':');
+        const ch = idx > 0 ? k.slice(0, idx) : 'all';
+        const fk = idx > 0 ? k.slice(idx + 1) : k;
+        syncViewsForScope(fk, ch, memCache.get(k));
+      }
+    }
+    return anyChanged;
+  }
+
   function extractRecordsFromAvePayload(payload) {
+    payload = unwrapAveApiEnvelope(payload);
     if (!payload) return [];
     if (Array.isArray(payload)) return payload;
     if (typeof payload !== 'object') return [];
@@ -1749,6 +2267,7 @@
 
     const mcNumRaw = Number(
       raw.market_cap ?? raw.mkt_cap ?? raw.mc ?? raw.mc_cur ?? raw.mcap ?? raw.market_cap_usd ?? raw.marketCapUsd
+      ?? raw.target_mcap ?? raw.target_mc
       ?? raw.fdv ?? raw.usd_market_cap ?? raw.marketCap
       ?? raw.m_market_cap ?? raw.t_market_cap
       ?? mi.market_cap ?? mi.mkt_cap ?? mi.mc ?? 0
@@ -1812,7 +2331,7 @@
 
     const createTs = parseAveTimestampMs(
       raw.created_at ?? raw.token_created_at ?? raw.create_time ?? raw.creation_timestamp ?? raw.publish_time
-      ?? raw.timestamp ?? raw.createdAt ?? tokObj?.created_at ?? 0
+      ?? raw.publish_at ?? raw.signal_time ?? raw.timestamp ?? raw.createdAt ?? tokObj?.created_at ?? 0
     );
     const age = createTs ? formatAgeFromTimestamp(createTs) : '';
 
@@ -1905,15 +2424,23 @@
       const wallets = [];
       for (const ws of rawWallets.slice(0, 6)) {
         if (!ws || typeof ws !== 'object') continue;
-        const wAddr = String(ws.wallet_address || ws.walletAddress || ws.address || ws.wallet || '').trim();
-        const remark = compact(ws.remark || ws.wallet_alias || ws.alias || ws.name || ws.label || '') || shortAddr(wAddr);
-        const wAvatar = unwrapImgUrl(ws.avatar || ws.avatar_url || ws.wallet_logo || '', baseOrigin)?.src || '';
+        const wAddr = String(ws.wallet_address || ws.walletAddress || ws.maker_address || ws.address || ws.wallet || '').trim();
+        const rawRemark = compact(ws.address_remark || ws.remark || ws.maker_alias || ws.wallet_alias || ws.alias || ws.name || ws.label || '');
+        if (wAddr && rawRemark) rememberAveWalletRemark(tok.chain, wAddr, rawRemark);
+        const remark = rawRemark || lookupAveWalletRemark(tok.chain, wAddr) || shortAddr(wAddr);
+        const wAvatar = unwrapImgUrl(ws.avatar || ws.avatar_url || ws.wallet_logo || ws.maker_logo || '', baseOrigin)?.src || '';
         const wAmtRaw = ws.amount_usd ?? ws.usd_amount ?? ws.quote_token_volume ?? ws.amount ?? '';
         const wAmtNum = Number(wAmtRaw);
         const wAmt = (typeof wAmtRaw === 'number' || (typeof wAmtRaw === 'string' && wAmtRaw.trim() !== '' && Number.isFinite(wAmtNum)))
           ? wAmtNum
           : wAmtRaw;
-        const wAction = resolveTrackActionKey(ws.action || ws.action_type || ws.side || ws.type || '') === 'sell' ? 'Sell' : 'Buy';
+        const wActKey = resolveAveRecordAction(ws).actKey || resolveTrackActionKey(ws.action || ws.action_type || ws.side || ws.type || '');
+        const wAction = wActKey === 'sell' ? 'Sell'
+          : wActKey === 'transfer_in' ? 'In'
+          : wActKey === 'transfer_out' ? 'Out'
+          : wActKey === 'transfer' ? 'Transfer'
+          : wActKey === 'buy' ? 'Buy'
+          : '';
         const wTs = parseAveTimestampMs(ws.timestamp || ws.action_time || ws.tx_time || ws.created_at || 0);
         wallets.push({
           address: wAddr,
@@ -1948,29 +2475,91 @@
     const seen = new Set();
     for (const raw of arr) {
       if (!raw || typeof raw !== 'object') continue;
-      const wAddr = String(raw.wallet_address || raw.walletAddress || raw.maker || raw.user_address || raw.from_address || raw.address || '').trim();
+      const { actKey, sideText: resolvedSideText } = resolveAveRecordAction(raw);
+      const side = actKey === 'transfer_in' || actKey === 'transfer_out' ? 'transfer' : actKey;
+
+      const hasSwapLegs = Boolean(
+        (raw.from_address && raw.to_address)
+        || raw.from_symbol || raw.to_symbol
+      );
+      const wAddr = String(
+        raw.maker_address || raw.wallet_address || raw.walletAddress || raw.maker
+        || raw.user_address || (!hasSwapLegs ? raw.from_address : '') || raw.address || ''
+      ).trim();
       if (wAddr) knownTrackedWallets.add(/^0x/i.test(wAddr) ? wAddr.toLowerCase() : wAddr);
-      const tok = normalizeAveTokenRecord(raw, chainHint, baseOrigin);
+
+      let tokSrc = raw;
+      const hasExplicitTok = Boolean(
+        raw.token_address || raw.tokenAddress || raw.address || (typeof raw.token === 'string' && raw.token)
+        || raw.contract || raw.ca || raw.base_address || raw.baseAddress || raw.mint
+        || raw.target_token || raw.href || raw.url || raw.token_info || raw.base_token || raw.tokenInfo
+      );
+      if (!hasExplicitTok && hasSwapLegs) {
+        const isBuySwap = actKey === 'buy';
+        const isSellSwap = actKey === 'sell';
+        const tokAddr = isSellSwap ? (raw.from_address || raw.to_address) : (isBuySwap ? (raw.to_address || raw.from_address) : (raw.to_address || raw.from_address));
+        const tokSym = isSellSwap ? (raw.from_symbol || raw.to_symbol) : (isBuySwap ? (raw.to_symbol || raw.from_symbol) : (raw.to_symbol || raw.from_symbol));
+        const tokLogo = isSellSwap ? (raw.from_logo || raw.to_logo) : (isBuySwap ? (raw.to_logo || raw.from_logo) : (raw.to_logo || raw.from_logo));
+        const tokPrice = isSellSwap ? raw.from_price_usd : (isBuySwap ? raw.to_price_usd : undefined);
+        if (tokAddr) {
+          tokSrc = {
+            ...raw,
+            token_address: tokAddr,
+            symbol: tokSym || raw.symbol || '',
+            logo_url: tokLogo || raw.logo_url || '',
+            ...(tokPrice != null ? { current_price_usd: tokPrice } : {})
+          };
+        }
+      }
+
+      const tok = normalizeAveTokenRecord(tokSrc, chainHint, baseOrigin);
       if (!tok?.address && !tok?.href) continue;
       const itemChain = tok?.chain || normalizeAveChainKey(raw.chain || raw.chain_name || raw.chainId || chainHint) || 'solana';
       const unit = unitForAveChain(itemChain) || 'SOL';
 
-      const remark = compact(raw.address_remark || raw.remark || raw.wallet_name || raw.walletName || raw.alias || raw.label || '') || shortAddr(wAddr) || 'Wallet';
-      const wAvatar = unwrapImgUrl(raw.wallet_avatar || raw.user_avatar || raw.avatar || '', baseOrigin)?.src || '';
+      const inlineRemark = compact(raw.address_remark || raw.maker_alias || raw.wallet_alias || raw.remark || raw.wallet_name || raw.walletName || raw.alias || raw.label || '');
+      if (wAddr && inlineRemark) rememberAveWalletRemark(itemChain, wAddr, inlineRemark);
+      const remark = inlineRemark || lookupAveWalletRemark(itemChain, wAddr) || shortAddr(wAddr) || 'Wallet';
+      const wAvatar = unwrapImgUrl(raw.wallet_avatar || raw.user_avatar || raw.wallet_logo || raw.maker_logo || raw.avatar || '', baseOrigin)?.src || '';
 
-      let actKey = resolveTrackActionKey(raw.side || raw.direction || raw.dir || raw.action || raw.tx_type || raw.trade_type || raw.type || '');
-      if (!actKey && typeof raw.is_buy === 'boolean') actKey = raw.is_buy ? 'buy' : 'sell';
-      if (!actKey) actKey = 'buy';
-      const side = actKey === 'transfer_in' || actKey === 'transfer_out' ? 'transfer' : actKey;
+      let swapNativeAmt = NaN;
+      let swapNativeSym = '';
+      let swapUsdAmt = NaN;
+      if (hasSwapLegs) {
+        if (actKey === 'buy' && raw.from_amount != null) {
+          const n = Number(raw.from_amount);
+          if (Number.isFinite(n) && n > 0) {
+            swapNativeSym = String(raw.from_symbol || '').trim().toUpperCase();
+            const allowed = acceptedUnitsForAveChain(itemChain);
+            if (!allowed || !swapNativeSym || allowed.has(swapNativeSym)) {
+              swapNativeAmt = n;
+            }
+            const pUsd = Number(raw.from_price_usd);
+            if (Number.isFinite(pUsd) && pUsd > 0) swapUsdAmt = n * pUsd;
+          }
+        } else if (actKey === 'sell' && raw.to_amount != null) {
+          const n = Number(raw.to_amount);
+          if (Number.isFinite(n) && n > 0) {
+            swapNativeSym = String(raw.to_symbol || '').trim().toUpperCase();
+            const allowed = acceptedUnitsForAveChain(itemChain);
+            if (!allowed || !swapNativeSym || allowed.has(swapNativeSym)) {
+              swapNativeAmt = n;
+            }
+            const pUsd = Number(raw.to_price_usd);
+            if (Number.isFinite(pUsd) && pUsd > 0) swapUsdAmt = n * pUsd;
+          }
+        }
+      }
 
-      const rawNative = Number(raw.native_amount ?? raw.amount_native ?? raw.sol_amount ?? raw.eth_amount ?? raw.bnb_amount);
-      const rawUsd = Number(raw.amount_usd ?? raw.usd_amount ?? raw.value_usd ?? raw.volume_usd);
+      const rawNative = Number(raw.native_amount ?? raw.amount_native ?? raw.sol_amount ?? raw.eth_amount ?? raw.bnb_amount ?? swapNativeAmt);
+      const rawUsd = Number(raw.amount_usd ?? raw.usd_amount ?? raw.value_usd ?? raw.volume_usd ?? swapUsdAmt);
       let amount = '';
       let nativeAmount = null;
+      const effectiveUnit = swapNativeSym || unit;
       if (Number.isFinite(rawNative) && rawNative > 0) {
         nativeAmount = rawNative;
         const fmt = rawNative >= 100 ? rawNative.toFixed(1) : rawNative >= 1 ? rawNative.toFixed(2) : rawNative.toPrecision(3);
-        amount = fmt.replace(/\.0+$/, '') + ' ' + unit;
+        amount = fmt.replace(/\.0+$/, '') + ' ' + effectiveUnit;
       } else if (Number.isFinite(rawUsd) && rawUsd > 0) {
         amount = formatCompactUsd(rawUsd);
       } else if (raw.amount !== undefined && raw.amount !== null && String(raw.amount).trim()) {
@@ -1988,12 +2577,21 @@
         ? ((pnlNum < 0 ? '-' : '+') + formatCompactUsd(Math.abs(pnlNum)))
         : (typeof raw.pnl === 'string' ? compact(raw.pnl) : '');
 
+      const sideText = resolvedSideText || (
+        actKey === 'sell' ? '卖出'
+          : actKey === 'transfer_in' ? '转入'
+          : actKey === 'transfer_out' ? '转出'
+          : actKey === 'transfer' ? '转账'
+          : actKey === 'buy' ? '买入'
+          : (compact(String(raw.sideText || raw.side || raw.action || raw.type || '')) || '—')
+      );
+
       const card = {
         kind: 'track',
         side,
         dir: actKey,
         down: side === 'sell',
-        sideText: actKey === 'sell' ? '卖出' : actKey === 'transfer_in' ? '转入' : actKey === 'transfer_out' ? '转出' : '买入',
+        sideText,
         chain: itemChain,
         address: tok?.address || '',
         symbol: tok?.symbol || 'TOKEN',
@@ -2010,7 +2608,7 @@
         makerHref: wAddr ? `/follow/addr?address=${encodeURIComponent(wAddr)}&chain=${encodeURIComponent(itemChain)}` : '',
         amount,
         nativeAmount,
-        nativeUnit: unit,
+        nativeUnit: effectiveUnit,
         pnl,
         pnlDown: pnl.startsWith('-'),
         txHash: String(raw.tx_hash || raw.hash || raw.txHash || ''),
@@ -2064,12 +2662,18 @@
         group.age = r.age || group.age;
       }
       if (group.wallets.length < 6) {
+        const wAct = r.dir || r.side || '';
         group.wallets.push({
           address: r.walletAddress || '',
-          remark: r.maker || shortAddr(r.walletAddress),
+          remark: r.maker || lookupAveWalletRemark(r.chain, r.walletAddress) || shortAddr(r.walletAddress),
           avatar: r.walletAvatar || '',
           href: r.makerHref || '',
-          action: r.side === 'sell' ? 'Sell' : 'Buy',
+          action: wAct === 'sell' ? 'Sell'
+            : wAct === 'transfer_in' ? 'In'
+            : wAct === 'transfer_out' ? 'Out'
+            : wAct === 'transfer' ? 'Transfer'
+            : wAct === 'buy' ? 'Buy'
+            : '',
           inflow: r.amount && r.amount !== '—' ? r.amount : '',
           ts: r.ts || 0,
           age: r.age || ''
@@ -2217,7 +2821,9 @@
       if (single && !isExcludedTokenDomEl(single) && isNodeVisible(single)) h1 = single;
     }
     let title = leafTxt(h1);
-    if (title && title.length > 24) title = title.split(/\s+/)[0];
+    if (title && title.length > 64) {
+      title = title.replace(/\s+\$[\d.,]+.*$/i, '').trim().slice(0, 64).trim();
+    }
     if (!title && typeof doc.title === 'string') {
       const m = doc.title.match(/^([A-Za-z0-9$._-]{1,20})\b/);
       if (m && !/^ave/i.test(m[1])) title = m[1];
@@ -2589,7 +3195,13 @@
       const mcM = rowTxt.match(/(?:\bMC|Mkt\s*Cap|Market\s*Cap|市值)\s*[:：]?\s*(\$\s*\d[\d,]*(?:\.\d+)?\s*[KMBT]?)/i)
         || rowTxt.match(/\$\s*\d[\d,]*(?:\.\d+)?\s*[KMBT](?![a-zA-Z])/i)
         || rowTxt.match(/\$\s*[1-9]\d{2,}(?:,\d{3})*(?:\.\d+)?/);
-      const rawSym = compact(a.textContent || '').split(/\s+/)[0] || shortAddr(parsed.address);
+      const symSubEl = a.querySelector?.('[class*="symbol"], [class*="tok-name"], [class*="token-name"]');
+      const symTitleAttr = compact(symSubEl?.getAttribute?.('title') || a.getAttribute?.('title') || '');
+      const symVisible = compact((symSubEl && leafTxt(symSubEl)) || a.textContent || '');
+      const rawSymText = (symTitleAttr && !/^https?:\/\//i.test(symTitleAttr) && (!symVisible || /(\.\.\.|…)$/.test(symVisible)))
+        ? symTitleAttr
+        : symVisible;
+      const rawSym = rawSymText.replace(/\s+[+-]?\d+(?:\.\d+)?%.*$/, '').replace(/\s+\$\d[\d.,]*[KMBT]?.*$/i, '').trim() || shortAddr(parsed.address);
       const img = row.querySelector?.('img');
       const avatar = img ? sanitizeHttpUrl(img.getAttribute?.('src') || img.src || '') : '';
       const now = Date.now();
@@ -2661,13 +3273,13 @@
       const c1 = cells[1];
       const c0 = cells[0];
       const typeCell = (c1 && resolveTrackActionKey(compact(c1.textContent || ''))) ? c1
-        : (c1 && /--(?:rise|fall)-one/i.test(String(c1.className || '') + ' ' + String(c1.innerHTML || '')) ? c1 : c0);
+        : (c1 && /(?:--rise-one|--fall-one|--up-color|--down-color|text-rise|text-fall)/i.test(String(c1.className || '') + ' ' + String(c1.innerHTML || '')) ? c1 : c0);
       const typeText = compact(typeCell?.textContent || '');
       let actKey = resolveTrackActionKey(typeText);
       if (!actKey) {
         const clsType = String(typeCell?.className || '') + ' ' + String(typeCell?.innerHTML || '');
-        if (/--rise-one/i.test(clsType)) actKey = 'buy';
-        else if (/--fall-one/i.test(clsType)) actKey = 'sell';
+        if (/(?:--rise-one|text-rise|--up-color|\bis-buy\b)/i.test(clsType)) actKey = 'buy';
+        else if (/(?:--fall-one|text-fall|--down-color|\bis-sell\b)/i.test(clsType)) actKey = 'sell';
       }
       if (!actKey) continue;
       const side = actKey === 'transfer_in' || actKey === 'transfer_out' ? 'transfer' : actKey;
@@ -2682,19 +3294,33 @@
         || cells[4]?.querySelector?.('span.remark-com-address, a[href*="/follow/"], a[href*="/address/"]')
         || cells[5]
         || cells[4];
-      const maker = compact(makerEl?.textContent || '') || 'Trader';
-      const wAddr = extractWalletAddr(makerEl?.getAttribute?.('data-address') || makerEl?.getAttribute?.('title') || makerEl?.getAttribute?.('href') || maker);
+      const makerRawText = compact(makerEl?.textContent || '');
+      const wAddr = extractWalletAddr(makerEl?.getAttribute?.('data-address') || makerEl?.getAttribute?.('title') || makerEl?.getAttribute?.('href') || makerRawText);
+      const maker = makerRawText || lookupAveWalletRemark(parsedTok.chain || chainHint, wAddr) || 'Trader';
+      const tokTitleAttr = compact(tokAnchor?.getAttribute?.('title') || '');
+      const tokVisText = compact(tokAnchor?.textContent || '');
+      const tokDomSym = (tokTitleAttr && !/^https?:\/\//i.test(tokTitleAttr) && (!tokVisText || /(\.\.\.|…)$/.test(tokVisText)))
+        ? tokTitleAttr
+        : tokVisText;
       const amtText = compact(cells[4]?.textContent || cells[3]?.textContent || cells[2]?.textContent || '') || '—';
       const ageText = compact(cells[0]?.textContent || cells[cells.length - 1]?.textContent || '');
+      const domSideText = typeText || (
+        actKey === 'sell' ? '卖出'
+          : actKey === 'transfer_in' ? '转入'
+          : actKey === 'transfer_out' ? '转出'
+          : actKey === 'transfer' ? '转账'
+          : actKey === 'buy' ? '买入'
+          : '—'
+      );
       out.push({
         kind: 'track',
         side,
         dir: actKey,
         down: side === 'sell',
-        sideText: typeText || (side === 'sell' ? '卖出' : '买入'),
+        sideText: domSideText,
         chain: parsedTok.chain || normalizeAveChainKey(chainHint) || 'solana',
         address: parsedTok.address,
-        symbol: (tokAnchor && compact(tokAnchor.textContent || '')) || readCurrentTokenDomMeta(doc, parsedTok.address).title || shortAddr(parsedTok.address),
+        symbol: tokDomSym || readCurrentTokenDomMeta(doc, parsedTok.address).title || shortAddr(parsedTok.address),
         href: parsedTok.href,
         avatar: '',
         mc: '',
@@ -2832,6 +3458,7 @@
   function buildAveApiHeaders() {
     const headers = {
       'Ave-Platform': 'web',
+      'Ave-Storage': 'unified',
       'lang': isZh() ? 'cn' : 'en'
     };
     try {
@@ -2862,7 +3489,9 @@
   function buildAveApiEndpoints(baseFeed, colChain = 'solana', page = 1) {
     const p = Math.max(1, Number(page) || 1);
     const normChain = normalizeAveChainKey(colChain || '') || '';
-    const chainParam = (normChain && normChain !== 'all' && normChain !== 'auto') ? normChain : '';
+    const chainParam = (normChain && normChain !== 'all' && normChain !== 'auto')
+      ? (normChain === 'hyperliquid' ? 'hyperevm' : normChain)
+      : '';
     const chainQuery = chainParam ? `&chain=${encodeURIComponent(chainParam)}` : '';
     if (baseFeed === 'trending') {
       return [
@@ -2872,19 +3501,19 @@
     }
     if (baseFeed === 'monitor') {
       return [
-        `/v2api/signals/v2/timeline?pageNO=${p}&pageSize=40`,
-        `/v2api/signals/v2/public/multi_chain/list?pageNO=${p}&pageSize=40`
+        `/v2api/signals/v2/timeline?pageNO=${p}&pageSize=40${chainQuery}`,
+        `/v2api/signals/v2/public/multi_chain/list?pageNO=${p}&pageSize=40${chainQuery}`
       ];
     }
     if (baseFeed === 'track') {
       return [
-        `/v2api/fav_users/v1/user/historyMonitorv2?pageNO=${p}&pageSize=40`,
-        `/v2api/uniform_monitor/v1/wallets/favorite?pageNO=${p}&pageSize=40`
+        `/v2api/fav_users/v1/user/historyMonitorv2?pageNO=${p}&pageSize=40${chainQuery}`,
+        `/v2api/uniform_monitor/v1/wallets/favorite?pageNO=${p}&pageSize=40${chainQuery}`
       ];
     }
     if (baseFeed === 'fav') {
       return [
-        `/v2api/uniform_monitor/v1/tokens/favorite?pageNO=${p}&pageSize=40`
+        `/v2api/uniform_monitor/v1/tokens/favorite?group_id=-1&pageNO=${p}&pageSize=40`
       ];
     }
     if (baseFeed === 'twitter') {
@@ -2940,18 +3569,27 @@
       return parsed.length;
     }
     if (baseFeed === 'track') {
+      if (ingestAveWalletRemarks(body, hintChain)) applyWalletRemarksToCaches();
       const parsed = parseAveTrackPayload(body, hintChain);
       if (!parsed.length) return 0;
       recordTrackedWalletsFromItems(parsed);
-      const sk = scopeIdFor('all', 'track');
+      const normCol = normalizeAveChainKey(colChain || '') || 'all';
+      const targetScope = (normCol && normCol !== 'all' && normCol !== 'auto') ? normCol : 'all';
+      const sk = scopeIdFor(targetScope, 'track');
       loadingFeeds.delete(sk);
+      loadingFeeds.delete(scopeIdFor('all', 'track'));
       feedEmptyMsg.delete(sk);
-      const prev = getCache('all', 'track') || [];
-      const merged = mergeStreamItems(prev, parsed, cacheCapForFeed('track'), isAppendPage ? { appendOlder: true } : {});
-      saveCache('all', 'track', merged.items);
-      syncViewsForScope('track', 'all', merged.items, '', merged.newKeys);
+      feedEmptyMsg.delete(scopeIdFor('all', 'track'));
+      const prevRaw = getCache(targetScope, 'track') || (targetScope !== 'all' ? filterItemsByAveChain(getCache('all', 'track') || [], targetScope) : []);
+      const prev = isAppendPage ? prevRaw : prevRaw.filter(it => Boolean(it && (it.txHash || it.ts)));
+      const merged = mergeStreamItems(prev, parsed, cacheCapForFeed('track'), {
+        ...(isAppendPage ? { appendOlder: true } : {}),
+        ...(targetScope !== 'all' ? { chain: targetScope } : {})
+      });
+      saveCache(targetScope, 'track', merged.items);
+      syncViewsForScope('track', targetScope, merged.items, '', merged.newKeys);
       if (!getCache('all', 'monitor')?.length) {
-        const agg = aggregateAveMonitorTokens(merged.items);
+        const agg = aggregateAveMonitorTokens(getCache('all', 'track') || merged.items);
         if (agg.length) {
           const monSk = scopeIdFor('all', 'monitor');
           loadingFeeds.delete(monSk);
@@ -2966,11 +3604,13 @@
       return parsed.length;
     }
     if (baseFeed === 'fav') {
-      const parsed = parseAveTokenPayload(body, hintChain);
-      if (!parsed.length) return 0;
+      const rawParsed = parseAveTokenPayload(body, hintChain);
+      if (!rawParsed.length) return 0;
+      const parsed = filterNonTombstonedFav(rawParsed, hintChain);
       const sk = scopeIdFor('all', 'fav');
       loadingFeeds.delete(sk);
       feedEmptyMsg.delete(sk);
+      if (!parsed.length) return 0;
       const nextList = isAppendPage
         ? appendUniqueTokenItems(getCache('all', 'fav') || [], parsed, cacheCapForFeed('fav')).items
         : parsed;
@@ -3446,7 +4086,7 @@
             if (!res || !res.ok || res.status !== 200) continue;
             const body = await res.json();
             if (isAveApiErrorEnvelope(body)) continue;
-            if (Number(body.status) === 0 || (typeof body.msg === 'string' && /fail/i.test(body.msg))) continue;
+            if ((Number(body.status) === 0 && !/^success$/i.test(String(body.msg || ''))) || (typeof body.msg === 'string' && /fail/i.test(body.msg))) continue;
             const t = body?.data?.token;
             if (!t || typeof t !== 'object') continue;
             const pairs = Array.isArray(body.data.pairs) ? body.data.pairs : [];
@@ -4125,39 +4765,70 @@
   }
 
   function getColDisplayCache(col, colChain, fk) {
-    const direct = getCache(colChain, fk);
-    if (direct && direct.length) return direct;
     const base = feedBaseKey(fk);
-    if (cleanColChainFilter(col?.chainFilter) === 'auto' && colChain !== 'all'
-      && (base === 'monitor' || base === 'track' || base === 'fav' || base === 'recent')) {
+    const isMultiChainFeed = base === 'monitor' || base === 'track' || base === 'fav' || base === 'recent';
+    const direct = getCache(colChain, fk);
+    if (direct && direct.length) {
+      return (isChainDependentFeed(fk) && colChain !== 'all')
+        ? filterItemsByAveChain(direct, colChain)
+        : direct;
+    }
+    if (colChain !== 'all' && isMultiChainFeed) {
       const multi = getCache('all', fk);
-      if (multi && multi.length) return multi;
+      if (multi && multi.length) {
+        const filtered = filterItemsByAveChain(multi, colChain);
+        if (filtered.length) {
+          const cid = cacheId(colChain, fk);
+          memCache.set(cid, filtered);
+          const allFresh = warmCacheTs.get('all:' + fk) || Date.now();
+          if (!warmCacheTs.has(cid)) warmCacheTs.set(cid, allFresh);
+          return filtered;
+        }
+        if (cleanColChainFilter(col?.chainFilter) === 'auto') return multi;
+      }
     }
     return null;
   }
 
   const scopeIdFor = (chain, fk) => (isChainDependentFeed(fk) ? (chain || 'solana') : 'all') + ':' + fk;
 
-  function makeAvatarBox(cls, url, fallbackText) {
+  const LEADING_EMOJI_RE = /^\s*(?:[#*0-9]\ufe0f?\u20e3|\p{Regional_Indicator}{2}|[\p{Extended_Pictographic}\p{Emoji_Presentation}](?:[\u200d\ufe0f\u{1f3fb}-\u{1f3ff}\p{Extended_Pictographic}\p{Emoji_Presentation}])*)+/u;
+
+  function pickAvatarFallbackChar(raw) {
+    const s = compact(String(raw ?? ''));
+    if (!s) return '·';
+    const hadLeadingEmoji = LEADING_EMOJI_RE.test(s);
+    const rest = hadLeadingEmoji ? s.replace(LEADING_EMOJI_RE, '').trim() : s;
+    if (!rest) return '·';
+    const ch = Array.from(rest)[0] || '·';
+    return (hadLeadingEmoji && /^[a-z]$/.test(ch)) ? ch.toUpperCase() : ch;
+  }
+
+  function makeAvatarBox(cls, url, fallbackText, failedUrl = '') {
     const box = document.createElement('span');
     box.className = cls;
     const cleanUrl = sanitizeHttpUrl(url || '');
-    if (cleanUrl) {
+    const fallbackGlyph = pickAvatarFallbackChar(fallbackText);
+    if (cleanUrl && cleanUrl !== failedUrl) {
       const img = document.createElement('img');
       img.src = cleanUrl;
       img.alt = '';
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
       img.onerror = () => {
+        if (box.dataset) box.dataset.failedUrl = cleanUrl;
         img.remove();
         const i = document.createElement('i');
-        i.textContent = Array.from(fallbackText || '·')[0];
+        i.textContent = fallbackGlyph;
         box.append(i);
       };
       box.append(img);
     } else {
+      if (cleanUrl && cleanUrl === failedUrl && box.dataset) {
+        box.dataset.failedUrl = cleanUrl;
+      }
       const i = document.createElement('i');
-      i.textContent = Array.from(fallbackText || '·')[0];
+      i.textContent = fallbackGlyph;
       box.append(i);
     }
     return box;
@@ -4268,12 +4939,12 @@
   function syncTokenAvatarBox(avBox, item) {
     if (!avBox || !item) return avBox;
     const safeUrl = sanitizeHttpUrl(item.avatar || '');
-    const fallbackChar = Array.from(item.title || '·')[0] || '·';
+    const fallbackChar = pickAvatarFallbackChar(item.title || item.symbol);
     const nextAvKey = safeUrl + '|' + fallbackChar;
     let inner = avBox.querySelector?.('.xxav-sb-tok-av-inner');
     if (!inner || avBox.dataset?.avKey !== nextAvKey) {
       if (avBox.dataset) avBox.dataset.avKey = nextAvKey;
-      const freshInner = makeAvatarBox('xxav-sb-tok-av-inner', safeUrl, item.title);
+      const freshInner = makeAvatarBox('xxav-sb-tok-av-inner', safeUrl, item.title, inner?.dataset?.failedUrl || '');
       if (inner) {
         avBox.insertBefore(freshInner, inner);
         inner.remove();
@@ -4547,9 +5218,289 @@
     }
   }
 
-  function buildTokenLinkNode(item, zh, newTab, curPath, period = '24h') {
+  function makeFavActionSvg(act) {
+    if (act === 'pin') {
+      const svg = makeSvgEl('svg', {
+        viewBox: '0 0 12 12',
+        width: '12',
+        height: '12',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        'aria-hidden': 'true'
+      });
+      for (const d of ['M2.5 2.2h7', 'M6 4.2v5.8', 'M3.5 6.7 6 4.2l2.5 2.5']) {
+        svg.append(makeSvgEl('path', { d }));
+      }
+      return svg;
+    }
+    const svg = makeSvgEl('svg', {
+      viewBox: '0 0 12 12',
+      width: '12',
+      height: '12',
+      fill: 'currentColor',
+      'aria-hidden': 'true'
+    });
+    svg.append(makeSvgEl('path', {
+      d: 'M6 1.5l1.38 2.8 3.09.45-2.24 2.18.53 3.08L6 8.56 3.24 10.01l.53-3.08L1.53 4.75l3.09-.45L6 1.5z'
+    }));
+    return svg;
+  }
+
+  function syncFavActionsNode(row, item, zh, isFav, isAtTop = false, colId = '') {
+    if (!row) return;
+    if (item) row._xxItem = item;
+    if (colId) row._xxFavColId = colId;
+    const existing = row.querySelector?.('[data-fav-actions]');
+    if (!isFav) {
+      if (existing) existing.remove();
+      return;
+    }
+    let wrap = existing;
+    if (!wrap) {
+      wrap = document.createElement('span');
+      wrap.className = 'xxav-sb-fav-acts';
+      wrap.dataset.favActions = 'true';
+      wrap.setAttribute('data-fav-actions', 'true');
+
+      const mkBtn = act => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = act === 'pin' ? 'xxav-sb-fav-act xxav-sb-fav-pin' : 'xxav-sb-fav-act xxav-sb-fav-unfav';
+        b.dataset.favAct = act;
+        b.setAttribute('data-fav-act', act);
+        b.append(makeFavActionSvg(act));
+        b.addEventListener('pointerdown', e => {
+          e?.stopPropagation?.();
+        });
+        b.addEventListener('click', e => {
+          e?.preventDefault?.();
+          e?.stopPropagation?.();
+          e?.stopImmediatePropagation?.();
+          const targetItem = row._xxItem || item;
+          const targetColId = row._xxFavColId || colId;
+          if (!targetItem) return;
+          if (act === 'pin') pinFavItemToTop(targetItem, targetColId);
+          else if (act === 'unfav') unfavoriteFavItem(targetItem, targetColId);
+        });
+        return b;
+      };
+      wrap.append(mkBtn('pin'), mkBtn('unfav'));
+      row.append(wrap);
+    }
+    const pinBtn = wrap.querySelector?.('[data-fav-act="pin"]');
+    if (pinBtn) {
+      const pinTitle = isAtTop ? (zh ? '已置顶' : 'At top') : (zh ? '置顶' : 'Pin to top');
+      pinBtn.dataset.pinnedTop = String(Boolean(isAtTop));
+      pinBtn.setAttribute('data-pinned-top', String(Boolean(isAtTop)));
+      pinBtn.title = pinTitle;
+      pinBtn.setAttribute('aria-label', pinTitle);
+    }
+    const unfavBtn = wrap.querySelector?.('[data-fav-act="unfav"]');
+    if (unfavBtn) {
+      const unfavTitle = zh ? '取消收藏' : 'Unfavorite';
+      unfavBtn.title = unfavTitle;
+      unfavBtn.setAttribute('aria-label', unfavTitle);
+    }
+  }
+
+  function pinFavItemToTop(item, colId = '') {
+    if (!item || typeof item !== 'object') return [];
+    const allCols = getCols();
+    const targetCol = (colId && allCols.find(c => c.id === colId))
+      || allCols.find(c => !c.collapsed && c.active === 'fav')
+      || allCols.find(c => c.active === 'fav')
+      || null;
+    const fallbackChain = targetCol ? resolveColEffectiveChain(targetCol) : activeChain;
+    const rawCache = (targetCol ? getColDisplayCache(targetCol, fallbackChain, 'fav') : null)
+      || getCache('all', 'fav')
+      || [];
+    let visibleItems = rawCache;
+    if (targetCol) {
+      const tokSort = normalizeTokSortSpec(targetCol.tokSort);
+      visibleItems = sortTokenItems(rawCache, tokSort);
+      if (tokSort.dir === 'none' && cleanFavOrderList(currentOpts.favOrder).length) {
+        visibleItems = applyFavManualOrder(visibleItems, currentOpts.favOrder, fallbackChain);
+      }
+    }
+    const nextOrder = buildPinnedTopFavOrder(currentOpts.favOrder || [], visibleItems, item, fallbackChain);
+    currentOpts = { ...currentOpts, favOrder: nextOrder };
+    if (targetCol && normalizeTokSortSpec(targetCol.tokSort).dir !== 'none') {
+      mutateCol(targetCol.id, c => {
+        const prev = normalizeTokSortSpec(c.tokSort);
+        c.tokSort = { period: prev.period, dir: 'none' };
+      });
+    }
+    if (typeof globalThis.xxAvePrefs?.setFavOrder === 'function') {
+      globalThis.xxAvePrefs.setFavOrder(nextOrder);
+    }
+    const refreshedCols = getCols();
+    for (const c of refreshedCols) {
+      if (c.collapsed || c.active !== 'fav') continue;
+      const v = colViews.get(c.id);
+      if (!v) continue;
+      const prevTop = Math.max(Number(v.list?.scrollTop) || 0, Number(v.savedScrollTop) || 0);
+      v.lastSig = '';
+      paintColumnView(v, c, refreshedCols.length);
+      if (v.list && prevTop > 0) {
+        v.list.scrollTop = prevTop;
+        v.savedScrollTop = prevTop;
+      }
+    }
+    return nextOrder;
+  }
+
+  async function unfavoriteFavItem(item, _colId = '') {
+    if (!item || typeof item !== 'object') return { ok: false, reason: 'invalid_item' };
+    const parsed = parseAveTokenHref(item.href || '', item.chain || activeChain);
+    const normChain = normalizeAveChainKey(item.chain || parsed.chain || activeChain || 'solana') || 'solana';
+    const rawAddr = String(item.address || parsed.address || '').trim();
+    const targetKey = normalizeFavOrderKey(getFavOrderKey(item, normChain));
+    if (!targetKey) return { ok: false, reason: 'invalid_key' };
+
+    const prevScopedEntries = [];
+    const prevWarmEntries = [];
+    for (const [k, list] of memCache.entries()) {
+      if (k.endsWith(':fav')) {
+        prevScopedEntries.push([k, Array.isArray(list) ? list.slice() : list]);
+        if (warmCacheTs.has(k)) prevWarmEntries.push([k, warmCacheTs.get(k)]);
+      }
+    }
+    const prevEmptyByScope = [];
+    for (const c of getCols()) {
+      if (c.active === 'fav') {
+        const sk = scopeIdFor(resolveColEffectiveChain(c), 'fav');
+        if (feedEmptyMsg.has(sk)) prevEmptyByScope.push([sk, feedEmptyMsg.get(sk)]);
+      }
+    }
+    const prevAllEmpty = feedEmptyMsg.get('all:fav') || '';
+    const prevFavOrder = cleanFavOrderList(currentOpts.favOrder || []);
+    const prevScrollByCol = new Map();
+    for (const c of getCols()) {
+      if (c.active !== 'fav') continue;
+      const v = colViews.get(c.id);
+      if (v?.list) prevScrollByCol.set(c.id, Math.max(Number(v.list.scrollTop) || 0, Number(v.savedScrollTop) || 0));
+    }
+
+    const rerenderFavCols = (scrollMap, emptyMsgOverride = '') => {
+      const colsNow = getCols();
+      for (const c of colsNow) {
+        if (c.collapsed || c.active !== 'fav') continue;
+        const v = colViews.get(c.id);
+        if (!v) continue;
+        const colCh = resolveColEffectiveChain(c);
+        const sk = scopeIdFor(colCh, 'fav');
+        if (emptyMsgOverride && !(getCache(colCh, 'fav')?.length || getCache('all', 'fav')?.length)) {
+          feedEmptyMsg.set(sk, emptyMsgOverride);
+        }
+        v.lastSig = '';
+        paintColumnView(v, c, colsNow.length);
+        const savedTop = scrollMap.get(c.id) || 0;
+        if (v.list && savedTop > 0) {
+          v.list.scrollTop = savedTop;
+          v.savedScrollTop = savedTop;
+        }
+      }
+    };
+
+    recordFavTombstone(targetKey, normChain);
+    for (const [k, list] of prevScopedEntries) {
+      if (!Array.isArray(list)) continue;
+      const kChain = k === 'all:fav' ? normChain : k.slice(0, k.length - 4);
+      const nextList = list.filter(it => normalizeFavOrderKey(getFavOrderKey(it, kChain)) !== targetKey);
+      if (nextList.length) {
+        memCache.set(k, nextList);
+      } else {
+        memCache.delete(k);
+        warmCacheTs.delete(k);
+      }
+    }
+    const hasRemainingFav = Boolean(memCache.get('all:fav')?.length);
+    const emptyFavMsg = hasRemainingFav ? '' : (isZh() ? '暂无自选代币' : 'No watchlisted tokens');
+    if (emptyFavMsg) feedEmptyMsg.set('all:fav', emptyFavMsg);
+    else feedEmptyMsg.delete('all:fav');
+    persistMemCache(false);
+
+    const nextFavOrder = prevFavOrder.filter(k => normalizeFavOrderKey(k) !== targetKey);
+    if (nextFavOrder.length !== prevFavOrder.length) {
+      currentOpts = { ...currentOpts, favOrder: nextFavOrder };
+      if (typeof globalThis.xxAvePrefs?.setFavOrder === 'function') {
+        globalThis.xxAvePrefs.setFavOrder(nextFavOrder);
+      }
+    }
+    rerenderFavCols(prevScrollByCol, emptyFavMsg);
+
+    if (typeof fetch !== 'function' || !rawAddr) {
+      return { ok: true, localOnly: true };
+    }
+
+    const rollback = reason => {
+      removeFavTombstone(targetKey, normChain);
+      for (const k of [...memCache.keys()]) {
+        if (k.endsWith(':fav')) {
+          memCache.delete(k);
+          warmCacheTs.delete(k);
+        }
+      }
+      for (const [k, list] of prevScopedEntries) memCache.set(k, list);
+      for (const [k, ts] of prevWarmEntries) warmCacheTs.set(k, ts);
+      if (prevAllEmpty) feedEmptyMsg.set('all:fav', prevAllEmpty);
+      else feedEmptyMsg.delete('all:fav');
+      for (const c of getCols()) {
+        if (c.active === 'fav') feedEmptyMsg.delete(scopeIdFor(resolveColEffectiveChain(c), 'fav'));
+      }
+      for (const [sk, msg] of prevEmptyByScope) feedEmptyMsg.set(sk, msg);
+      persistMemCache(false);
+
+      currentOpts = { ...currentOpts, favOrder: prevFavOrder };
+      if (typeof globalThis.xxAvePrefs?.setFavOrder === 'function') {
+        globalThis.xxAvePrefs.setFavOrder(prevFavOrder);
+      }
+      rerenderFavCols(prevScrollByCol, '');
+      return { ok: false, rolledBack: true, reason };
+    };
+
+    const apiChain = normChain === 'hyperliquid' ? 'hyperevm' : normChain;
+    const origins = getAveApiOrigins();
+    const headers = { ...buildAveApiHeaders(), 'Content-Type': 'application/json' };
+    const reqBody = JSON.stringify({ tokens: [{ token_address: rawAddr, token_chain: apiChain }] });
+    let lastErr = 'request_failed';
+    for (const origin of origins) {
+      try {
+        const res = await fetch(origin + '/v2api/uniform_monitor/v1/tokens/favorite/delete', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: reqBody
+        });
+        if (!res) continue;
+        if (!res.ok || res.status >= 400) {
+          lastErr = 'http_' + res.status;
+          continue;
+        }
+        let json = null;
+        if (typeof res.json === 'function') {
+          try { json = await res.json(); } catch {}
+        }
+        if (json && isAveApiErrorEnvelope(json)) {
+          lastErr = 'api_error';
+          continue;
+        }
+        preferredApiOrigin = origin;
+        return { ok: true, origin };
+      } catch {
+        lastErr = 'network_error';
+      }
+    }
+    return rollback(lastErr);
+  }
+
+  function buildTokenLinkNode(item, zh, newTab, curPath, period = '24h', opts = null) {
     const row = part('a', 'row');
     row._xxItem = item;
+    if (opts?.colId) row._xxFavColId = opts.colId;
     row.setAttribute('data-xxav-sb-kind', 'token');
     row.dataset.xxavSbKind = 'token';
     const hp = normPath(item.href);
@@ -4558,7 +5509,22 @@
     if (item.href) {
       row.href = item.href;
       if (newTab) { row.target = '_blank'; row.rel = 'noopener noreferrer'; }
-      row.addEventListener('click', e => navigateHref(row._xxItem?.href || item.href, e, row._xxItem || item));
+      row.addEventListener('click', e => {
+        if (isInsideFavActions(e?.target, row)) {
+          e?.preventDefault?.();
+          e?.stopPropagation?.();
+          return;
+        }
+        const hostView = row._xxFavView;
+        if (hostView && (hostView.favDragging || (hostView.suppressFavClickUntil && Date.now() <= hostView.suppressFavClickUntil))) {
+          hostView.suppressFavClickUntil = 0;
+          e?.preventDefault?.();
+          e?.stopPropagation?.();
+          e?.stopImmediatePropagation?.();
+          return;
+        }
+        navigateHref(row._xxItem?.href || item.href, e, row._xxItem || item);
+      });
     }
 
     const av = makeTokenAvatarBox(item);
@@ -4598,12 +5564,16 @@
     pct.textContent = dispPct.missing ? '--' : (dispPct.text || '');
 
     row.append(av, top, val, sub, pct);
+    if (opts?.isFav) {
+      syncFavActionsNode(row, item, zh, true, Boolean(opts.isAtTop), opts.colId || '');
+    }
     return row;
   }
 
-  function patchTokenLinkNode(row, item, zh, curPath, period = '24h') {
+  function patchTokenLinkNode(row, item, zh, curPath, period = '24h', opts = null) {
     if (!row || !item) return false;
     row._xxItem = item;
+    if (opts?.colId) row._xxFavColId = opts.colId;
     const hp = normPath(item.href);
     if (hp) {
       row.dataset.xxavSbHref = hp;
@@ -4643,6 +5613,10 @@
       const nextPct = dispPct.missing ? '--' : (dispPct.text || '');
       if (pctEl.textContent !== nextPct) pctEl.textContent = nextPct;
     }
+    const isFavRow = (opts && 'isFav' in opts)
+      ? Boolean(opts.isFav)
+      : (row.dataset?.favDraggable === 'true' || row.getAttribute?.('data-fav-draggable') === 'true');
+    syncFavActionsNode(row, item, zh, isFavRow, Boolean(opts?.isAtTop), opts?.colId || row._xxFavColId || '');
     return true;
   }
 
@@ -4769,10 +5743,14 @@
     const r3 = card.querySelector?.('.xxav-sb-tr-trade');
     if (r3) {
       const dot = r3.querySelector?.('.xxav-sb-dot');
-      if (dot) dot.dataset.side = actionSide;
+      if (dot) {
+        if (actionSide) dot.dataset.side = actionSide;
+        else delete dot.dataset.side;
+      }
       const side = r3.querySelector?.('.xxav-sb-side');
       if (side) {
-        side.dataset.side = actionSide;
+        if (actionSide) side.dataset.side = actionSide;
+        else delete side.dataset.side;
         const nextSideText = item.sideText || '—';
         if (side.textContent !== nextSideText) side.textContent = nextSideText;
       }
@@ -4780,9 +5758,11 @@
       if (amtEl) setAmountWithUnit(amtEl, item.amount || '—', item.chain, item.nativeUnit);
       const pill = r3.querySelector?.('.xxav-sb-tok-pill');
       if (pill) {
+        const nextSym = item.symbol || 'TOKEN';
+        pill.title = nextSym;
         if ((prev.avatar || '') !== (item.avatar || '') || (prev.symbol || '') !== (item.symbol || '')) {
           const oldAvTok = pill.querySelector?.('.xxav-sb-av-tok');
-          const nextAvTok = makeAvatarBox('xxav-sb-av-tok', item.avatar, item.symbol);
+          const nextAvTok = makeAvatarBox('xxav-sb-av-tok', item.avatar, nextSym, oldAvTok?.dataset?.failedUrl || '');
           if (oldAvTok) {
             pill.insertBefore(nextAvTok, oldAvTok);
             oldAvTok.remove();
@@ -4791,8 +5771,10 @@
           }
         }
         const symEl = pill.querySelector?.('em');
-        const nextSym = item.symbol || 'TOKEN';
-        if (symEl && symEl.textContent !== nextSym) symEl.textContent = nextSym;
+        if (symEl) {
+          if (symEl.textContent !== nextSym) symEl.textContent = nextSym;
+          symEl.title = nextSym;
+        }
       }
     }
 
@@ -4873,9 +5855,12 @@
       setAmountWithUnit(amt, item.amount || '—', item.chain, item.nativeUnit);
       const pill = document.createElement('span');
       pill.className = 'xxav-sb-tok-pill';
-      const avTok = makeAvatarBox('xxav-sb-av-tok', item.avatar, item.symbol);
+      const fullSym = item.symbol || 'TOKEN';
+      pill.title = fullSym;
+      const avTok = makeAvatarBox('xxav-sb-av-tok', item.avatar, fullSym);
       const sym = document.createElement('em');
-      sym.textContent = item.symbol || 'TOKEN';
+      sym.textContent = fullSym;
+      sym.title = fullSym;
       pill.append(avTok, sym);
       r3.append(dot, side, amt, pill);
 
@@ -5041,15 +6026,18 @@
   }
 
   function renderItemsIntoView(view, col, items, emptyOverride = '', newKeys = []) {
+    if (view?.favDragging || view?.list?.dataset?.favDragging === 'true') return;
     const newTab = Boolean(currentOpts.sidebarNewTab);
     const curPath = (typeof location !== 'undefined' ? location.pathname : '').toLowerCase();
     const fk = feedKeyForCol(col);
     const colChain = resolveColEffectiveChain(col);
     const isStream = feedBaseKey(fk) === 'twitter' || fk === 'track';
     const isTokenFeed = TOKEN_FEED_SET.has(col.active);
+    const isFavCol = col.active === 'fav';
     const tokSort = isTokenFeed ? normalizeTokSortSpec(col.tokSort) : null;
     const displayPeriod = tokSort ? tokSort.period : '24h';
     const expectedUnit = colChain === 'all' ? '' : unitForAveChain(colChain);
+    const activeFavOrder = isFavCol ? cleanFavOrderList(currentOpts.favOrder) : null;
 
     let displayItems = items;
     if (fk === 'track') {
@@ -5057,6 +6045,9 @@
       displayItems = filterTrackItems(items, tf, expectedUnit);
     } else if (isTokenFeed) {
       displayItems = sortTokenItems(items, tokSort);
+      if (isFavCol && tokSort?.dir === 'none' && activeFavOrder?.length) {
+        displayItems = applyFavManualOrder(displayItems, activeFavOrder, colChain);
+      }
     } else if (col.active === 'twitter') {
       if (col.xSub === 'rec') {
         const rec = items.filter(it => it.featured || it.source === 'twitter');
@@ -5076,7 +6067,7 @@
         : `No trades match filter (${items.length} buffered)`;
     }
 
-    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', displayItems, newTab, currentLang, effectiveEmpty]);
+    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', activeFavOrder, isFavCol, displayItems, newTab, currentLang, effectiveEmpty]);
     if (sig === view.lastSig && view.streamScope === scope) {
       syncCurrentMarkers(view.list, curPath);
       return;
@@ -5179,7 +6170,11 @@
           }
         } else if ((item.kind === 'token' || !item.kind) && prevEntry.node.dataset?.xxavSbKind === 'token') {
           node = prevEntry.node;
-          patchTokenLinkNode(node, item, zh, curPath, displayPeriod);
+          patchTokenLinkNode(node, item, zh, curPath, displayPeriod, {
+            isFav: isFavCol,
+            isAtTop: isFavCol && tokSort?.dir === 'none' && i === 0,
+            colId: col.id
+          });
         } else if (item.kind === 'track' && prevEntry.node.dataset?.xxavSbKind === 'track') {
           node = prevEntry.node;
           patchTrackCardNode(node, item, zh, curPath);
@@ -5209,24 +6204,42 @@
           newlyAddedCount++;
         }
       }
+      if (isFavCol && node.dataset?.xxavSbKind === 'token') {
+        node.dataset.favDraggable = 'true';
+        node.setAttribute?.('data-fav-draggable', 'true');
+        node.draggable = false;
+        node._xxFavView = view;
+        syncFavActionsNode(node, item, zh, true, tokSort?.dir === 'none' && i === 0, col.id);
+      } else {
+        if (node.dataset) delete node.dataset.favDraggable;
+        node.removeAttribute?.('data-fav-draggable');
+        node._xxFavView = null;
+        if (node.dataset?.xxavSbKind === 'token') {
+          syncFavActionsNode(node, item, zh, false, false, '');
+        }
+      }
       nextMap.set(rowKey, { node, sig: itemSig });
       frag.append(node);
     }
     view.list.replaceChildren(frag);
     view.rowMap = nextMap;
-    if (scopeChanged || (isStream && prevScrollTop <= 20)) {
+    const effectivePrevScroll = prevScrollTop > 0 ? prevScrollTop : (Number(view.savedScrollTop) || 0);
+    if (scopeChanged || (isStream && effectivePrevScroll <= 20)) {
       view.list.scrollTop = 0;
+      view.savedScrollTop = 0;
       view.unreadCount = 0;
       if (view.newPill) view.newPill.hidden = true;
     } else if (isStream && newlyAddedCount > 0) {
-      view.list.scrollTop = prevScrollTop;
+      view.list.scrollTop = effectivePrevScroll;
+      view.savedScrollTop = effectivePrevScroll;
       view.unreadCount = (view.unreadCount || 0) + newlyAddedCount;
       if (view.newPill) {
         view.newPill.textContent = zh ? `↑ ${view.unreadCount} 条新动态` : `↑ ${view.unreadCount} new`;
         view.newPill.hidden = false;
       }
     } else {
-      view.list.scrollTop = prevScrollTop;
+      view.list.scrollTop = effectivePrevScroll;
+      view.savedScrollTop = effectivePrevScroll;
     }
   }
 
@@ -5412,7 +6425,8 @@
       id: col.id, aside, headTop, colLabel, chainBtn, chainMenu, chainMenuOpen: false, chainMenuSig: '',
       tabsRow, tabsWrap, trToggleBtn, trDrawerOpen: false, actionsWrap, cfgBtn, addBtn, refreshBtn, openLink,
       collapseBtn, closeBtn, expandBtn, configBox, cfgOrderRefs: null, trbar, sortbar, xbar, xbarStat: null, body, list, newPill,
-      trInput: null, rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0, sortSessionInit: false
+      trInput: null, rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0, sortSessionInit: false,
+      favDragging: false, suppressFavClickUntil: 0, savedScrollTop: 0
     };
 
     trToggleBtn.addEventListener('click', e => {
@@ -5453,6 +6467,7 @@
     });
     chainMenu.addEventListener('click', e => e.stopPropagation());
     attachResizer(view, col.id);
+    attachFavDragHandlers(view, col.id);
 
     newPill.addEventListener('click', e => {
       e.stopPropagation();
@@ -5461,6 +6476,7 @@
       try { list.scrollTo({ top: 0, behavior: 'smooth' }); } catch { list.scrollTop = 0; }
     });
     list.addEventListener('scroll', () => {
+      view.savedScrollTop = Math.max(0, Number(list.scrollTop) || 0);
       if (list.scrollTop <= 18 && view.unreadCount > 0) {
         view.unreadCount = 0;
         newPill.hidden = true;
@@ -5475,6 +6491,200 @@
     }, { passive: true });
     colViews.set(col.id, view);
     return view;
+  }
+
+  function isInsideFavActions(target, stopRoot = null) {
+    if (!target) return false;
+    if (typeof target.closest === 'function') {
+      const hit = target.closest('[data-fav-actions], [data-fav-act]');
+      if (hit && (!stopRoot || !stopRoot.contains || stopRoot.contains(hit))) return true;
+    }
+    let cur = target;
+    while (cur && cur !== stopRoot) {
+      if (cur.dataset?.favActions === 'true'
+        || cur.getAttribute?.('data-fav-actions') === 'true'
+        || Boolean(cur.dataset?.favAct)
+        || cur.hasAttribute?.('data-fav-act')) {
+        return true;
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return false;
+  }
+
+  function findFavDraggableRow(target, listEl) {
+    if (!target || !listEl) return null;
+    if (typeof target.closest === 'function') {
+      const found = target.closest('a[data-xxav-sb-kind="token"][data-fav-draggable="true"]');
+      if (found && (!listEl.contains || listEl.contains(found))) return found;
+    }
+    let cur = target;
+    while (cur && cur !== listEl) {
+      if (cur.tagName === 'A'
+        && (cur.dataset?.xxavSbKind === 'token' || cur.getAttribute?.('data-xxav-sb-kind') === 'token')
+        && (cur.dataset?.favDraggable === 'true' || cur.getAttribute?.('data-fav-draggable') === 'true')) {
+        return cur;
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return null;
+  }
+
+  function attachFavDragHandlers(view, colId) {
+    const list = view?.list;
+    if (!list) return;
+
+    list.addEventListener('dragstart', e => {
+      if (findFavDraggableRow(e?.target, list)) {
+        e.preventDefault?.();
+      }
+    });
+
+    list.addEventListener('click', e => {
+      if (view.favDragging || (view.suppressFavClickUntil && Date.now() <= view.suppressFavClickUntil)) {
+        view.suppressFavClickUntil = 0;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
+      }
+    }, true);
+
+    list.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (isInsideFavActions(e.target, list)) return;
+      const curCol = getCols().find(c => c.id === colId);
+      if (!curCol || curCol.collapsed || curCol.active !== 'fav') return;
+      const dragRow = findFavDraggableRow(e.target, list);
+      if (!dragRow) return;
+
+      const startX = Number(e.clientX) || 0;
+      const startY = Number(e.clientY) || 0;
+      const pointerId = e.pointerId;
+      let dragging = false;
+      let ended = false;
+      let preDragDisplayItems = [];
+      const seenEv = typeof WeakSet === 'function' ? new WeakSet() : null;
+
+      const cleanupListeners = () => {
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onEnd);
+          window.removeEventListener('pointercancel', onEnd);
+        }
+        list.removeEventListener?.('pointermove', onMove);
+        list.removeEventListener?.('pointerup', onEnd);
+        list.removeEventListener?.('pointercancel', onEnd);
+      };
+
+      const onMove = ev => {
+        if (ended) return;
+        if (seenEv && ev && typeof ev === 'object') {
+          if (seenEv.has(ev)) return;
+          seenEv.add(ev);
+        }
+        if (pointerId !== undefined && ev?.pointerId !== undefined && ev.pointerId !== pointerId) return;
+        const curX = Number(ev?.clientX) || 0;
+        const curY = Number(ev?.clientY) || 0;
+        if (!dragging) {
+          if (Math.hypot(curX - startX, curY - startY) < 5) return;
+          dragging = true;
+          view.favDragging = true;
+          list.dataset.favDragging = 'true';
+          dragRow.dataset.favDragActive = 'true';
+          preDragDisplayItems = [...(list.children || [])]
+            .filter(ch => ch?.dataset?.xxavSbPart === 'row' && ch._xxItem)
+            .map(ch => ch._xxItem);
+        }
+        ev?.preventDefault?.();
+
+        const lr = typeof list.getBoundingClientRect === 'function' ? list.getBoundingClientRect() : null;
+        if (lr && lr.height > 0) {
+          const edge = 28;
+          if (curY < lr.top + edge) {
+            const ratio = Math.min(1, Math.max(0.15, (lr.top + edge - curY) / edge));
+            list.scrollTop = Math.max(0, (Number(list.scrollTop) || 0) - Math.ceil(16 * ratio));
+            view.savedScrollTop = list.scrollTop;
+          } else if (curY > lr.bottom - edge) {
+            const ratio = Math.min(1, Math.max(0.15, (curY - (lr.bottom - edge)) / edge));
+            const maxTop = Math.max(0, (Number(list.scrollHeight) || 0) - (Number(list.clientHeight) || 0));
+            list.scrollTop = Math.min(maxTop || Infinity, (Number(list.scrollTop) || 0) + Math.ceil(16 * ratio));
+            view.savedScrollTop = list.scrollTop;
+          }
+        }
+
+        const siblings = [...(list.children || [])].filter(ch =>
+          ch && ch !== dragRow && (ch.dataset?.favDraggable === 'true' || ch.getAttribute?.('data-fav-draggable') === 'true')
+        );
+        let refNode = null;
+        for (const sib of siblings) {
+          const rect = typeof sib.getBoundingClientRect === 'function' ? sib.getBoundingClientRect() : null;
+          if (!rect || !(rect.height > 0)) continue;
+          const midY = rect.top + rect.height / 2;
+          if (curY < midY) {
+            refNode = sib;
+            break;
+          }
+        }
+        if (refNode) {
+          if (dragRow.nextElementSibling !== refNode) {
+            list.insertBefore(dragRow, refNode);
+          }
+        } else if (list.lastElementChild !== dragRow) {
+          list.insertBefore(dragRow, null);
+        }
+      };
+
+      const onEnd = ev => {
+        if (ended) return;
+        if (seenEv && ev && typeof ev === 'object') {
+          if (seenEv.has(ev)) return;
+          seenEv.add(ev);
+        }
+        if (pointerId !== undefined && ev?.pointerId !== undefined && ev.pointerId !== pointerId) return;
+        ended = true;
+        cleanupListeners();
+        if (!dragging) return;
+
+        view.favDragging = false;
+        delete list.dataset.favDragging;
+        delete dragRow.dataset.favDragActive;
+        view.suppressFavClickUntil = Date.now() + 400;
+
+        const postDragDisplayItems = [...(list.children || [])]
+          .filter(ch => ch?.dataset?.xxavSbPart === 'row' && ch._xxItem)
+          .map(ch => ch._xxItem);
+        const latestCol = getCols().find(c => c.id === colId) || curCol;
+        const fallbackChain = resolveColEffectiveChain(latestCol);
+        const nextOrder = mergeFavOrderAfterDrag(
+          currentOpts.favOrder || [],
+          preDragDisplayItems,
+          postDragDisplayItems,
+          fallbackChain
+        );
+        currentOpts = { ...currentOpts, favOrder: nextOrder };
+        if (normalizeTokSortSpec(latestCol.tokSort).dir !== 'none') {
+          mutateCol(colId, c => {
+            const prev = normalizeTokSortSpec(c.tokSort);
+            c.tokSort = { period: prev.period, dir: 'none' };
+          });
+        }
+        if (typeof globalThis.xxAvePrefs?.setFavOrder === 'function') {
+          globalThis.xxAvePrefs.setFavOrder(nextOrder);
+        }
+        const updatedCol = getCols().find(c => c.id === colId) || latestCol;
+        view.lastSig = '';
+        paintColumnView(view, updatedCol, getCols().length);
+      };
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
+      }
+      list.addEventListener('pointermove', onMove);
+      list.addEventListener('pointerup', onEnd);
+      list.addEventListener('pointercancel', onEnd);
+    });
   }
 
   function paintTokenSortBar(view, col, zh) {
@@ -5519,6 +6729,31 @@
       });
       view.sortbar.append(group, defBtn);
       view.sortDefBtn = defBtn;
+
+      const favResetBtn = document.createElement('button');
+      favResetBtn.type = 'button';
+      favResetBtn.className = 'xxav-sb-fav-reset';
+      favResetBtn.dataset.favOrderReset = 'true';
+      favResetBtn.setAttribute('data-fav-order-reset', 'true');
+      favResetBtn.hidden = true;
+      favResetBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        currentOpts = { ...currentOpts, favOrder: [] };
+        if (typeof globalThis.xxAvePrefs?.setFavOrder === 'function') {
+          globalThis.xxAvePrefs.setFavOrder([]);
+        }
+        const allCols = getCols();
+        for (const c of allCols) {
+          if (c.collapsed || c.active !== 'fav') continue;
+          const v = colViews.get(c.id);
+          if (v) {
+            v.lastSig = '';
+            paintColumnView(v, c, allCols.length);
+          }
+        }
+      });
+      view.sortbar.append(favResetBtn);
+      view.favResetBtn = favResetBtn;
     }
 
     for (const p of TOKEN_SORT_PERIODS) {
@@ -5532,6 +6767,11 @@
     }
     view.sortDefBtn.textContent = zh ? '默认' : 'Default';
     view.sortDefBtn.setAttribute('aria-pressed', String(curSort.dir === 'none'));
+    if (view.favResetBtn) {
+      const hasCustomFavOrder = col.active === 'fav' && cleanFavOrderList(currentOpts.favOrder).length > 0;
+      view.favResetBtn.textContent = zh ? '还原' : 'Reset';
+      view.favResetBtn.hidden = !hasCustomFavOrder;
+    }
   }
 
   function paintTrackFilterBar(view, col, zh) {
@@ -6123,12 +7363,15 @@
       const view = colViews.get(col.id);
       if (!view) continue;
       if (base === 'twitter') updateXbarStat(view, items.length, isZh());
-      let renderList = (isChainDependentFeed(colFk) && colChain !== 'all')
-        ? filterItemsByAveChain(items, colChain)
+      const sourceItems = (isChainDependentFeed(colFk) && targetChain !== 'all' && colChain === 'all')
+        ? (getCache('all', colFk) || items)
         : items;
-      if (!renderList.length && items.length && targetChain === 'all' && cleanColChainFilter(col.chainFilter) === 'auto'
+      let renderList = (isChainDependentFeed(colFk) && colChain !== 'all')
+        ? filterItemsByAveChain(sourceItems, colChain)
+        : sourceItems;
+      if (!renderList.length && sourceItems.length && targetChain === 'all' && cleanColChainFilter(col.chainFilter) === 'auto'
         && (colBase === 'monitor' || colBase === 'track' || colBase === 'fav' || colBase === 'recent')) {
-        renderList = items;
+        renderList = sourceItems;
       }
       renderItemsIntoView(view, col, renderList, emptyOverride || feedEmptyMsg.get(scopeKey) || '', newKeys);
     }
@@ -6169,25 +7412,34 @@
     const scopeKey = scopeIdFor(targetChain, fk);
     if (force) loadMoreState.delete(scopeKey);
     const normChain = isChainDependentFeed(base) ? (normalizeAveChainKey(targetChain || '') || 'solana') : 'all';
-    const hasApiData = (lastApiAttemptAt.get(`${base}:${normChain}:p1`) || 0) > 0 && Boolean(getCache(targetChain, fk)?.length);
-    const liveItems = (base !== 'recent' && base !== 'track' && base !== 'twitter' && hasApiData)
+    const hasApiData = (lastApiAttemptAt.get(`${base}:${normChain}:1`) || lastApiAttemptAt.get(`${base}:all:1`) || 0) > 0
+      && Boolean(getCache(targetChain, fk)?.length || getCache('all', fk)?.length);
+    const liveItems = (base !== 'recent' && base !== 'twitter' && hasApiData)
       ? []
       : readLiveDocumentFastPath(fk, targetChain);
     if (liveItems.length) {
-      loadingFeeds.delete(scopeKey);
-      feedEmptyMsg.delete(scopeKey);
-      const merged = (base === 'track' || base === 'twitter')
-        ? mergeStreamItems(getCache(targetChain, fk) || [], liveItems, cacheCapForFeed(fk), { chain: targetChain })
-        : { items: liveItems, newKeys: [] };
-      saveCache(targetChain, fk, merged.items);
-      syncViewsForScope(fk, targetChain, merged.items, '', merged.newKeys);
-      if ((base === 'recent' || base === 'monitor') && merged.items.some(it => resolveTokenDisplayPct(it, '24h').missing)) {
-        enrichAveRecentTokensApi(merged.items);
+      const effectiveLive = base === 'fav' ? filterNonTombstonedFav(liveItems, targetChain) : liveItems;
+      const existingForBase = (base === 'fav' || base === 'monitor' || base === 'trending')
+        ? (getCache(targetChain, fk) || (isChainDependentFeed(fk) ? getCache('all', fk) : null) || [])
+        : [];
+      const skipPartialFavDom = base === 'fav' && (!effectiveLive.length || existingForBase.length > effectiveLive.length);
+      if (!skipPartialFavDom) {
+        loadingFeeds.delete(scopeKey);
+        feedEmptyMsg.delete(scopeKey);
+        const merged = (base === 'track' || base === 'twitter')
+          ? mergeStreamItems(getCache(targetChain, fk) || [], effectiveLive, cacheCapForFeed(fk), { chain: targetChain })
+          : { items: effectiveLive, newKeys: [] };
+        saveCache(targetChain, fk, merged.items);
+        syncViewsForScope(fk, targetChain, merged.items, '', merged.newKeys);
+        if ((base === 'recent' || base === 'monitor') && merged.items.some(it => resolveTokenDisplayPct(it, '24h').missing)) {
+          enrichAveRecentTokensApi(merged.items);
+        }
+        if (base === 'recent') return;
       }
-      if (base === 'recent') return;
     }
     const cached = isColObj ? getColDisplayCache(colOrFeedKey, targetChain, fk) : getCache(targetChain, fk);
-    const freshTs = getCacheFreshTs(targetChain, fk);
+    const freshTs = getCacheFreshTs(targetChain, fk)
+      || ((base === 'monitor' || base === 'track' || base === 'fav' || base === 'recent') ? getCacheFreshTs('all', fk) : 0);
     const refreshInterval = AVE_API_REFRESH_MS[base] || 5000;
     const tapStale = force || !freshTs || (Date.now() - freshTs > refreshInterval);
     const hasVisibleRows = isColObj && (() => {
@@ -6246,20 +7498,29 @@
     const p = String(data.path || '');
     let searchChain = '';
     let searchCategory = '';
+    let searchGroupId = '';
     let isAppendPage = false;
     try {
       const sp = new URLSearchParams(String(data.search || ''));
       searchChain = normalizeAveChainKey(sp.get('chain') || sp.get('chain_id') || sp.get('network') || '') || '';
       searchCategory = String(sp.get('category') || sp.get('tab') || '').trim().toLowerCase();
+      searchGroupId = String(sp.get('group_id') ?? sp.get('groupId') ?? '').trim();
       const pNo = Number(sp.get('pageNO') || sp.get('page') || 1);
       if ((Number.isFinite(pNo) && pNo > 1) || Boolean(sp.get('page_token'))) isAppendPage = true;
     } catch {}
     const hintChain = (searchChain && searchChain !== 'all' && searchChain !== 'auto') ? searchChain : (activeChain || 'solana');
 
     if (data.event === 'mutation') {
+      const tapMethod = String(data.method || '').trim().toUpperCase();
+      if (tapMethod === 'GET' || tapMethod === 'HEAD' || tapMethod === 'OPTIONS') return;
+      if (/\/(?:check|list|simple_list|batch_get|groups|export|status|detail|info)$/i.test(p)) return;
+      if (p.includes('/tokens/favorite/add')) clearFavTombstones();
       const targetBases = new Set();
       if (p.includes('/tokens/') || p.includes('/fav')) targetBases.add('fav');
-      if (p.includes('/wallets/') || p.includes('/fav_users/')) { targetBases.add('track'); targetBases.add('monitor'); }
+      if (p.includes('/wallets/') || p.includes('/fav_users/') || p.includes('/wallet_remarks/') || p.includes('/monitor/')) {
+        targetBases.add('track');
+        targetBases.add('monitor');
+      }
       if (p.includes('/social/')) targetBases.add('twitter');
       if (!targetBases.size) { targetBases.add('fav'); targetBases.add('track'); targetBases.add('monitor'); }
       for (const k of [...lastApiAttemptAt.keys()]) {
@@ -6324,14 +7585,12 @@
       };
 
       const visitWsObject = node => {
-        const rawWalletAddr = String(node.wallet_address || node.walletAddress || node.maker || node.user_address || node.from_address || '').trim();
+        const hasSwapLegs = Boolean((node.from_address && node.to_address) || node.from_symbol || node.to_symbol);
+        const rawWalletAddr = String(node.maker_address || node.wallet_address || node.walletAddress || node.maker || node.user_address || (!hasSwapLegs ? node.from_address : '') || '').trim();
         const normWalletAddr = /^0x/i.test(rawWalletAddr) ? rawWalletAddr.toLowerCase() : rawWalletAddr;
         const hasWallet = Boolean(rawWalletAddr);
-        const hasExplicitSide = Boolean(
-          resolveTrackActionKey(node.side || node.direction || node.dir || node.action || node.tx_type || node.trade_type || node.type || '')
-          || typeof node.is_buy === 'boolean'
-        );
-        const hasTradeAmt = Boolean(node.native_amount != null || node.amount_native != null || node.sol_amount != null || node.eth_amount != null || node.bnb_amount != null || node.amount_usd != null || node.usd_amount != null || node.tx_hash || node.txHash);
+        const hasExplicitSide = Boolean(resolveAveRecordAction(node).actKey);
+        const hasTradeAmt = Boolean(node.native_amount != null || node.amount_native != null || node.sol_amount != null || node.eth_amount != null || node.bnb_amount != null || node.amount_usd != null || node.usd_amount != null || node.from_amount != null || node.to_amount != null || node.tx_hash || node.txHash);
         const hasMonitorWallets = Boolean(Array.isArray(node.wallets) || Array.isArray(node.smart_wallets) || Array.isArray(node.buyers) || Array.isArray(node.actions) || Array.isArray(node.golds) || node.gold || node.signal_type || node.inflow_usd != null || node.net_inflow != null);
         const authorObj = (node.author && typeof node.author === 'object') ? node.author : null;
         const hasSocialText = Boolean(
@@ -6339,10 +7598,11 @@
           && (node.author || authorObj?.name || authorObj?.username || node.author_name || node.handle || node.screen_name || node.username || node.source || node.channel_name)
         );
         const hasTokenKey = Boolean(node.token || node.token_address || node.tokenAddress || node.address || node.base_address || node.target_token);
+        const hasSwapToken = isMonitorUnifiedEvent && Boolean(node.from_address || node.to_address);
         const hasTokenOrPair = hasTokenKey || Boolean(node.pair || node.pair_address || node.pairAddress);
 
-        if (!isTokenOnlyEvent && (hasTokenKey || (isRawTxEvent && hasTokenOrPair))) {
-          if ((isWalletTxEvent || isMonitorUnifiedEvent) && hasTokenKey && (hasExplicitSide || hasTradeAmt || hasWallet)) {
+        if (!isTokenOnlyEvent && (hasTokenKey || hasSwapToken || (isRawTxEvent && hasTokenOrPair))) {
+          if ((isWalletTxEvent || isMonitorUnifiedEvent) && (hasTokenKey || hasSwapToken) && (hasExplicitSide || hasTradeAmt || hasWallet)) {
             wsTrackRaw.push(node);
           } else if (isRawTxEvent && hasExplicitSide && normWalletAddr && knownTrackedWallets.has(normWalletAddr)) {
             wsTrackRaw.push(node);
@@ -6427,9 +7687,11 @@
         }
       }
       if (wsTrackRaw.length) {
+        if (ingestAveWalletRemarks({ data: wsTrackRaw }, hintChain)) applyWalletRemarksToCaches();
         scheduleAveNativePoll('track');
       }
       if (wsMonitorRaw.length) {
+        if (ingestAveWalletRemarks({ data: wsMonitorRaw }, hintChain)) applyWalletRemarksToCaches();
         scheduleAveNativePoll('monitor');
       }
       if (wsSocialRaw.length) {
@@ -6497,19 +7759,32 @@
       return;
     }
 
+    if (p.startsWith('/v2api/uniform_monitor/v1/wallet_remarks/') || p.startsWith('/v1api/v3/users/fav/users')) {
+      if (ingestAveWalletRemarks(body, hintChain)) applyWalletRemarksToCaches();
+      return;
+    }
+
     if (p.startsWith('/v2api/fav_users/v1/user/historyMonitorv2') || p.startsWith('/v2api/uniform_monitor/v1/wallets/favorite')) {
+      if (ingestAveWalletRemarks(body, hintChain)) applyWalletRemarksToCaches();
       const parsed = parseAveTrackPayload(body, hintChain);
-      const sk = scopeIdFor('all', 'track');
+      const targetScope = (searchChain && searchChain !== 'all' && searchChain !== 'auto') ? searchChain : 'all';
+      const sk = scopeIdFor(targetScope, 'track');
       if (parsed.length) {
         recordTrackedWalletsFromItems(parsed);
         loadingFeeds.delete(sk);
+        loadingFeeds.delete(scopeIdFor('all', 'track'));
         feedEmptyMsg.delete(sk);
-        const prev = getCache('all', 'track') || [];
-        const merged = mergeStreamItems(prev, parsed, cacheCapForFeed('track'), isAppendPage ? { appendOlder: true } : {});
-        saveCache('all', 'track', merged.items, { immediate: false });
-        syncViewsForScope('track', 'all', merged.items, '', merged.newKeys);
+        feedEmptyMsg.delete(scopeIdFor('all', 'track'));
+        const prevRaw = getCache(targetScope, 'track') || (targetScope !== 'all' ? filterItemsByAveChain(getCache('all', 'track') || [], targetScope) : []);
+        const prev = isAppendPage ? prevRaw : prevRaw.filter(it => Boolean(it && (it.txHash || it.ts)));
+        const merged = mergeStreamItems(prev, parsed, cacheCapForFeed('track'), {
+          ...(isAppendPage ? { appendOlder: true } : {}),
+          ...(targetScope !== 'all' ? { chain: targetScope } : {})
+        });
+        saveCache(targetScope, 'track', merged.items, { immediate: false });
+        syncViewsForScope('track', targetScope, merged.items, '', merged.newKeys);
         if (!getCache('all', 'monitor')?.length) {
-          const agg = aggregateAveMonitorTokens(merged.items);
+          const agg = aggregateAveMonitorTokens(getCache('all', 'track') || merged.items);
           if (agg.length) {
             saveCache('all', 'monitor', agg, { immediate: false });
             syncViewsForScope('monitor', 'all', agg);
@@ -6520,31 +7795,38 @@
         }
       } else if (!isAppendPage && p.startsWith('/v2api/fav_users/v1/user/historyMonitorv2') && Array.isArray(extractRecordsFromAvePayload(body))) {
         loadingFeeds.delete(sk);
-        clearCache('all', 'track');
+        clearCache(targetScope, 'track');
         const emptyMsg = isZh() ? '暂无钱包追踪交易' : 'No tracked trades yet';
         feedEmptyMsg.set(sk, emptyMsg);
-        syncViewsForScope('track', 'all', [], emptyMsg);
+        syncViewsForScope('track', targetScope, [], emptyMsg);
       }
       return;
     }
 
-    if (p.startsWith('/v2api/uniform_monitor/v1/tokens/favorite')) {
-      const parsed = parseAveTokenPayload(body, hintChain);
+    if (p === '/v2api/uniform_monitor/v1/tokens/favorite' || p === '/v2api/uniform_monitor/v1/tokens/favorite/list') {
+      const rawParsed = parseAveTokenPayload(body, hintChain);
+      const parsed = filterNonTombstonedFav(rawParsed, hintChain);
       const sk = scopeIdFor('all', 'fav');
+      const isSingleGroupFav = Boolean(searchGroupId && searchGroupId !== '-1' && searchGroupId.toLowerCase() !== 'all');
+      const isFullAllGroups = !searchGroupId || searchGroupId === '-1' || searchGroupId.toLowerCase() === 'all';
       if (parsed.length) {
         loadingFeeds.delete(sk);
         feedEmptyMsg.delete(sk);
-        const nextList = isAppendPage
-          ? appendUniqueTokenItems(getCache('all', 'fav') || [], parsed, cacheCapForFeed('fav')).items
+        const existingFav = getCache('all', 'fav') || [];
+        const nextList = (isAppendPage || isSingleGroupFav)
+          ? appendUniqueTokenItems(isSingleGroupFav ? parsed : existingFav, isSingleGroupFav ? existingFav : parsed, cacheCapForFeed('fav')).items
           : parsed;
         saveCache('all', 'fav', nextList, { immediate: false });
         syncViewsForScope('fav', 'all', nextList);
-      } else if (!isAppendPage && Array.isArray(extractRecordsFromAvePayload(body))) {
-        loadingFeeds.delete(sk);
-        clearCache('all', 'fav');
-        const emptyMsg = isZh() ? '暂无自选代币' : 'No watchlisted tokens';
-        feedEmptyMsg.set(sk, emptyMsg);
-        syncViewsForScope('fav', 'all', [], emptyMsg);
+      } else if (!rawParsed.length && !isAppendPage && isFullAllGroups && Array.isArray(extractRecordsFromAvePayload(body))) {
+        const existingFav = getCache('all', 'fav') || [];
+        if (searchGroupId === '-1' || !existingFav.length) {
+          loadingFeeds.delete(sk);
+          clearCache('all', 'fav');
+          const emptyMsg = isZh() ? '暂无自选代币' : 'No watchlisted tokens';
+          feedEmptyMsg.set(sk, emptyMsg);
+          syncViewsForScope('fav', 'all', [], emptyMsg);
+        }
       }
       return;
     }
@@ -6612,7 +7894,26 @@
     }
   }
 
+  function snapshotViewScrollTops() {
+    for (const v of colViews.values()) {
+      if (v?.list) {
+        const st = Number(v.list.scrollTop) || 0;
+        if (st > 0) v.savedScrollTop = st;
+      }
+    }
+  }
+
+  function restoreViewScrollTops() {
+    for (const v of colViews.values()) {
+      if (v?.list && (Number(v.savedScrollTop) || 0) > 0) {
+        const st = Number(v.savedScrollTop) || 0;
+        if (Number(v.list.scrollTop) !== st) v.list.scrollTop = st;
+      }
+    }
+  }
+
   function ensureDock() {
+    snapshotViewScrollTops();
     const host = findDockHost();
     if (!host) {
       clearDockHostMarker();
@@ -6638,6 +7939,7 @@
     if (dock.parentElement !== host || (anchor && dock.nextElementSibling !== anchor)) {
       host.insertBefore(dock, anchor || null);
     }
+    restoreViewScrollTops();
     return true;
   }
 
@@ -6773,6 +8075,7 @@
               title: meta.title,
               symbol: meta.title,
               avatar: meta.avatar,
+              ...(meta.priceNum > 0 && meta.price ? { price: meta.price, priceNum: meta.priceNum } : {}),
               mc: mcChanged ? meta.mc : '',
               mcAt: (mcChanged && meta.mc) ? now : 0,
               pct5m: pctChanged ? (meta.pct5m || '') : '',
@@ -6796,14 +8099,19 @@
       if (base === 'recent') continue;
       const colChain = resolveColEffectiveChain(col);
       const normChain = isChainDependentFeed(base) ? (normalizeAveChainKey(colChain || '') || 'solana') : 'all';
-      if (base !== 'track' && base !== 'twitter' && (lastApiAttemptAt.get(`${base}:${normChain}:p1`) || 0) > 0 && getCache(colChain, fk)?.length) {
+      if (base !== 'twitter'
+        && (lastApiAttemptAt.get(`${base}:${normChain}:1`) || lastApiAttemptAt.get(`${base}:all:1`) || 0) > 0
+        && (getCache(colChain, fk)?.length || getCache('all', fk)?.length)) {
         continue;
       }
       const liveItems = readLiveDocumentFastPath(fk, colChain);
       if (liveItems.length) {
+        const effectiveLive = base === 'fav' ? filterNonTombstonedFav(liveItems, colChain) : liveItems;
+        const existingFav = base === 'fav' ? (getCache('all', 'fav') || getCache(colChain, 'fav') || []) : [];
+        if (base === 'fav' && (!effectiveLive.length || existingFav.length > effectiveLive.length)) continue;
         const merged = (base === 'track' || base === 'twitter')
-          ? mergeStreamItems(getCache(colChain, fk) || [], liveItems, cacheCapForFeed(fk), { chain: colChain })
-          : { items: liveItems, newKeys: [] };
+          ? mergeStreamItems(getCache(colChain, fk) || [], effectiveLive, cacheCapForFeed(fk), { chain: colChain })
+          : { items: effectiveLive, newKeys: [] };
         saveCache(colChain, fk, merged.items, { immediate: false });
         syncViewsForScope(fk, colChain, merged.items, '', merged.newKeys);
         changed = true;
@@ -6831,7 +8139,11 @@
         ensureDock();
         for (const col of getCols()) {
           const view = colViews.get(col.id);
-          if (view && dock && view.aside.parentElement !== dock) dock.append(view.aside);
+          if (view && dock && view.aside.parentElement !== dock) {
+            const st = Number(view.list?.scrollTop) || Number(view.savedScrollTop) || 0;
+            dock.append(view.aside);
+            if (view.list && st > 0) view.list.scrollTop = st;
+          }
         }
       }
     }
@@ -6898,7 +8210,6 @@
         const view = colViews.get(col.id);
         if (view) {
           view.lastSig = '';
-          view.streamScope = '';
           view.unreadCount = 0;
           if (view.newPill) view.newPill.hidden = true;
         }
@@ -6918,7 +8229,11 @@
     for (const col of cols) {
       let view = colViews.get(col.id);
       if (!view) view = createColView(col);
-      if (view.aside.parentElement !== dock) dock.append(view.aside);
+      if (view.aside.parentElement !== dock) {
+        const st = Number(view.list?.scrollTop) || Number(view.savedScrollTop) || 0;
+        dock.append(view.aside);
+        if (view.list && st > 0) view.list.scrollTop = st;
+      }
       paintColumnView(view, col, cols.length);
       if (!col.collapsed) triggerColFeedLoad(col, false);
     }
@@ -7045,7 +8360,11 @@
     sanitizeHttpUrl,
     filterItemsByAveChain,
     resolveTrackActionKey,
+    resolveAveRecordAction,
     normalizeTrackSide,
+    pickAvatarFallbackChar,
+    lookupAveWalletRemark,
+    ingestAveWalletRemarks,
     parseTrackNativeAmount,
     filterTrackItems,
     parsePctValue,
@@ -7060,6 +8379,14 @@
     normalizeTokSortSpec,
     resolveTokenDisplayPct,
     sortTokenItems,
+    getFavOrderKey,
+    applyFavManualOrder,
+    mergeFavOrderAfterDrag,
+    buildPinnedTopFavOrder,
+    pinFavItemToTop,
+    unfavoriteFavItem,
+    isFavTombstoned,
+    clearFavTombstones,
     extractRecordsFromAvePayload,
     rememberTokenMeta,
     applyRememberedTokenMeta,

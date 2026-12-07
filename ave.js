@@ -1,9 +1,9 @@
 /* Ave.ai XXYY palette coordinator, virtualized activity row classifier, structural tagger, and Shadow DOM quick-settings UI. */
 (() => {
-  const BUY_TEXT_RE = /^(?:买入|建仓|加仓|buy|bought)$/i;
-  const SELL_TEXT_RE = /^(?:卖出|减仓|清仓|sell|sold)$/i;
-  const BUY_CLASS_RE = /(?:rise-one|color-\[--rise-one\]|text-rise|is-buy|buy-side)/i;
-  const SELL_CLASS_RE = /(?:fall-one|color-\[--fall-one\]|text-fall|is-sell|sell-side)/i;
+  const BUY_TEXT_RE = /^(?:买入|买|建仓|加仓|buy|bought)$/i;
+  const SELL_TEXT_RE = /^(?:卖出|卖|减仓|清仓|sell|sold)$/i;
+  const BUY_CLASS_RE = /(?:rise-one|color-\[--rise-one\]|color-\[--up-color\]|text-rise|is-buy|buy-side)/i;
+  const SELL_CLASS_RE = /(?:fall-one|color-\[--fall-one\]|color-\[--down-color\]|text-fall|is-sell|sell-side)/i;
 
   function parseRgbColor(colorStr) {
     if (typeof colorStr !== 'string' || !colorStr) return null;
@@ -167,7 +167,7 @@
   const XX_UI_FONT = '"XXYY Inter","Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif';
 
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.0';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.1';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };

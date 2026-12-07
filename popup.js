@@ -1356,7 +1356,7 @@
     if (tab) tab.onclick = () => selectSite(s);
   }
 
-  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.5.0');
+  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.5.1');
   $('language').onclick = () => SITE_CONFIG[activeSite].prefs()?.lang(lang === 'zh' ? 'en' : 'zh');
   $('reset').onclick = () => SITE_CONFIG[activeSite].prefs()?.reset();
   $('xxyy').onclick = () => SITE_CONFIG[activeSite].prefs()?.mode('xxyy');

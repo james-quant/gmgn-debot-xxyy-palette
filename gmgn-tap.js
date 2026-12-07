@@ -86,11 +86,24 @@
     return null;
   }
 
-  function isMutationTapUrl(u) {
+  function normalizeTapMethod(method) {
+    const m = String(method || 'GET').trim().toUpperCase();
+    return m || 'GET';
+  }
+
+  function isWhitelistTapUrl(u) {
     if (!u || !u.pathname) return false;
     for (let i = 0; i < WHITELIST_PREFIXES.length; i++) {
-      if (u.pathname.startsWith(WHITELIST_PREFIXES[i])) return false;
+      if (u.pathname.startsWith(WHITELIST_PREFIXES[i])) return true;
     }
+    return false;
+  }
+
+  function isMutationTapUrl(u, method = 'GET') {
+    if (!u || !u.pathname) return false;
+    const m = normalizeTapMethod(method);
+    if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false;
+    if (isWhitelistTapUrl(u)) return false;
     for (let i = 0; i < MUTATION_PREFIXES.length; i++) {
       if (u.pathname.startsWith(MUTATION_PREFIXES[i])) return true;
     }
@@ -208,11 +221,12 @@
     const xhrMeta = new WeakMap();
 
     if (typeof origOpen === 'function' && typeof origSend === 'function') {
-      XHR.prototype.open = function (_method, url) {
+      XHR.prototype.open = function (method, url) {
         try {
           if (isEligibleFrame()) {
             const prev = xhrMeta.get(this);
             xhrMeta.set(this, {
+              method: normalizeTapMethod(method),
               url: url == null ? '' : String(url),
               listening: Boolean(prev && prev.listening),
               done: false
@@ -228,11 +242,12 @@
           if (!meta || meta.done) return;
           if (typeof this.readyState === 'number' && this.readyState !== 4) return;
           meta.done = true;
-          const isMut = isMutationTapUrl(parseTapUrl(meta.url));
-          if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
           if (!isEligibleFrame()) return;
           const u = parseTapUrl(meta.url);
           if (!u) return;
+          const isMut = isMutationTapUrl(u, meta.method);
+          if (!isMut && !isWhitelistTapUrl(u)) return;
+          if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
 
           const rt = String(this.responseType || '').toLowerCase();
           let body = null;
@@ -266,7 +281,8 @@
             const meta = xhrMeta.get(this);
             if (meta) {
               meta.done = false;
-              if (parseTapUrl(meta.url)) {
+              const tapU = parseTapUrl(meta.url);
+              if (tapU && (isWhitelistTapUrl(tapU) || isMutationTapUrl(tapU, meta.method))) {
                 if (typeof this.addEventListener === 'function') {
                   if (!meta.listening) {
                     meta.listening = true;
@@ -295,18 +311,22 @@
     ? window.fetch
     : (typeof fetch === 'function' ? fetch : null);
   if (typeof origFetch === 'function') {
-    const wrappedFetch = function (input) {
+    const wrappedFetch = function (input, init) {
       const promise = origFetch.apply(this, arguments);
       try {
         if (!isEligibleFrame()) return promise;
         const rawUrl = (typeof input === 'string' || (typeof URL !== 'undefined' && input instanceof URL))
           ? String(input)
           : (input && typeof input === 'object' && input.url ? String(input.url) : '');
+        const reqMethod = normalizeTapMethod(
+          (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET'
+        );
         const u = parseTapUrl(rawUrl);
         if (!u || !promise || typeof promise.then !== 'function') return promise;
+        const isMut = isMutationTapUrl(u, reqMethod);
+        if (!isMut && !isWhitelistTapUrl(u)) return promise;
         promise.then(res => {
           try {
-            const isMut = isMutationTapUrl(u);
             if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
             if (typeof res.clone !== 'function') {
               if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');

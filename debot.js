@@ -1,7 +1,7 @@
 /* DeBot XXYY palette coordinator, activity row classifier, structural tagger, and Shadow DOM quick-settings UI. */
 (() => {
-  const BUY_TEXT_RE = /^(?:买入|建仓|加仓|buy|bought)$/i;
-  const SELL_TEXT_RE = /^(?:卖出|减仓|清仓|sell|sold)$/i;
+  const BUY_TEXT_RE = /^(?:买入|建仓|加仓|buy|bought|open_position|increase_position)$/i;
+  const SELL_TEXT_RE = /^(?:卖出|减仓|清仓|销毁|sell|sold|reduce(?:_position)?|clear(?:_position)?|close|burn)$/i;
 
   function parseRgbColor(colorStr) {
     if (typeof colorStr !== 'string' || !colorStr) return null;
@@ -335,7 +335,7 @@
   if (!isDebotHost || globalThis.xxDebotSync) return;
 
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.0';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.1';
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
   const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
   const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
@@ -815,11 +815,22 @@
     const c = t();
     if (quickNavPopKind === 'recent') {
       const items = readDeBotRecentHistory(globalThis.localStorage, location.pathname);
+      const recentAvFallback = sym => {
+        const s = String(sym || '').trim();
+        if (!s) return '·';
+        const m = s.match(/^(?:[\u{1F1E6}-\u{1F1FF}]{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/u);
+        if (m) {
+          const rest = s.slice(m[0].length).replace(/^[\s\-_.:/]+/, '');
+          if (rest) return rest.slice(0, 2).toUpperCase();
+          return m[0];
+        }
+        return s.slice(0, 2).toUpperCase();
+      };
       const rowsHtml = items.length
         ? items.map(item => `
-            <a class="xxdb-rec-item" href="${escHtml(item.href)}">
-              <span class="xxdb-rec-av">${item.logo ? `<img src="${escHtml(item.logo)}" alt="" referrerpolicy="no-referrer">` : escHtml(item.symbol.slice(0, 2).toUpperCase())}</span>
-              <span class="xxdb-rec-sym">${escHtml(item.symbol)}</span>
+            <a class="xxdb-rec-item" href="${escHtml(item.href)}" title="${escHtml(item.symbol)}">
+              <span class="xxdb-rec-av">${item.logo ? `<img src="${escHtml(item.logo)}" alt="" referrerpolicy="no-referrer">` : escHtml(recentAvFallback(item.symbol))}</span>
+              <span class="xxdb-rec-sym" title="${escHtml(item.symbol)}">${escHtml(item.symbol)}</span>
               <span class="xxdb-rec-chain">${escHtml(item.chain)}</span>
               ${item.mc ? `<span class="xxdb-rec-mc">${escHtml(item.mc)}</span>` : ''}
               ${item.pct ? `<span class="xxdb-rec-mc" style="margin-left:4px;color:${item.pctDown ? '#F0616D' : '#25AD75'}">${escHtml(item.pct)}</span>` : ''}
@@ -833,7 +844,7 @@
         img.addEventListener('error', () => {
           const av = img.parentElement;
           const sym = av?.nextElementSibling?.textContent || '?';
-          if (av) av.textContent = sym.slice(0, 2).toUpperCase();
+          if (av) av.textContent = recentAvFallback(sym);
         }, { once: true });
       }
     } else if (quickNavPopKind === 'config') {

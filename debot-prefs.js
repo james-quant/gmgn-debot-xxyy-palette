@@ -16,7 +16,9 @@ globalThis.xxDebotPrefs = (() => {
   const storageKeyFor = k => (k === 'language' ? 'language' : 'debot_' + k);
   const ZOOM_KEY = 'debot_viewZoom';
   const SCOPES_KEY = 'debot_viewZoomScopes';
-  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
+  const FAV_ORDER_KEY = 'debot_favOrder';
+  const FAV_ORDER_MAX = 500;
+  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'favOrder', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
   const LS_COLS_KEY = 'xxyy_debot_sidebar_cols_v1';
   const LS_PREFS_KEY = 'xxyy_debot_prefs_v1';
 
@@ -116,17 +118,45 @@ globalThis.xxDebotPrefs = (() => {
   const SORT_PERIODS = ['5m', '1h', '24h'];
   const SORT_DIRS = ['none', 'desc', 'asc'];
   const TR_SIDES = ['buy', 'sell', 'transfer_in', 'transfer_out'];
-  const CHAIN_FILTERS = ['auto', 'all', 'solana', 'bsc', 'base', 'eth', 'robinhood', 'xlayer', 'monad', 'arc', 'stable'];
+  const DEBOT_NATIVE_CHAINS = Object.freeze(['solana', 'bsc', 'base', 'eth', 'elysium', 'hyperevm', 'arbitrum', 'robinhood', 'xlayer', 'monad', 'arc', 'stable', 'pharos']);
+  const EXTRA_KNOWN_CHAINS = Object.freeze(['optimism', 'polygon', 'avalanche', 'tron', 'sui', 'ton', 'sonic', 'bera', 'linea', 'zksync', 'scroll', 'blast', 'mantle', 'manta']);
+  const CHAIN_FILTERS = ['auto', 'all', ...DEBOT_NATIVE_CHAINS, ...EXTRA_KNOWN_CHAINS];
+  const CHAIN_FILTER_ALIASES = Object.freeze({
+    follow: 'auto',
+    page: 'auto',
+    sol: 'solana',
+    bnb: 'bsc',
+    ethereum: 'eth',
+    ely: 'elysium',
+    lava: 'elysium',
+    hype: 'hyperevm',
+    hyperliquid: 'hyperevm',
+    hyper_evm: 'hyperevm',
+    'hyper-evm': 'hyperevm',
+    arb: 'arbitrum',
+    okb: 'xlayer',
+    'x-layer': 'xlayer',
+    x_layer: 'xlayer',
+    rbh: 'robinhood',
+    mon: 'monad',
+    pros: 'pharos',
+    op: 'optimism',
+    matic: 'polygon',
+    pol: 'polygon',
+    avax: 'avalanche',
+    trx: 'tron',
+    berachain: 'bera',
+    mnt: 'mantle',
+    zk: 'zksync'
+  });
 
   function cleanChainFilter(raw) {
     if (raw === null || raw === undefined || typeof raw === 'boolean') return 'auto';
     const s = String(raw).trim().toLowerCase();
-    if (!s || s === 'auto' || s === 'follow' || s === 'page') return 'auto';
+    if (!s || s === 'auto') return 'auto';
     if (s === 'all') return 'all';
-    if (s === 'sol' || s === 'solana') return 'solana';
-    if (s === 'bnb' || s === 'bsc') return 'bsc';
-    if (s === 'ethereum' || s === 'eth') return 'eth';
-    return CHAIN_FILTERS.includes(s) ? s : 'auto';
+    const norm = CHAIN_FILTER_ALIASES[s] || s;
+    return CHAIN_FILTERS.includes(norm) ? norm : 'auto';
   }
 
   function cleanTrFilter(raw) {
@@ -213,6 +243,21 @@ globalThis.xxDebotPrefs = (() => {
     return valid.length ? valid : ['recent'];
   }
 
+  function cleanFavOrder(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+      if (item === null || item === undefined) continue;
+      const s = String(item).trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+      if (out.length >= FAV_ORDER_MAX) break;
+    }
+    return out;
+  }
+
   function getLs() {
     try {
       if (typeof location !== 'undefined' && location?.protocol === 'chrome-extension:') return null;
@@ -253,6 +298,10 @@ globalThis.xxDebotPrefs = (() => {
   let chromeScopesWriteChain = Promise.resolve();
   let latestScopesSnapshot = null;
   const pendingLocalScopeSigs = [];
+  let favOrderOpChain = Promise.resolve();
+  let chromeFavOrderWriteChain = Promise.resolve();
+  let latestFavOrderSnapshot = null;
+  const pendingLocalFavOrderSigs = [];
 
   function updateLatestColsSnapshot(cols, ts) {
     if (!Array.isArray(cols) || !cols.length) return;
@@ -286,6 +335,19 @@ globalThis.xxDebotPrefs = (() => {
       if (patch) writePromise = persistScopesPatch(patch);
     });
     scopeOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function enqueueFavOrderMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = favOrderOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavOrderPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavOrderPatch(patch);
+    });
+    favOrderOpChain = stateDone.catch(() => {});
     return stateDone.then(() => writePromise);
   }
 
@@ -392,6 +454,47 @@ globalThis.xxDebotPrefs = (() => {
     return Promise.resolve();
   }
 
+  function persistFavOrderPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasFavOrder = Object.hasOwn(patch, FAV_ORDER_KEY);
+    const cleanedFavOrder = hasFavOrder ? cleanFavOrder(patch[FAV_ORDER_KEY]) : null;
+    if (cleanedFavOrder) {
+      latestFavOrderSnapshot = cleanedFavOrder;
+      patch = { ...patch, [FAV_ORDER_KEY]: cleanedFavOrder };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedFavOrder && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedFavOrder) : '';
+      if (trackEcho) pendingLocalFavOrderSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalFavOrderSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalFavOrderSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalFavOrderSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalFavOrderSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalFavOrderSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeFavOrderWriteChain.then(runWrite, runWrite);
+      chromeFavOrderWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
   function hasChromeStorage() {
     return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
   }
@@ -434,6 +537,9 @@ globalThis.xxDebotPrefs = (() => {
     if (latestScopesSnapshot && reqKeys.includes(SCOPES_KEY)) {
       merged[SCOPES_KEY] = { ...latestScopesSnapshot };
     }
+    if (latestFavOrderSnapshot && reqKeys.includes(FAV_ORDER_KEY)) {
+      merged[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+    }
     return merged;
   }
 
@@ -462,6 +568,7 @@ globalThis.xxDebotPrefs = (() => {
       opts.navItems = cleanNavItems(srcState.debot_navItems);
       opts.viewZoom = cleanViewZoom(srcState[ZOOM_KEY]);
       opts.viewZoomScopes = cleanViewZoomScopes(srcState[SCOPES_KEY]);
+      opts.favOrder = cleanFavOrder(srcState[FAV_ORDER_KEY]);
       opts.sidebarCols = cleanCols(srcState.debot_sidebarCols, srcState.debot_sidebarCollapsed);
       opts.sidebarCollapsed = opts.sidebarCols.every(c => c.collapsed);
       const set = new Set(Object.values(modes));
@@ -524,6 +631,18 @@ globalThis.xxDebotPrefs = (() => {
             }
             latestScopesSnapshot = cleanedScopes;
           }
+          if (key === FAV_ORDER_KEY) {
+            const cleanedFavOrder = cleanFavOrder(val);
+            const incomingSig = JSON.stringify(cleanedFavOrder);
+            const matchIdx = pendingLocalFavOrderSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalFavOrderSigs.splice(0, matchIdx + 1);
+              if (pendingLocalFavOrderSigs.length > 0) continue;
+            } else {
+              pendingLocalFavOrderSigs.length = 0;
+            }
+            latestFavOrderSnapshot = cleanedFavOrder;
+          }
           state[key] = val;
           liveUpdates[key] = val;
           patchForLs[key] = val;
@@ -548,13 +667,14 @@ globalThis.xxDebotPrefs = (() => {
     const lsAll = readLsJson(LS_PREFS_KEY);
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot) {
+    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot) {
       if (lsAll && typeof lsAll === 'object') {
         for (const k of keys) {
           if (k in lsAll) state[k] = lsAll[k];
         }
       }
       if (latestScopesSnapshot) state[SCOPES_KEY] = { ...latestScopesSnapshot };
+      if (latestFavOrderSnapshot) state[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
       if (lsCols) {
         const curTs = Number(state.debot_sidebarColsTs) || 0;
         const hasCols = Array.isArray(state.debot_sidebarCols) && state.debot_sidebarCols.length > 0;
@@ -608,6 +728,7 @@ globalThis.xxDebotPrefs = (() => {
     }
     observeColsTs(baseLoaded.debot_sidebarColsTs);
     if (latestScopesSnapshot) baseLoaded[SCOPES_KEY] = { ...latestScopesSnapshot };
+    if (latestFavOrderSnapshot) baseLoaded[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
     const mergedState = { ...baseLoaded, ...liveUpdates };
     const liveHasCols = Array.isArray(liveUpdates.debot_sidebarCols) && liveUpdates.debot_sidebarCols.length > 0;
     const baseHasCols = Array.isArray(baseLoaded.debot_sidebarCols) && baseLoaded.debot_sidebarCols.length > 0;
@@ -625,7 +746,15 @@ globalThis.xxDebotPrefs = (() => {
       mergedState.debot_sidebarCols = state.debot_sidebarCols;
       mergedState.debot_sidebarColsTs = state.debot_sidebarColsTs;
     }
+    if (latestColsSnapshot && latestColsSnapshot.t > (Number(mergedState.debot_sidebarColsTs) || 0)) {
+      mergedState.debot_sidebarCols = latestColsSnapshot.cols;
+      mergedState.debot_sidebarColsTs = latestColsSnapshot.t;
+    }
     state = mergedState;
+    if (!Number(state.debot_sidebarColsTs) && lsColsAfter && lsColsAfter.t > 0) {
+      state.debot_sidebarCols = lsColsAfter.cols;
+      state.debot_sidebarColsTs = lsColsAfter.t;
+    }
     if (Object.keys(state).length) writeLsPrefsPatch(state);
     ready = true;
     emit(!hadSyncEmit);
@@ -688,8 +817,20 @@ globalThis.xxDebotPrefs = (() => {
   }
 
   function setCols(cols) {
-    const patch = buildColsPatch(cols);
-    return persistColsPatch(patch);
+    const cleaned = cleanCols(cols);
+    const ts0 = nextColsTs();
+    const syncPatch = {
+      debot_sidebar: 'xxyy',
+      debot_sidebarCollapsed: cleaned.every(c => c.collapsed),
+      debot_sidebarCols: cleaned,
+      debot_sidebarColsVer: 1,
+      debot_sidebarColsTs: ts0
+    };
+    writeLsPrefsPatch(syncPatch);
+    return enqueueColMutation(async () => {
+      const { prevTs } = await readColsState();
+      return buildColsPatch(cleaned, Math.max(ts0, prevTs ? prevTs + 1 : 0));
+    });
   }
 
   function addCol(preferredFeed) {
@@ -730,25 +871,55 @@ globalThis.xxDebotPrefs = (() => {
     });
   }
 
+  function applyColPatch(cols, colIdOrIndex, patch) {
+    let changed = false;
+    const next = cols.map((c, idx) => {
+      const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
+      if (!hit) return c;
+      const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
+      if (!upd || typeof upd !== 'object') return c;
+      changed = true;
+      const nextCol = { ...c, ...upd, id: c.id };
+      if ('bg' in upd) nextCol.bg = cleanBg(upd.bg);
+      if ('fonts' in upd) nextCol.fonts = cleanFonts(upd.fonts);
+      if ('chainFilter' in upd) nextCol.chainFilter = cleanChainFilter(upd.chainFilter);
+      if ('width' in upd) nextCol.width = clampWidth(upd.width, DEFAULT_COL_WIDTH);
+      if ('trFilter' in upd) nextCol.trFilter = cleanTrFilter(upd.trFilter);
+      if ('tokSort' in upd) nextCol.tokSort = cleanTokSort(upd.tokSort);
+      if ('collapsed' in upd) nextCol.collapsed = Boolean(upd.collapsed);
+      if ('cfg' in upd) nextCol.cfg = Boolean(upd.cfg);
+      if ('xSub' in upd) nextCol.xSub = upd.xSub === 'mine' ? 'mine' : (upd.xSub === 'rec' ? 'rec' : 'all');
+      if ('tabs' in upd || 'active' in upd) {
+        const tabs = Array.isArray(nextCol.tabs) ? nextCol.tabs.filter(t => feeds.includes(t)) : [];
+        nextCol.tabs = tabs.length ? [...new Set(tabs)] : [...feeds];
+        nextCol.active = nextCol.tabs.includes(nextCol.active) ? nextCol.active : nextCol.tabs[0];
+      }
+      return nextCol;
+    });
+    return { changed, next: changed ? cleanCols(next) : cols };
+  }
+
   function updateCol(colIdOrIndex, patch) {
     if (!patch || (typeof patch !== 'object' && typeof patch !== 'function')) return Promise.resolve();
+    let tsOpt = 0;
+    if (latestColsSnapshot && Array.isArray(latestColsSnapshot.cols) && latestColsSnapshot.cols.length) {
+      const optRes = applyColPatch(latestColsSnapshot.cols, colIdOrIndex, patch);
+      if (optRes.changed) {
+        tsOpt = nextColsTs(latestColsSnapshot.t + 1);
+        updateLatestColsSnapshot(optRes.next, tsOpt);
+        writeLsCols(optRes.next, tsOpt);
+      }
+    }
     return enqueueColMutation(async () => {
       const { cols, prevTs } = await readColsState();
-      let changed = false;
-      const next = cols.map((c, idx) => {
-        const hit = typeof colIdOrIndex === 'number' ? idx === colIdOrIndex : c.id === colIdOrIndex;
-        if (!hit) return c;
-        const upd = typeof patch === 'function' ? patch({ ...c }) : patch;
-        if (!upd || typeof upd !== 'object') return c;
-        changed = true;
-        const nextCol = { ...c, ...upd, id: c.id };
-        if ('bg' in upd) nextCol.bg = cleanBg(upd.bg);
-        if ('fonts' in upd) nextCol.fonts = cleanFonts(upd.fonts);
-        return nextCol;
-      });
-      if (!changed) return;
-      return buildColsPatch(next, prevTs ? prevTs + 1 : 0);
+      const res = applyColPatch(cols, colIdOrIndex, patch);
+      if (!res.changed) return;
+      return buildColsPatch(res.next, Math.max(tsOpt, prevTs ? prevTs + 1 : 0));
     });
+  }
+
+  function setColChainFilter(colIdOrIndex, chainFilter) {
+    return updateCol(colIdOrIndex, { chainFilter: cleanChainFilter(chainFilter) });
   }
 
   function setColWidth(colIdOrIndex, width) {
@@ -848,6 +1019,13 @@ globalThis.xxDebotPrefs = (() => {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
 
+  function setFavOrder(nextOrder) {
+    const next = cleanFavOrder(nextOrder);
+    latestFavOrderSnapshot = next;
+    writeLsPrefsPatch({ [FAV_ORDER_KEY]: next });
+    return enqueueFavOrderMutation(() => ({ [FAV_ORDER_KEY]: next }));
+  }
+
   function applyColFontPreset(colIdOrIndex, presetKey, feed) {
     const key = String(presetKey || '').trim().toLowerCase();
     if (key !== 'a' && key !== 'b') return Promise.resolve();
@@ -879,7 +1057,9 @@ globalThis.xxDebotPrefs = (() => {
     DEFAULT_COL_BG,
     BG_SWATCHES,
     cleanNavItems,
+    cleanFavOrder,
     cleanCols,
+    DEBOT_NATIVE_CHAINS,
     CHAIN_FILTERS,
     cleanChainFilter,
     TR_SIDES,
@@ -910,6 +1090,7 @@ globalThis.xxDebotPrefs = (() => {
     setViewZoom,
     setViewZoomScope,
     setViewZoomScopes,
+    setFavOrder,
     setTokenPriceTop,
     part: (k, v) => parts.includes(k) && storageSet({ ['debot_' + k]: cleanMode(v) }),
     mode: v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['debot_' + k, cleanMode(v)]))),
@@ -919,6 +1100,7 @@ globalThis.xxDebotPrefs = (() => {
     addCol,
     removeCol,
     updateCol,
+    setColChainFilter,
     setColWidth,
     setColBg,
     setColFont,
@@ -931,6 +1113,9 @@ globalThis.xxDebotPrefs = (() => {
       latestScopesSnapshot = null;
       scopeOpChain = Promise.resolve();
       pendingLocalScopeSigs.length = 0;
+      latestFavOrderSnapshot = null;
+      favOrderOpChain = Promise.resolve();
+      pendingLocalFavOrderSigs.length = 0;
       return buildColsPatch(defaultCols(), 0, {
         debot_mode: 'xxyy',
         language: defaultLang(),
@@ -938,7 +1123,8 @@ globalThis.xxDebotPrefs = (() => {
         ...Object.fromEntries(optKeys.map(k => ['debot_' + k, defaults[k]])),
         debot_navItems: [...defaultNavItems],
         [ZOOM_KEY]: VIEW_ZOOM_DEFAULT,
-        [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES }
+        [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES },
+        [FAV_ORDER_KEY]: []
       });
     })
   };

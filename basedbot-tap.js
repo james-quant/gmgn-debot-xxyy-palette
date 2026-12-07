@@ -191,6 +191,49 @@
     return null;
   }
 
+  const READ_ONLY_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+  function isBasedbotHttpMutation(method, pathname) {
+    const m = String(method || 'GET').toUpperCase();
+    if (!m || READ_ONLY_HTTP_METHODS.has(m)) return false;
+    const p = String(pathname || '');
+    const isReadPost = p.startsWith('/api/tracker/trades')
+      || p.startsWith('/api/tracker/monitor')
+      || /^\/api\/v\d+\/tracker\/(?:trades|monitor)\b/.test(p)
+      || p.startsWith('/api/social-posts/')
+      || p.startsWith('/api/x-tracker/');
+    if (isReadPost) return false;
+    return p.startsWith('/api/watchlist')
+      || p.startsWith('/api/tracker/')
+      || p.startsWith('/api/v1/tracker/')
+      || p.startsWith('/api/v2/tracker/')
+      || p.startsWith('/api/track')
+      || p.startsWith('/api/wallet')
+      || p.startsWith('/api/v1/social-copytrading/');
+  }
+
+  function extractTrackerReqMeta(path, rawBody) {
+    try {
+      const p = String(path || '');
+      if (!/^\/api\/(?:v\d+\/)?tracker\/(?:trades|monitor)\b/.test(p)) return null;
+      if (typeof rawBody !== 'string' || !rawBody || rawBody.length > 65536) return null;
+      const parsed = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const rawChains = parsed.chains ?? parsed.chain ?? parsed.chainId ?? parsed.chain_id ?? '';
+      const reqChains = (rawChains !== undefined && rawChains !== null && rawChains !== '')
+        ? String(Array.isArray(rawChains) ? rawChains.join(',') : rawChains).trim().slice(0, 64)
+        : '';
+      const reqBefore = typeof parsed.before === 'string' ? parsed.before.trim().slice(0, 64) : '';
+      const reqWalletsCount = Array.isArray(parsed.wallets) ? parsed.wallets.length : 0;
+      const reqWalletsHead = Array.isArray(parsed.wallets) && parsed.wallets.length
+        ? String(parsed.wallets[0] || '').trim().slice(0, 16)
+        : '';
+      if (!reqChains && !reqBefore && !reqWalletsCount) return null;
+      return { reqChains, reqBefore, reqWalletsCount, reqWalletsHead };
+    } catch {}
+    return null;
+  }
+
   const EARLY_TAP_MAX = 40;
   const EARLY_STICKY_MAX = 24;
   const earlyStickyTaps = new Map();
@@ -208,7 +251,10 @@
       return 'http:' + p + ':' + String(msg?.search || '') + reqPart;
     }
     if (p.startsWith('/api/tracker/') || p.startsWith('/api/v1/tracker/') || p.startsWith('/api/v2/tracker/') || p.startsWith('/api/watchlist') || p.startsWith('/api/monitor') || p.startsWith('/api/track')) {
-      return 'http:' + p + ':' + String(msg?.search || '');
+      const chPart = msg?.reqChains ? (':' + String(msg.reqChains)) : '';
+      const befPart = msg?.reqBefore ? (':' + String(msg.reqBefore)) : '';
+      const wPart = msg?.reqWalletsCount ? (':' + msg.reqWalletsCount + ':' + String(msg?.reqWalletsHead || '')) : '';
+      return 'http:' + p + ':' + String(msg?.search || '') + chPart + befPart + wPart;
     }
     if (msg?.transport === 'ws' || msg?.transport === 'sse') {
       const b = msg?.body;
@@ -273,6 +319,10 @@
       if (transport !== 'http') msg.transport = transport;
       if (eventName) msg.event = eventName;
       if (extra && Array.isArray(extra.reqUsernames)) msg.reqUsernames = extra.reqUsernames;
+      if (extra && extra.reqChains) msg.reqChains = extra.reqChains;
+      if (extra && extra.reqBefore) msg.reqBefore = extra.reqBefore;
+      if (extra && extra.reqWalletsCount) msg.reqWalletsCount = extra.reqWalletsCount;
+      if (extra && extra.reqWalletsHead) msg.reqWalletsHead = extra.reqWalletsHead;
       if (window === topWin && !tapReadyAcked) {
         msg._tapSeq = ++tapSeq;
         const sKey = stickyTapKey(msg);
@@ -323,9 +373,7 @@
           if (!isEligibleFrame()) return;
           const u = parseTapUrl(meta.url);
           if (!u) return;
-          const p = String(u.pathname || '');
-          const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/v1/tracker/') || p.startsWith('/api/v2/tracker/') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
-          const isMut = !isReadPost && ((meta.method && meta.method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet') || p.startsWith('/api/v1/social-copytrading/')));
+          const isMut = isBasedbotHttpMutation(meta.method || 'GET', u.pathname);
           if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
 
           const rt = String(this.responseType || '').toLowerCase();
@@ -348,7 +396,10 @@
           }
           if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
           if (!body || typeof body !== 'object') return;
-          emitTap(u, body, 'http', isMut ? 'mutation' : '', meta.reqUsernames ? { reqUsernames: meta.reqUsernames } : null);
+          const tapMeta = (meta.reqUsernames || meta.reqMeta)
+            ? { ...(meta.reqUsernames ? { reqUsernames: meta.reqUsernames } : {}), ...(meta.reqMeta || null) }
+            : null;
+          emitTap(u, body, 'http', isMut ? 'mutation' : '', tapMeta);
         } catch {}
       };
 
@@ -361,6 +412,7 @@
               const tappedU = parseTapUrl(meta.url);
               if (tappedU) {
                 meta.reqUsernames = extractReqUsernames(tappedU.pathname || '', arguments.length ? arguments[0] : null);
+                meta.reqMeta = extractTrackerReqMeta(tappedU.pathname || '', arguments.length ? arguments[0] : null);
                 if (typeof this.addEventListener === 'function') {
                   if (!meta.listening) {
                     meta.listening = true;
@@ -400,10 +452,13 @@
         if (!u || !promise || typeof promise.then !== 'function') return promise;
         const method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
         const p = String(u.pathname || '');
-        const isReadPost = p.startsWith('/api/tracker/trades') || p.startsWith('/api/tracker/monitor') || p.startsWith('/api/v1/tracker/') || p.startsWith('/api/v2/tracker/') || p.startsWith('/api/social-posts/') || p.startsWith('/api/x-tracker/');
-        const isMut = !isReadPost && (method !== 'GET') && (p.startsWith('/api/watchlist') || p.startsWith('/api/tracker/') || p.startsWith('/api/track') || p.startsWith('/api/wallet') || p.startsWith('/api/v1/social-copytrading/'));
-        const reqUsernames = extractReqUsernames(p, init && typeof init.body === 'string' ? init.body : '');
-        const tapExtra = reqUsernames ? { reqUsernames } : null;
+        const isMut = isBasedbotHttpMutation(method, p);
+        const reqBodyStr = init && typeof init.body === 'string' ? init.body : '';
+        const reqUsernames = extractReqUsernames(p, reqBodyStr);
+        const reqMeta = extractTrackerReqMeta(p, reqBodyStr);
+        const tapExtra = (reqUsernames || reqMeta)
+          ? { ...(reqUsernames ? { reqUsernames } : {}), ...(reqMeta || null) }
+          : null;
         promise.then(res => {
           try {
             if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
@@ -517,7 +572,10 @@
     }
     if (!hasValidatedWsInit) {
       const looksLikeStream = Boolean(
-        rawData.data != null || rawData.payload != null || rawData.batch != null
+        Array.isArray(rawData)
+        || rawData.data != null || rawData.payload != null || rawData.batch != null
+        || rawData.trades != null || rawData.tokens != null
+        || rawData.txHash != null || rawData.transaction_hash != null
         || rawData.socials != null || rawData.posts != null || rawData.tweets != null
         || rawData.address != null || rawData.token_address != null || rawData.tokenAddress != null
         || rawData.pool_address != null || rawData.market_cap_usd != null
@@ -561,8 +619,9 @@
             writable: true,
             value: function (msg) {
               try {
-                if (msg && typeof msg === 'object' && msg.t === 'init' && typeof msg.url === 'string') {
-                  const wsU = parseWsTapUrl(msg.url);
+                const initUrl = typeof msg?.url === 'string' ? msg.url : (typeof msg?.wsUrl === 'string' ? msg.wsUrl : (typeof msg?.endpoint === 'string' ? msg.endpoint : ''));
+                if (msg && typeof msg === 'object' && (msg.t === 'init' || msg.type === 'init') && initUrl) {
+                  const wsU = parseWsTapUrl(initUrl);
                   if (wsU) {
                     workerBlocked.delete(worker);
                     workerWsUrl.set(worker, wsU);

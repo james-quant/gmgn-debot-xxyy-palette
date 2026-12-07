@@ -16,7 +16,9 @@ globalThis.xxBasedbotPrefs = (() => {
   const storageKeyFor = k => (k === 'language' ? 'language' : 'basedbot_' + k);
   const ZOOM_KEY = 'basedbot_viewZoom';
   const SCOPES_KEY = 'basedbot_viewZoomScopes';
-  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
+  const FAV_ORDER_KEY = 'basedbot_favOrder';
+  const FAV_ORDER_MAX = 500;
+  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'favOrder', 'viewZoom', 'viewZoomScopes', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
   const LS_COLS_KEY = 'xxyy_basedbot_sidebar_cols_v1';
   const LS_PREFS_KEY = 'xxyy_basedbot_prefs_v1';
 
@@ -123,6 +125,13 @@ globalThis.xxBasedbotPrefs = (() => {
     'unichain', 'story', 'plasma', 'xlayer'
   ];
 
+  const CHAIN_ID_SLUG_MAP = Object.freeze({
+    '-1': 'solana', '1': 'eth', '56': 'bsc', '130': 'unichain', '143': 'monad',
+    '196': 'xlayer', '988': 'stable', '1514': 'story', '2741': 'abstract', '4217': 'tempo',
+    '4326': 'megaeth', '4663': 'robinhood', '5042': 'arc', '8453': 'base', '9745': 'plasma',
+    '42161': 'arbitrum', '43114': 'avalanche', '57073': 'ink', '99901': 'elysium', '645749': 'hyperevm'
+  });
+
   function cleanChainFilter(raw) {
     if (raw === null || raw === undefined || typeof raw === 'boolean') return 'auto';
     const s = String(raw).trim().toLowerCase().replace(/[\s_-]+/g, '');
@@ -131,10 +140,17 @@ globalThis.xxBasedbotPrefs = (() => {
     if (s === 'sol' || s === 'solana') return 'solana';
     if (s === 'bnb' || s === 'bnbchain' || s === 'bsc') return 'bsc';
     if (s === 'ethereum' || s === 'eth') return 'eth';
+    if (s === 'ely' || s === 'lava' || s === 'elysium') return 'elysium';
+    if (s === 'rbh' || s === 'robinhood') return 'robinhood';
+    if (s === 'uni' || s === 'unichain') return 'unichain';
+    if (s === 'abs' || s === 'abstract') return 'abstract';
     if (s === 'avax' || s === 'avalanche') return 'avalanche';
     if (s === 'arb' || s === 'arbitrum') return 'arbitrum';
-    if (s === 'hyper' || s === 'hyperevm') return 'hyperevm';
-    if (s === 'xlayer') return 'xlayer';
+    if (s === 'hyper' || s === 'hype' || s === 'hyperevm') return 'hyperevm';
+    if (s === 'xlayer' || s === 'okb') return 'xlayer';
+    const eipM = s.match(/^eip155:(-?\d+)$/);
+    if (eipM && Object.hasOwn(CHAIN_ID_SLUG_MAP, eipM[1])) return CHAIN_ID_SLUG_MAP[eipM[1]];
+    if (/^-?\d+$/.test(s) && Object.hasOwn(CHAIN_ID_SLUG_MAP, s)) return CHAIN_ID_SLUG_MAP[s];
     return CHAIN_FILTERS.includes(s) ? s : 'auto';
   }
 
@@ -222,6 +238,21 @@ globalThis.xxBasedbotPrefs = (() => {
     return valid.length ? valid : ['recent'];
   }
 
+  function cleanFavOrder(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const entry of raw) {
+      if (typeof entry !== 'string') continue;
+      const s = entry.trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+      if (out.length >= FAV_ORDER_MAX) break;
+    }
+    return out;
+  }
+
   function getLs() {
     try {
       if (typeof location !== 'undefined' && location?.protocol === 'chrome-extension:') return null;
@@ -262,6 +293,10 @@ globalThis.xxBasedbotPrefs = (() => {
   let chromeScopesWriteChain = Promise.resolve();
   let latestScopesSnapshot = null;
   const pendingLocalScopeSigs = [];
+  let favOrderOpChain = Promise.resolve();
+  let chromeFavOrderWriteChain = Promise.resolve();
+  let latestFavOrderSnapshot = null;
+  const pendingLocalFavOrderSigs = [];
 
   function updateLatestColsSnapshot(cols, ts) {
     if (!Array.isArray(cols) || !cols.length) return;
@@ -295,6 +330,19 @@ globalThis.xxBasedbotPrefs = (() => {
       if (patch) writePromise = persistScopesPatch(patch);
     });
     scopeOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function enqueueFavOrderMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = favOrderOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavOrderPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavOrderPatch(patch);
+    });
+    favOrderOpChain = stateDone.catch(() => {});
     return stateDone.then(() => writePromise);
   }
 
@@ -401,6 +449,47 @@ globalThis.xxBasedbotPrefs = (() => {
     return Promise.resolve();
   }
 
+  function persistFavOrderPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasFavOrder = Object.hasOwn(patch, FAV_ORDER_KEY);
+    const cleanedOrder = hasFavOrder ? cleanFavOrder(patch[FAV_ORDER_KEY]) : null;
+    if (cleanedOrder) {
+      latestFavOrderSnapshot = cleanedOrder;
+      patch = { ...patch, [FAV_ORDER_KEY]: cleanedOrder };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedOrder && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedOrder) : '';
+      if (trackEcho) pendingLocalFavOrderSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalFavOrderSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalFavOrderSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalFavOrderSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalFavOrderSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalFavOrderSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeFavOrderWriteChain.then(runWrite, runWrite);
+      chromeFavOrderWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
   function hasChromeStorage() {
     return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
   }
@@ -443,6 +532,9 @@ globalThis.xxBasedbotPrefs = (() => {
     if (latestScopesSnapshot && reqKeys.includes(SCOPES_KEY)) {
       merged[SCOPES_KEY] = { ...latestScopesSnapshot };
     }
+    if (latestFavOrderSnapshot && reqKeys.includes(FAV_ORDER_KEY)) {
+      merged[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+    }
     return merged;
   }
 
@@ -469,6 +561,7 @@ globalThis.xxBasedbotPrefs = (() => {
       const modes = Object.fromEntries(parts.map(k => [k, cleanMode(srcState['basedbot_' + k] ?? baseMode)]));
       const opts = Object.fromEntries(optKeys.map(k => [k, cleanOpt(k, srcState['basedbot_' + k])]));
       opts.navItems = cleanNavItems(srcState.basedbot_navItems);
+      opts.favOrder = cleanFavOrder(srcState[FAV_ORDER_KEY]);
       opts.viewZoom = cleanViewZoom(srcState[ZOOM_KEY]);
       opts.viewZoomScopes = cleanViewZoomScopes(srcState[SCOPES_KEY]);
       opts.sidebarCols = cleanCols(srcState.basedbot_sidebarCols, srcState.basedbot_sidebarCollapsed);
@@ -533,6 +626,18 @@ globalThis.xxBasedbotPrefs = (() => {
             }
             latestScopesSnapshot = cleanedScopes;
           }
+          if (key === FAV_ORDER_KEY) {
+            const cleanedOrder = cleanFavOrder(val);
+            const incomingSig = JSON.stringify(cleanedOrder);
+            const matchIdx = pendingLocalFavOrderSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalFavOrderSigs.splice(0, matchIdx + 1);
+              if (pendingLocalFavOrderSigs.length > 0) continue;
+            } else {
+              pendingLocalFavOrderSigs.length = 0;
+            }
+            latestFavOrderSnapshot = cleanedOrder;
+          }
           state[key] = val;
           liveUpdates[key] = val;
           patchForLs[key] = val;
@@ -557,13 +662,14 @@ globalThis.xxBasedbotPrefs = (() => {
     const lsAll = readLsJson(LS_PREFS_KEY);
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot) {
+    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot) {
       if (lsAll && typeof lsAll === 'object') {
         for (const k of keys) {
           if (k in lsAll) state[k] = lsAll[k];
         }
       }
       if (latestScopesSnapshot) state[SCOPES_KEY] = { ...latestScopesSnapshot };
+      if (latestFavOrderSnapshot) state[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
       if (lsCols) {
         const curTs = Number(state.basedbot_sidebarColsTs) || 0;
         const hasCols = Array.isArray(state.basedbot_sidebarCols) && state.basedbot_sidebarCols.length > 0;
@@ -885,23 +991,36 @@ globalThis.xxBasedbotPrefs = (() => {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
 
+  function setFavOrder(nextOrder) {
+    const cleaned = cleanFavOrder(nextOrder);
+    latestFavOrderSnapshot = cleaned;
+    writeLsPrefsPatch({ [FAV_ORDER_KEY]: cleaned });
+    return enqueueFavOrderMutation(() => ({ [FAV_ORDER_KEY]: cleaned }));
+  }
+
   function setLanguage(v) {
     return storageSet({ language: v === 'zh' ? 'zh' : 'en' });
   }
 
   function reset() {
-    return enqueueColMutation(() => {
+    return enqueueColMutation(async () => {
+      try { await favOrderOpChain; } catch {}
+      try { await chromeFavOrderWriteChain; } catch {}
       latestColsSnapshot = null;
       lastColsTs = 0;
       latestScopesSnapshot = null;
       scopeOpChain = Promise.resolve();
       pendingLocalScopeSigs.length = 0;
+      latestFavOrderSnapshot = null;
+      favOrderOpChain = Promise.resolve();
+      pendingLocalFavOrderSigs.length = 0;
       return buildColsPatch(defaultCols(), 0, {
         basedbot_mode: 'xxyy',
         language: defaultLang(),
         ...Object.fromEntries(parts.map(k => ['basedbot_' + k, 'xxyy'])),
         ...Object.fromEntries(optKeys.map(k => ['basedbot_' + k, defaults[k]])),
         basedbot_navItems: [...defaultNavItems],
+        [FAV_ORDER_KEY]: [],
         [ZOOM_KEY]: VIEW_ZOOM_DEFAULT,
         [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES }
       });
@@ -922,6 +1041,7 @@ globalThis.xxBasedbotPrefs = (() => {
     DEFAULT_COL_BG,
     BG_SWATCHES,
     cleanNavItems,
+    cleanFavOrder,
     cleanCols,
     CHAIN_FILTERS,
     cleanChainFilter,
@@ -954,6 +1074,7 @@ globalThis.xxBasedbotPrefs = (() => {
     setViewZoomScope,
     setViewZoomScopes,
     setTokenPriceTop,
+    setFavOrder,
     part: setPart,
     setPart,
     mode: setMode,

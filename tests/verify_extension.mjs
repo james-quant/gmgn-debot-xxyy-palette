@@ -51,12 +51,12 @@ check('node --check passes on all 28 JS files', () => {
   }
 });
 
-// 1. Manifest v1.5.0, strict 4-site content_scripts separation & referenced file completeness
-check('manifest.json v1.5.0, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
+// 1. Manifest v1.5.1, strict 4-site content_scripts separation & referenced file completeness
+check('manifest.json v1.5.1, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
   const m = JSON.parse(raw);
-  assert.equal(m.version, '1.5.0');
-  assert.ok(String(m.action?.default_title || '').includes('1.5.0'), 'default_title should include 1.5.0');
+  assert.equal(m.version, '1.5.1');
+  assert.ok(String(m.action?.default_title || '').includes('1.5.1'), 'default_title should include 1.5.1');
   assert.ok(m.action?.default_popup);
   assert.deepEqual(m.permissions, ['storage'], 'permissions must strictly be ["storage"]');
   assert.equal(m.host_permissions, undefined, 'manifest must not declare host_permissions');
@@ -225,9 +225,9 @@ check('All CSS files have balanced { } braces, closed comments, zero html.dark[ 
   }
 
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui.js'), 'utf8');
-  assert.ok(uiSrc.includes("'1.5.0'"), 'ui.js fallback version should be 1.5.0');
+  assert.ok(uiSrc.includes("'1.5.1'"), 'ui.js fallback version should be 1.5.1');
   for (const vFile of ['popup.js', 'debot.js', 'basedbot.js', 'ave.js']) {
-    assert.ok(readText(vFile).includes("'1.5.0'"), `${vFile} fallback version should be 1.5.0`);
+    assert.ok(readText(vFile).includes("'1.5.1'"), `${vFile} fallback version should be 1.5.1`);
   }
   assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(uiSrc), 'ui.js should contain Liquid Glass backdrop-filter');
 });
@@ -21207,6 +21207,2477 @@ await checkAsync('86. BasedBot Track click-jump stabilization & Watchlist new-to
     assert.equal(newRowAfterDom.querySelector('.xxbb-sb-tok-price')?.textContent, '$0.045', 'Scenario 5: NewTok86 retains live WS $0.045');
 
     ctx.xxBasedbotSidebarSync(false);
+  }
+});
+
+// 87. DeBot native chain expansion (13 chains + Elysium HYPE), strict chain selection persistence, newly monitored wallet track visibility & live wallet-track WS ingestion
+await checkAsync('87. DeBot native chain expansion (elysium/2.2.409), strict chain persistence & newly monitored wallet track visibility', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const plainClone = v => JSON.parse(JSON.stringify(v));
+  const expectedNativeChains = ['solana', 'bsc', 'base', 'eth', 'elysium', 'hyperevm', 'arbitrum', 'robinhood', 'xlayer', 'monad', 'arc', 'stable', 'pharos'];
+
+  // -------------------------------------------------------------------------
+  // 1) Full native DeBot chains, fav all-chain ('全链') support, & Elysium HYPE parsing/filtering
+  // -------------------------------------------------------------------------
+  {
+    const favUrls = [];
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/elysium/100001_0x870000000000000000000000000000000000e187',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({});
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/api/self-select/token/group/list') || u.includes('/api/token/group/list')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({ code: 0, data: [{ group_id: 11, group_name: 'MainFav' }] })
+        };
+      }
+      if (u.includes('/api/self-select/token/group/rank')) {
+        favUrls.push(u);
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            code: 0,
+            data: [
+              { chain: 'solana', address: 'SoFav87Mint11111111111111111111111111111111', symbol: 'SOLFAV', added_time: 2000, market_info: { mkt_cap: 120000, percent_24h: 0.15 } },
+              { chain: 'elysium', address: '0x870000000000000000000000000000000000e187', symbol: 'ELYFAV', added_time: 1900, market_info: { mkt_cap: 350000, percent_24h: 0.25 } },
+              { chain: 'pharos', address: '0x870000000000000000000000000000000000f187', symbol: 'PHRFAV', added_time: 1800, market_info: { mkt_cap: 90000, percent_24h: -0.05 } }
+            ]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({ code: 404 }) };
+    };
+
+    const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+
+    const dp = ctx.xxDebotPrefs;
+    const dh = ctx.xxDebotSidebarHelpers;
+
+    assert.deepEqual(plainClone(dp.DEBOT_NATIVE_CHAINS), expectedNativeChains, 'Scenario 1: debot-prefs exports all 13 native DeBot chains');
+    for (const ch of expectedNativeChains) {
+      assert.equal(dp.CHAIN_FILTERS.includes(ch), true, `Scenario 1: CHAIN_FILTERS includes ${ch}`);
+      assert.equal(dh.DEBOT_SUPPORTED_CHAINS.includes(ch), true, `Scenario 1: DEBOT_SUPPORTED_CHAINS includes ${ch}`);
+    }
+    assert.equal(dp.cleanChainFilter('ely'), 'elysium');
+    assert.equal(dp.cleanChainFilter('lava'), 'elysium');
+    assert.equal(dp.cleanChainFilter('hyper-evm'), 'hyperevm');
+    assert.equal(dp.cleanChainFilter('hyperliquid'), 'hyperevm');
+    assert.equal(dp.cleanChainFilter('hype'), 'hyperevm');
+    assert.equal(dp.cleanChainFilter('pros'), 'pharos');
+    assert.equal(dp.cleanChainFilter('rbh'), 'robinhood');
+    assert.equal(dp.cleanChainFilter('x-layer'), 'xlayer');
+    assert.equal(dp.cleanChainFilter('okb'), 'xlayer');
+    assert.equal(dp.cleanChainFilter('mon'), 'monad');
+    assert.equal(dp.cleanChainFilter('arb'), 'arbitrum');
+    assert.equal(dp.cleanChainFilter('ethereum'), 'eth');
+    assert.equal(dp.cleanChainFilter('follow'), 'auto');
+    assert.equal(dp.cleanChainFilter('bogus_chain'), 'auto');
+
+    assert.equal(dh.unitForDebotChain('/token/elysium/0x123'), 'ELY/ETH', 'Scenario 1: Check 18 unitForDebotChain elysium invariant preserved');
+    assert.equal(dh.unitForDebotChain('/token/hyperevm/0x123'), 'HYPE');
+    assert.equal(dh.unitForDebotChain('/token/pharos/0x123'), 'PROS');
+    const elyUnits = dh.acceptedUnitsForDebotChain('/token/elysium/0x123');
+    for (const u of ['HYPE', 'WHYPE', 'ELY', 'ETH', 'WETH', 'LAVA']) {
+      assert.equal(elyUnits.has(u), true, `Scenario 1: Elysium accepted units includes ${u}`);
+    }
+    assert.equal(dh.parseTrackNativeAmount('1.5 HYPE', 'ELY/ETH'), 1.5, 'Scenario 1: parses 1.5 HYPE under ELY/ETH');
+    assert.equal(dh.parseTrackNativeAmount('2.5 PROS', 'PROS'), 2.5, 'Scenario 1: parses 2.5 PROS under PROS');
+
+    const elyTrackItems = [
+      { kind: 'track', chain: 'elysium', maker: 'W1', dir: 'buy', side: 'buy', amount: '1.5 HYPE', symbol: 'E1', href: '/token/elysium/0x1' },
+      { kind: 'track', chain: 'elysium', maker: 'W2', dir: 'buy', side: 'buy', amount: '0.5 HYPE', symbol: 'E2', href: '/token/elysium/0x2' },
+      { kind: 'track', chain: 'elysium', maker: 'W3', dir: 'sell', side: 'sell', amount: '3.0 HYPE', symbol: 'E3', href: '/token/elysium/0x3' }
+    ];
+    const filteredEly = dh.filterTrackItems(elyTrackItems, { sides: ['buy'], amtOn: true, minAmt: '1' }, 'ELY/ETH');
+    assert.deepEqual(filteredEly.map(x => x.symbol), ['E1'], 'Scenario 1: Elysium HYPE minAmt/side filter keeps >=1 HYPE buy');
+
+    const unitSplit = dh.splitNativeUnitAmount('1.5 HYPE', 'elysium');
+    assert.deepEqual(plainClone(unitSplit), { num: '1.5 ', unit: 'HYPE' }, 'Scenario 1: splitNativeUnitAmount recognizes HYPE on elysium');
+    const amtSpan = makeEl('span', {});
+    dh.syncUnitAmount(amtSpan, '1.5 HYPE', 'elysium');
+    assert.equal(amtSpan.querySelector('.xxdb-sb-unit')?.getAttribute('data-chain'), 'elysium', 'Scenario 1: syncUnitAmount tags HYPE unit span with data-chain=elysium');
+
+    // Mount fav column with chainFilter: 'all'
+    await dp.setCols([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all' }
+    ]);
+    await dp.watch((_m, l, _p, opts) => dh.renderDeBotSidebar(true, l, opts));
+    await tick(30);
+
+    const aside = rowHost.querySelector('aside[data-xxdb-sb]');
+    const chainBtn = aside.querySelector('[data-xxdb-sb-part="chain-btn"]');
+    assert.equal(dh.resolveColEffectiveChain((await dp.getCols())[0]), 'all', 'Scenario 1: resolveColEffectiveChain keeps all for fav');
+    assert.equal(chainBtn.querySelector('span')?.textContent, '全链', 'Scenario 1: fav chainFilter=all renders 全链');
+    assert.ok(aside.querySelector('[data-xxdb-sb-part="chain-menu"] [data-xxdb-chain-opt="all"]'), 'Scenario 1: fav chain menu includes 全链 option');
+    assert.ok(aside.querySelector('[data-xxdb-sb-part="chain-menu"] [data-xxdb-chain-opt="pharos"]'), 'Scenario 1: chain menu includes pharos');
+    assert.ok(favUrls.some(u => u.includes('/api/self-select/token/group/rank') && !u.includes('chain=')), 'Scenario 1: all-chain fav omits &chain= on rank API');
+    const favTitles = aside.querySelectorAll('a[data-xxdb-sb-kind="token"]').map(r => r.querySelector('[data-xxdb-sb-part="title"]')?.textContent);
+    assert.deepEqual(favTitles, ['SOLFAV', 'ELYFAV', 'PHRFAV'], 'Scenario 1: all-chain fav renders Solana + Elysium + Pharos tokens');
+
+    // Passive /api/self-select/token/group/rank without chain= updates all:fav
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'http',
+        path: '/api/self-select/token/group/rank',
+        search: '?group_id=11&duration=24h',
+        body: {
+          code: 0,
+          data: [
+            { chain: 'hyperevm', address: '0x870000000000000000000000000000000000h187', symbol: 'HYPTAP', added_time: 3000, market_info: { mkt_cap: 500000, percent_24h: 0.42 } }
+          ]
+        }
+      }
+    });
+    assert.deepEqual(
+      aside.querySelectorAll('a[data-xxdb-sb-kind="token"]').map(r => r.querySelector('[data-xxdb-sb-part="title"]')?.textContent),
+      ['HYPTAP'],
+      'Scenario 1: passive rank tap without chain= updates all:fav view'
+    );
+
+    // Switching to monitor (does not support 'all') displays '全·ELY' without mutating col.chainFilter
+    aside.querySelector('[data-xxdb-sb-key="monitor"]').click();
+    await tick(20);
+    assert.equal(chainBtn.querySelector('span')?.textContent, '全·ELY', 'Scenario 1: monitor with chainFilter=all displays 全·ELY');
+    assert.equal((await dp.getCols())[0].chainFilter, 'all', 'Scenario 1: switching to monitor does NOT overwrite chainFilter=all');
+    aside.querySelector('[data-xxdb-sb-key="fav"]').click();
+    await tick(20);
+    assert.equal(chainBtn.querySelector('span')?.textContent, '全链', 'Scenario 1: switching back to fav restores 全链');
+
+    dh.renderDeBotSidebar(false);
+  }
+
+  // -------------------------------------------------------------------------
+  // 2) Strict chain persistence across concurrent sortSessionInit, width/bg/font mutations, tab switches, SPA route changes & reload
+  // -------------------------------------------------------------------------
+  {
+    const delay = ms => new Promise(r => setTimeout(r, ms));
+    const sharedStore = {
+      debot_sidebar: 'xxyy',
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        {
+          id: 'c1',
+          tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'],
+          active: 'recent',
+          collapsed: false,
+          width: 288,
+          bg: '',
+          fonts: {},
+          xSub: 'all',
+          cfg: false,
+          chainFilter: 'elysium',
+          trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+          tokSort: { period: '5m', dir: 'desc' }
+        }
+      ],
+      debot_sidebarColsTs: 1000
+    };
+    const makeAsyncChrome = backing => {
+      const listeners = [];
+      return {
+        storage: {
+          local: {
+            async get(reqKeys) {
+              await delay(12);
+              const out = {};
+              for (const k of reqKeys) if (k in backing) out[k] = plainClone(backing[k]);
+              return out;
+            },
+            async set(patch) {
+              await delay(12);
+              const ch = {};
+              for (const [k, v] of Object.entries(patch)) {
+                ch[k] = { oldValue: backing[k], newValue: plainClone(v) };
+                backing[k] = plainClone(v);
+              }
+              for (const l of listeners) l(ch, 'local');
+            }
+          },
+          onChanged: {
+            addListener: fn => listeners.push(fn),
+            removeListener: fn => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
+          }
+        }
+      };
+    };
+
+    const envA = createTestDomEnv({
+      pathname: '/token/solana/100001_So87Init111111111111111111111111111111',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    envA.doc.createElementNS = (_ns, tag) => envA.makeEl(tag);
+    envA.ctx.navigator = { language: 'zh-CN' };
+    envA.ctx.setInterval = () => 1;
+    envA.ctx.clearInterval = () => {};
+    envA.ctx.chrome = makeAsyncChrome(sharedStore);
+    envA.ctx.fetch = async () => ({ ok: true, status: 200, json: async () => ({ code: 0, data: { meta: { token: {}, wallet: {} }, transactions: [], list: [] } }) });
+    const rowHostA = envA.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, envA.makeEl('div', { className: 'flex-1' }));
+    envA.bodyEl.append(envA.makeEl('div', { classes: ['page-wrapper'] }, envA.makeEl('header', {}), envA.makeEl('div', {}, rowHostA)));
+
+    vm.runInNewContext(readText('debot-prefs.js'), envA.ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), envA.ctx);
+    const dpA = envA.ctx.xxDebotPrefs;
+    const dhA = envA.ctx.xxDebotSidebarHelpers;
+
+    // Start watch() (which triggers async chrome.storage.local.get + sortSessionInit updateCol) and fire concurrent mutations
+    const watchPromA = dpA.watch((_m, l, _p, opts) => dhA.renderDeBotSidebar(true, l, opts));
+    await tick(2);
+    const pChain = dpA.setColChainFilter('c1', 'hyperevm');
+    const pWidth = dpA.setColWidth('c1', 360);
+    const pBg = dpA.setColBg('c1', '#0d1520');
+    const pFont = dpA.applyColFontPreset('c1', 'b', 'all');
+    await Promise.all([watchPromA, pChain, pWidth, pBg, pFont]);
+    await tick(35);
+
+    const asideA = rowHostA.querySelector('aside[data-xxdb-sb]');
+    asideA.querySelector('[data-xxdb-sb-key="track"]').click();
+    asideA.querySelector('[data-xxdb-sb-key="fav"]').click();
+    asideA.querySelector('[data-xxdb-sb-key="monitor"]').click();
+    asideA.querySelector('[data-xxdb-sb-key="track"]').click();
+    await tick(50);
+
+    const finalColsA = await dpA.getCols();
+    assert.equal(finalColsA[0].chainFilter, 'hyperevm', 'Scenario 2: chainFilter=hyperevm survives concurrent sortSessionInit + width/bg/font + tab switches');
+    assert.equal(finalColsA[0].width, 360, 'Scenario 2: width=360 survives concurrent mutations');
+    assert.equal(finalColsA[0].bg, '#0d1520', 'Scenario 2: bg=#0d1520 survives concurrent mutations');
+    assert.equal(sharedStore.debot_sidebarCols[0].chainFilter, 'hyperevm', 'Scenario 2: chrome.storage persisted hyperevm');
+    assert.equal(dpA.getColFontPreset(finalColsA[0], 'all'), 'b', 'Scenario 2: font preset B preserved alongside chainFilter');
+
+    // SPA route to Elysium then chainless /track and /favorite -> activeChain remains 'elysium'
+    envA.ctx.location.pathname = '/token/elysium/100001_0x870000000000000000000000000000000000e187';
+    envA.ctx.location.href = 'https://debot.ai' + envA.ctx.location.pathname;
+    dhA.renderDeBotSidebar(true, 'zh', { sidebarCols: finalColsA });
+    assert.equal(dhA.getActiveChain(), 'elysium', 'Scenario 2: activeChain updates to elysium on token route');
+
+    envA.ctx.location.pathname = '/track';
+    envA.ctx.location.href = 'https://debot.ai/track';
+    dhA.pollAll();
+    assert.equal(dhA.getActiveChain(), 'elysium', 'Scenario 2: pollAll on chainless /track preserves activeChain=elysium');
+
+    envA.ctx.location.pathname = '/favorite';
+    envA.ctx.location.href = 'https://debot.ai/favorite';
+    dhA.renderDeBotSidebar(true, 'zh', { sidebarCols: finalColsA });
+    assert.equal(dhA.getActiveChain(), 'elysium', 'Scenario 2: renderDeBotSidebar on chainless /favorite preserves activeChain=elysium');
+
+    // Simulate reload where chrome.storage has older/ts-less cols while LS_COLS_KEY has newer 'pharos'
+    const lsColsBeforeReload = JSON.parse(envA.ctx.localStorage.getItem('xxyy_debot_sidebar_cols_v1'));
+    lsColsBeforeReload.cols[0].chainFilter = 'pharos';
+    lsColsBeforeReload.t = (Number(sharedStore.debot_sidebarColsTs) || 0) + 500;
+    const staleBacking = {
+      debot_sidebar: 'xxyy',
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: plainClone(sharedStore.debot_sidebarCols)
+      // deliberately omit debot_sidebarColsTs to test !Number(state.debot_sidebarColsTs) guard
+    };
+    const envB = createTestDomEnv({
+      pathname: '/token/solana/100001_So87Init111111111111111111111111111111',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    envB.doc.createElementNS = (_ns, tag) => envB.makeEl(tag);
+    envB.ctx.navigator = { language: 'zh-CN' };
+    envB.ctx.setInterval = () => 1;
+    envB.ctx.clearInterval = () => {};
+    envB.ctx.localStorage.setItem('xxyy_debot_sidebar_cols_v1', JSON.stringify(lsColsBeforeReload));
+    envB.ctx.chrome = makeAsyncChrome(staleBacking);
+    envB.ctx.fetch = envA.ctx.fetch;
+    const rowHostB = envB.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, envB.makeEl('div', { className: 'flex-1' }));
+    envB.bodyEl.append(envB.makeEl('div', { classes: ['page-wrapper'] }, envB.makeEl('header', {}), envB.makeEl('div', {}, rowHostB)));
+
+    vm.runInNewContext(readText('debot-prefs.js'), envB.ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), envB.ctx);
+    await envB.ctx.xxDebotPrefs.watch((_m, l, _p, opts) => envB.ctx.xxDebotSidebarHelpers.renderDeBotSidebar(true, l, opts));
+    await tick(30);
+
+    const reloadedCols = await envB.ctx.xxDebotPrefs.getCols();
+    assert.equal(reloadedCols[0].chainFilter, 'pharos', 'Scenario 2: full reload watch() preserves newer LS_COLS_KEY pharos over ts-less chrome.storage');
+    const lsColsAfterReload = JSON.parse(envB.ctx.localStorage.getItem('xxyy_debot_sidebar_cols_v1'));
+    assert.equal(lsColsAfterReload.t, lsColsBeforeReload.t, 'Scenario 2: reload watch() preserves LS_COLS_KEY timestamp without overwriting');
+
+    dhA.renderDeBotSidebar(false);
+    envB.ctx.xxDebotSidebarHelpers.renderDeBotSidebar(false);
+  }
+
+  // -------------------------------------------------------------------------
+  // 3) debot-tap.js mutation vs read classification, slow >35ms group/list merge, wallet mutation clearing & live 42["wallet-track", ...] Elysium ingestion
+  // -------------------------------------------------------------------------
+  {
+    const posted = [];
+    class FakeXHR {
+      constructor() { this.readyState = 0; this.status = 0; this.responseType = ''; this.responseText = ''; this._ls = {}; }
+      open(_m, u) { this._url = u; }
+      send() {}
+      addEventListener(t, fn) { (this._ls[t] ||= []).push(fn); }
+      _finish(status, text) {
+        this.status = status; this.responseText = text; this.readyState = 4;
+        for (const fn of this._ls.readystatechange || []) fn.call(this);
+      }
+    }
+    class FakeWS {
+      constructor() { this._ls = {}; }
+      addEventListener(t, fn) { (this._ls[t] ||= []).push(fn); }
+      _emit(data) { for (const fn of this._ls.message || []) fn({ data }); }
+    }
+    const fakeFetch = async () => ({
+      ok: true, status: 200,
+      clone() { return { text: async () => '' }; }
+    });
+    const tapLoc = { origin: 'https://debot.ai', href: 'https://debot.ai/track' };
+    const tapWin = { location: tapLoc, frameElement: null, XMLHttpRequest: FakeXHR, fetch: fakeFetch, WebSocket: FakeWS };
+    tapWin.top = tapWin;
+    tapWin.postMessage = (msg, targetOrigin) => posted.push({ msg, targetOrigin });
+    const tapCtx = { window: tapWin, location: tapLoc, XMLHttpRequest: FakeXHR, fetch: fakeFetch, WebSocket: FakeWS, URL, URLSearchParams, globalThis: null };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(readText('debot-tap.js'), tapCtx);
+
+    // Method-aware HTTP classification in debot-tap.js
+    await tapCtx.fetch('https://debot.ai/api/wallet/remark', { method: 'GET' });
+    await tapCtx.fetch('https://debot.ai/api/wallet/track/list?chain=solana', { method: 'GET' });
+    await tapCtx.fetch('https://debot.ai/api/wallet/group/hot_token_wallets/0xabc', { method: 'GET' });
+    await tapCtx.fetch('https://debot.ai/api/wallet/track_and_remark/count', { method: 'GET' });
+    await tick(10);
+    assert.equal(posted.length, 0, 'Scenario 3: GET /api/wallet/remark & read-only wallet endpoints emit 0 taps');
+
+    await tapCtx.fetch('https://debot.ai/api/wallet/remark', { method: 'POST', body: '{}' });
+    await tapCtx.fetch('https://debot.ai/api/wallet/track/add', { method: 'POST', body: '{}' });
+    await tapCtx.fetch('https://debot.ai/api/dt_trading/wallet/group', { method: 'POST', body: '{}' });
+    await tapCtx.fetch('https://debot.ai/api/me/tracking', { method: 'POST', body: '{}' });
+    await tick(10);
+    assert.equal(posted.length, 4, 'Scenario 3: POST /api/wallet/remark, /track/add, /dt_trading/wallet/group, /me/tracking all emit mutation taps');
+    for (let i = 0; i < 4; i++) {
+      assert.equal(posted[i].msg.event, 'mutation', `Scenario 3: tap #${i} has event=mutation`);
+      assert.deepEqual(plainClone(posted[i].msg.body), { ok: true }, `Scenario 3: empty-body mutation #${i} falls back to { ok: true }`);
+    }
+
+    const xhrTr = new tapCtx.XMLHttpRequest();
+    xhrTr.open('POST', 'https://debot.ai/api/wallet/track/transactions?chain=elysium');
+    xhrTr.send('{}');
+    xhrTr._finish(200, JSON.stringify({ code: 0, data: { transactions: [], next: '' } }));
+    assert.equal(posted.length, 5, 'Scenario 3: POST /api/wallet/track/transactions captured');
+    assert.equal(posted[4].msg.event, '', 'Scenario 3: POST /api/wallet/track/transactions stays kind=read (event="")');
+
+    // Live Socket.IO 42["wallet-track", ...] frame parsed by debot-tap.js
+    const ws = new tapCtx.WebSocket('wss://debot.ai/socket.io/');
+    const nowSec = Math.floor(Date.now() / 1000);
+    const wsPayload = {
+      user_infos: { group_id_list: [102] },
+      data: {
+        chain: 'elysium',
+        token: '0x870000000000000000000000000000000000e877',
+        token_symbol: 'ELYLIVE',
+        trader: '0x870000000000000000000000000000000000w877',
+        remark: 'ElysiumWhale',
+        op: 'buy',
+        position_action: 'open',
+        base_token: 'HYPE',
+        base_token_amount: 2.5,
+        price: 0.02,
+        mc: 800000,
+        tx: '0xtxHash87A',
+        time: nowSec
+      }
+    };
+    ws._emit('42' + JSON.stringify(['wallet-track', wsPayload]));
+    assert.equal(posted.length, 6, 'Scenario 3: 42["wallet-track", ...] captured by debot-tap.js');
+    assert.equal(posted[5].msg.event, 'wallet-track');
+
+    // Consumer test: slow >35ms /api/wallet/group/list retry when group 101 already has OLD101 trades
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/elysium/100001_0x870000000000000000000000000000000000e877',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({});
+    ctx.localStorage.setItem('follow_wallet_group_selection', JSON.stringify([101]));
+    ctx.localStorage.setItem('follow_wallet_group_selection:100001', JSON.stringify({ selected: [101] }));
+
+    const txCalls = [];
+    let groupListCalls = 0;
+    ctx.fetch = async (url, init = {}) => {
+      const u = String(url || '');
+      if (u.includes('/api/wallet/group/list')) {
+        groupListCalls++;
+        await new Promise(r => setTimeout(r, 80));
+        return {
+          ok: true, status: 200,
+          json: async () => ({ code: 0, data: [{ id: 101, group_name: 'OldGrp' }, { id: 102, group_name: 'NewGrp' }] })
+        };
+      }
+      if (u.includes('/api/wallet/remark/list')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+      }
+      if (u.includes('/api/wallet/track/transactions')) {
+        const reqBody = init?.body ? JSON.parse(init.body) : {};
+        txCalls.push(reqBody);
+        const gIds = reqBody.group_ids || [];
+        if (gIds.includes(102)) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              code: 0,
+              data: {
+                meta: {
+                  token: {
+                    '0x870000000000000000000000000000000000e101': { chain: 'elysium', symbol: 'OLD101', decimals: 18, total_supply: 1e24 },
+                    '0x870000000000000000000000000000000000e102': { chain: 'elysium', symbol: 'NEW102', decimals: 18, total_supply: 1e24 }
+                  },
+                  wallet: {}
+                },
+                transactions: [
+                  { chain: 'elysium', token: '0x870000000000000000000000000000000000e102', base_token: 'HYPE', base_token_amount: 1.8, tx: '0xtx102', time: nowSec - 1, op: 'buy', position_action: 'open', trader: '0xWal102', mc: 400000 },
+                  { chain: 'elysium', token: '0x870000000000000000000000000000000000e101', base_token: 'HYPE', base_token_amount: 1.1, tx: '0xtx101', time: nowSec - 10, op: 'buy', position_action: 'open', trader: '0xWal101', mc: 200000 }
+                ],
+                next: ''
+              }
+            })
+          };
+        }
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            code: 0,
+            data: {
+              meta: {
+                token: { '0x870000000000000000000000000000000000e101': { chain: 'elysium', symbol: 'OLD101', decimals: 18, total_supply: 1e24 } },
+                wallet: {}
+              },
+              transactions: [
+                { chain: 'elysium', token: '0x870000000000000000000000000000000000e101', base_token: 'HYPE', base_token_amount: 1.1, tx: '0xtx101', time: nowSec - 10, op: 'buy', position_action: 'open', trader: '0xWal101', mc: 200000 }
+              ],
+              next: ''
+            }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({ code: 404 }) };
+    };
+
+    const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    const dp = ctx.xxDebotPrefs;
+    const dh = ctx.xxDebotSidebarHelpers;
+
+    assert.deepEqual(plainClone(dh.readLocalTrackGroupIds(ctx.localStorage)), ['101'], 'Scenario 3: readLocalTrackGroupIds reads follow_wallet_group_selection*');
+
+    // Distinct txHash in parseTrackTransactionsApiPayload & getStreamItemKey + prefixed meta.token + numeric chain_id
+    const parsedDup = dh.parseTrackTransactionsApiPayload({
+      code: 0,
+      data: {
+        meta: { token: { '99901_0xTok87': { chain: 'elysium', symbol: 'DUP87' } }, wallet: {} },
+        transactions: [
+          { chain: 99901, token: '99901_0xTok87', base_token: 'HYPE', base_token_amount: 1.2, tx: '0xHashOne', time: nowSec, op: 'buy', trader: '0xWalDup' },
+          { chain: '99901', token: '99901_0xTok87', base_token: 'HYPE', base_token_amount: 1.2, tx: '0xHashTwo', time: nowSec, op: 'buy', trader: '0xWalDup' }
+        ]
+      }
+    }, 'all');
+    assert.equal(parsedDup.items[0].chain, 'elysium', 'Scenario 3: numeric chain 99901 resolves to elysium');
+    assert.equal(parsedDup.items[0].symbol, 'DUP87', 'Scenario 3: prefixed meta.token 99901_0xTok87 resolves symbol DUP87');
+    assert.equal(parsedDup.items[0].txHash, '0xHashOne', 'Scenario 3: parseTrackTransactionsApiPayload prefers tx.tx for txHash');
+    assert.notEqual(
+      dh.getStreamItemKey(parsedDup.items[0]),
+      dh.getStreamItemKey(parsedDup.items[1]),
+      'Scenario 3: same-second identical-amount txs have distinct getStreamItemKey via txHash'
+    );
+    // Same txHash with un-enriched WS short symbol vs enriched REST symbol dedupes cleanly, and older REST never pushes newer WS below index 0
+    const wsRawRow = { ...parsedDup.items[0], symbol: '0xTok8...ok87', amount: '1.2 HYPE', ts: (nowSec + 20) * 1000 };
+    const restEnrichedSameHash = { ...parsedDup.items[0], symbol: 'DUP87', ts: (nowSec + 20) * 1000 };
+    const restOlderOther = { ...parsedDup.items[1], symbol: 'OLDER87', ts: (nowSec - 120) * 1000 };
+    const mergedDedupSort = dh.mergeStreamItems([wsRawRow], [restOlderOther, restEnrichedSameHash], 300, {});
+    assert.equal(mergedDedupSort.items.length, 2, 'Scenario 3: same txHash with differing WS vs REST symbol deduplicates to 1 row');
+    assert.equal(mergedDedupSort.items[0].symbol, 'DUP87', 'Scenario 3: newer ts stays at index 0 ahead of older REST row and keeps enriched REST symbol');
+
+    await dp.setCols([
+      { id: 'c1', tabs: ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all' }
+    ]);
+    await dp.watch((_m, l, _p, opts) => dh.renderDeBotSidebar(true, l, opts));
+
+    // After ~55ms: group/list (80ms) has not finished yet, initial OLD101 rendered
+    await tick(55);
+    const symsBeforeSlowGroups = rowHost.querySelectorAll('[data-xxdb-sb-kind="track"] .xxdb-sb-tok-pill em').map(e => e.textContent);
+    assert.deepEqual(symsBeforeSlowGroups, ['OLD101'], 'Scenario 3: initial fast track response paints OLD101 without blocking on slow group/list');
+
+    // After group/list finishes at 80ms: automatic retry with [101, 102] merges NEW102 even though initial list was non-empty
+    await tick(60);
+    assert.ok(txCalls.some(b => Array.isArray(b.group_ids) && b.group_ids.includes(102)), 'Scenario 3: slow >35ms group/list triggers retry with group 102 even when initial items.length > 0');
+    const symsAfterSlowGroups = rowHost.querySelectorAll('[data-xxdb-sb-kind="track"] .xxdb-sb-tok-pill em').map(e => e.textContent);
+    assert.equal(symsAfterSlowGroups.includes('NEW102'), true, 'Scenario 3: NEW102 from slow group 102 merges into live track DOM');
+
+    // Feed live tapped wallet-track message into consumer -> ELYLIVE renders immediately
+    const txCallsBeforeWs = txCalls.length;
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: posted[5].msg
+    });
+    const symsAfterWs = rowHost.querySelectorAll('[data-xxdb-sb-kind="track"] .xxdb-sb-tok-pill em').map(e => e.textContent);
+    assert.equal(symsAfterWs[0], 'ELYLIVE', 'Scenario 3: live 42["wallet-track", ...] Elysium tx renders immediately in track view');
+    assert.equal(rowHost.textContent.includes('ElysiumWhale'), true, 'Scenario 3: live wallet-track remark renders immediately');
+    assert.equal(rowHost.textContent.includes('2.5 HYPE'), true, 'Scenario 3: live wallet-track HYPE unit renders immediately');
+    assert.equal((dh.getCache('all', 'track') || []).some(it => it.symbol === 'ELYLIVE'), true, 'Scenario 3: live wallet-track merged into all:track cache');
+    await tick(350);
+    assert.equal(txCalls.length > txCallsBeforeWs, true, 'Scenario 3: scheduleDebotNativeFeedRefresh still triggers track API refresh');
+
+    // Test passive /api/wallet/track/transactions syncs all:track even when track tab is not open, and wallet mutation clears caches + triggers refresh
+    const asideTrack = rowHost.querySelector('aside[data-xxdb-sb]');
+    asideTrack.querySelector('[data-xxdb-sb-key="fav"]').click();
+    await tick(20);
+
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'http',
+        path: '/api/wallet/track/transactions', search: '?chain=elysium',
+        body: {
+          code: 0,
+          data: {
+            meta: { token: { '0x870000000000000000000000000000000000e999': { chain: 'elysium', symbol: 'PASSIVE87' } }, wallet: {} },
+            transactions: [{ chain: 'elysium', token: '0x870000000000000000000000000000000000e999', base_token: 'HYPE', base_token_amount: 4.2, tx: '0xtxPassive87', time: nowSec + 5, op: 'buy', trader: '0xWalPassive' }]
+          }
+        }
+      }
+    });
+    assert.equal((dh.getCache('all', 'track') || []).some(it => it.symbol === 'PASSIVE87'), true, 'Scenario 3: passive track/transactions tap updates all:track even when fav tab is open');
+
+    asideTrack.querySelector('[data-xxdb-sb-key="track"]').click();
+    await tick(20);
+    const glBeforeMut = groupListCalls;
+    const txBeforeMut = txCalls.length;
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: posted[0].msg // POST /api/wallet/remark mutation
+    });
+    await tick(30);
+    assert.equal(groupListCalls > glBeforeMut, true, 'Scenario 3: wallet mutation tap clears walletGroupsCache and forces /api/wallet/group/list reload');
+    // Verify 700ms follow-up refresh timer actually fires for indexer lag
+    await tick(750);
+    assert.equal(txCalls.length > txBeforeMut, true, 'Scenario 3: 700ms wallet mutation follow-up refresh fires');
+
+    // Stringified node.data + chain-prefixed meta.token + REST indexer lag returning [] must NOT wipe live WS card
+    let returnEmptyTx = false;
+    const origFetch = ctx.fetch;
+    ctx.fetch = async (url, init) => {
+      if (returnEmptyTx && String(url || '').includes('/api/wallet/track/transactions')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { meta: { token: {}, wallet: {} }, transactions: [], next: '' } }) };
+      }
+      return origFetch(url, init);
+    };
+    returnEmptyTx = true;
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws',
+        path: '/ws', search: '', event: 'wallet-track',
+        body: {
+          meta: { token: { '99901_0x870000000000000000000000000000000000e777': { chain: 'elysium', symbol: 'STRDATA87' } } },
+          user_infos: { group_id_list: [102], remark: 'StrWhale' },
+          data: JSON.stringify({
+            chain_id: 99901,
+            token_address: '99901_0x870000000000000000000000000000000000e777',
+            trader: '0x870000000000000000000000000000000000w777',
+            op: 'buy',
+            base_token: 'HYPE',
+            base_amount: 3.3,
+            tx_hash: '0xStrDataTx87',
+            time: nowSec + 10
+          })
+        }
+      }
+    });
+    assert.equal((dh.getCache('all', 'track') || []).some(it => it.symbol === 'STRDATA87'), true, 'Scenario 3: stringified node.data + 99901_ meta.token ingested into all:track');
+    await tick(350);
+    assert.equal(rowHost.querySelectorAll('[data-xxdb-sb-kind="track"] .xxdb-sb-tok-pill em').some(e => e.textContent === 'STRDATA87'), true, 'Scenario 3: live WS track item survives REST empty-lag refresh');
+
+    dh.renderDeBotSidebar(false);
+  }
+
+  // Single-chain elysium slow >35ms group/list retry when initial group 101 returns only non-elysium items (initialItems.length === 0)
+  {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/elysium/100001_0x870000000000000000000000000000000000e877',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({});
+    ctx.localStorage.setItem('follow_wallet_group_selection', JSON.stringify([101]));
+    ctx.fetch = async (url, init = {}) => {
+      const u = String(url || '');
+      if (u.includes('/api/wallet/group/list')) {
+        await tick(60);
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: [{ id: 101, group_name: 'Old' }, { id: 102, group_name: 'New' }] }) };
+      }
+      if (u.includes('/api/wallet/remark/list')) return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+      if (u.includes('/api/wallet/track/list')) return { ok: true, status: 200, json: async () => ({ code: 0, data: { wallets: [{ address: '0xW1' }] } }) };
+      if (u.includes('/api/wallet/track/transactions')) {
+        const reqBody = init?.body ? JSON.parse(init.body) : {};
+        const gIds = reqBody.group_ids || [];
+        if (gIds.includes(102)) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              code: 0,
+              data: {
+                meta: { token: { '0x870000000000000000000000000000000000e102': { chain: 'elysium', symbol: 'ELYONLY102' } }, wallet: {} },
+                transactions: [{ chain: 'elysium', token: '0x870000000000000000000000000000000000e102', base_token: 'HYPE', base_token_amount: 2.0, tx: '0xely102', time: nowSec, op: 'buy', trader: '0xWal102' }]
+              }
+            })
+          };
+        }
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            code: 0,
+            data: {
+              meta: { token: { SoOther1: { chain: 'solana', symbol: 'SOLONLY101' } }, wallet: {} },
+              transactions: [{ chain: 'solana', token: 'SoOther1', base_token: 'SOL', base_token_amount: 1.0, tx: '0xsol101', time: nowSec - 5, op: 'buy', trader: 'SoWal101' }]
+            }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({ code: 404 }) };
+    };
+    const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    await ctx.xxDebotPrefs.setCols([{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'elysium' }]);
+    await ctx.xxDebotPrefs.watch((_m, l, _p, opts) => ctx.xxDebotSidebarHelpers.renderDeBotSidebar(true, l, opts));
+    await tick(140);
+    const syms = rowHost.querySelectorAll('[data-xxdb-sb-kind="track"] .xxdb-sb-tok-pill em').map(e => e.textContent);
+    assert.deepEqual(syms, ['ELYONLY102'], 'Scenario 3: single-chain elysium slow group/list retry merges ELYONLY102 even when initial unfiltered payload had only non-elysium items');
+    ctx.xxDebotSidebarHelpers.renderDeBotSidebar(false);
+  }
+});
+
+// 88. 4-DEX Track Parity, Side/Bridge/Chain Regressions, WS/REST Reconciliation & Full Token Symbol / Non-Duplicated Leading-Emoji Avatars
+await checkAsync('88. 4-DEX Track parity, side/bridge/chain regressions, WS/REST reconciliation & full-symbol/non-duplicated emoji avatars', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const LONG_EMOJI_SYM = '🩱relay路由新XXY长名称测试代币';
+  const EMOJI_ONLY_SYM = '🩱';
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  // =========================================================================
+  // 1) DeBot: wallet-position-track, REST op/posAct precedence, WS->REST reconciliation, DOM _sell_/group regex, 196/143 chains & emoji/wrapping
+  // =========================================================================
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/100001_SoDb88Tok11111111111111111111111111111',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      debot_sidebar: 'xxyy',
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/api/wallet/group/list') || u.includes('/api/wallet/remark/list')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: [] }) };
+      }
+      if (u.includes('/api/wallet/track/transactions')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { meta: { token: {}, wallet: {} }, transactions: [], next: '' } }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ code: 404 }) };
+    };
+    const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    const dh = ctx.xxDebotSidebarHelpers;
+
+    assert.equal(dh.DEBOT_CHAIN_ID_PREFIXES['196'], 'xlayer', 'DeBot maps chain ID 196 -> xlayer');
+    assert.equal(dh.DEBOT_CHAIN_ID_PREFIXES['143'], 'monad', 'DeBot maps chain ID 143 -> monad');
+
+    // DOM regex fixes: _sell_ underscore boundary + Tailwind group/uppercase false-positive guard via readDeBotTrack
+    assert.equal(dh.resolveTrackActionKey('_sell_'), 'sell', 'DeBot resolveTrackActionKey handles _sell_');
+    assert.equal(dh.resolveTrackActionKey('close_position'), 'sell', 'DeBot resolveTrackActionKey handles close_position');
+    assert.equal(dh.resolveTrackActionKey('reduce_position'), 'sell', 'DeBot resolveTrackActionKey handles reduce_position');
+    assert.equal(dh.resolveTrackActionKey('open_position'), 'buy', 'DeBot resolveTrackActionKey handles open_position');
+    const domTrackDoc = {
+      defaultView: ctx.window,
+      querySelectorAll: sel => {
+        const cardSell = makeEl('a', { className: '_card_88_1 group uppercase', attrs: { href: '/token/solana/SoDomRegexSell88' } },
+          makeEl('span', { className: '_wallet-name_88_1', text: 'DomWal88' }),
+          makeEl('span', { className: '_symbol_88_1', text: 'DOMSELL' }),
+          makeEl('span', { className: '_action_88_1 btn_sell_action' }),
+          makeEl('span', { className: '_native-amount_88_1', text: '1.2 SOL' })
+        );
+        const cardGroup = makeEl('a', { className: '_card_88_1 group uppercase', attrs: { href: '/token/solana/SoDomRegexGroup88' } },
+          makeEl('span', { className: '_wallet-name_88_1', text: 'DomWal88' }),
+          makeEl('span', { className: '_symbol_88_1', text: 'DOMGRP' }),
+          makeEl('span', { className: '_action_88_1 group uppercase' }),
+          makeEl('span', { className: '_native-amount_88_1', text: '1.2 SOL' })
+        );
+        const root = makeEl('div', {}, cardSell, cardGroup);
+        return root.querySelectorAll(sel);
+      }
+    };
+    const domParsedRows = dh.readDeBotTrack(domTrackDoc, 'solana');
+    assert.equal(domParsedRows.length, 2, 'DeBot readDeBotTrack parses DOM test cards');
+    assert.equal(domParsedRows[0].side, 'sell', 'DeBot DOM detects _sell_ in className as sell');
+    assert.equal(domParsedRows[1].side, '', 'DeBot DOM does NOT false-positive Tailwind group/uppercase as buy');
+
+    // REST parser: op='sell' + posAct='open'/'add' stays sell; posAct='reduce_position'/'clear_position' without op -> sell; empty/unknown skipped
+    const restParsed = dh.parseTrackTransactionsApiPayload({
+      code: 0,
+      data: {
+        meta: {
+          token: {
+            '0xTokSellOpen': { chain: 'base', symbol: 'SELLOPEN' },
+            '0xTokReduce': { chain: 'base', symbol: 'REDUCEDB' },
+            '0xTokClear': { chain: 'base', symbol: 'CLEARDB' },
+            '0xTokUnk': { chain: 'base', symbol: 'UNKDB' }
+          },
+          wallet: {}
+        },
+        transactions: [
+          { chain: 'base', token: '0xTokSellOpen', trader: '0xWalDb1', op: 'sell', position_action: 'open', base_token_amount: 0.5, tx: '0xDbTx1', unix_time: nowSec },
+          { chain: 'base', token: '0xTokReduce', trader: '0xWalDb1', position_action: 'reduce_position', base_token_amount: 0.4, tx: '0xDbTx2', unix_time: nowSec - 1 },
+          { chain: 'base', token: '0xTokClear', trader: '0xWalDb1', position_action: 'clear_position', base_token_amount: 0.6, tx: '0xDbTx3', unix_time: nowSec - 2 },
+          { chain: 'base', token: '0xTokUnk', trader: '0xWalDb1', op: 'mystery_op', position_action: 'mystery_pos', base_token_amount: 0.1, tx: '0xDbTx4', unix_time: nowSec - 3 },
+          { chain: 'base', token: '0xTokUnk', trader: '0xWalDb1', base_token_amount: 0.2, tx: '0xDbTx5', unix_time: nowSec - 4 }
+        ]
+      }
+    }, 'base');
+    assert.equal(restParsed.items.length, 3, 'DeBot REST drops unknown/empty op+posAct instead of faking buy');
+    assert.equal(restParsed.items[0].side, 'sell', 'DeBot REST op=sell + position_action=open stays sell');
+    assert.equal(restParsed.items[1].side, 'sell', 'DeBot REST position_action=reduce_position without op -> sell');
+    assert.equal(restParsed.items[1].sideText, '减仓', 'DeBot REST reduce_position maps to 减仓');
+    assert.equal(restParsed.items[2].side, 'sell', 'DeBot REST position_action=clear_position without op -> sell');
+    assert.equal(restParsed.items[2].sideText, '清仓', 'DeBot REST clear_position maps to 清仓');
+    assert.ok(restParsed.items[0].ts === nowSec * 1000, 'DeBot REST parses unix_time');
+
+    // WS-then-REST reconciliation on same txHash (differing side + 0x case)
+    const wsWrongSide = {
+      kind: 'track', chain: 'base', href: '/token/base/0xTokSellOpen', symbol: 'SELLOPEN',
+      walletAddress: '0xAbCdEf1234567890AbCdEf1234567890AbCdEf12', maker: 'Wal1',
+      side: 'buy', dir: 'buy', sideText: '买入', amount: '0.5 ETH', txHash: '0xAbCdTx99', ts: nowSec * 1000, wsProvisional: true
+    };
+    const restRightSide = {
+      kind: 'track', chain: 'base', href: '/token/base/0xtoksellopen', symbol: 'SELLOPEN',
+      walletAddress: '0xabcdef1234567890abcdef1234567890abcdef12', maker: 'Wal1',
+      side: 'sell', dir: 'sell', sideText: '卖出', amount: '0.5 ETH', txHash: '0xabcdtx99', ts: nowSec * 1000
+    };
+    assert.equal(dh.getStreamItemKey(wsWrongSide), dh.getStreamItemKey(restRightSide), 'DeBot getStreamItemKey normalizes 0x case and ignores dir on tr:tx:');
+    const mergedReconciled = dh.mergeStreamItems([wsWrongSide], [restRightSide], 300, {});
+    assert.equal(mergedReconciled.items.length, 1, 'DeBot WS-then-REST deduplicates same txHash to 1 row');
+    assert.equal(mergedReconciled.items[0].side, 'sell', 'DeBot authoritative REST sell overwrites provisional WS buy');
+
+    await ctx.xxDebotPrefs.watch((_m, l, _p, opts) => dh.renderDeBotSidebar(true, l, opts));
+    await tick(30);
+
+    // Live wallet-position-track WS ingestion (reduce_position & clear_position without op + ambiguous dropped) + leading-emoji symbol
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'wallet-position-track',
+        body: {
+          user_infos: { group_id_list: [1], remark: 'PosWhale' },
+          data: JSON.stringify([
+            {
+              chain: 'solana',
+              token_address: 'SoDbPos88Reduce',
+              token_symbol: LONG_EMOJI_SYM,
+              trader: 'SoWalPos88',
+              position_action: 'reduce_position',
+              base_token: 'SOL',
+              base_token_amount: 1.75,
+              tx: 'dbWsReduce88',
+              unix_time: nowSec + 5
+            },
+            {
+              chain: 'solana',
+              token_address: 'SoDbPos88Clear',
+              token_symbol: EMOJI_ONLY_SYM,
+              trader: 'SoWalPos88',
+              position_action: 'clear_position',
+              base_token: 'SOL',
+              base_token_amount: 2.25,
+              tx: 'dbWsClear88',
+              unix_time: nowSec + 4
+            },
+            {
+              chain: 'solana',
+              token_address: 'SoDbPos88Ambig',
+              token_symbol: 'AMBIGWS',
+              trader: 'SoWalPos88',
+              base_token: 'SOL',
+              base_token_amount: 1.0,
+              tx: 'dbWsAmbig88',
+              unix_time: nowSec + 6
+            }
+          ])
+        }
+      }
+    });
+    const dbCacheAfterWs = dh.getCache('all', 'track') || [];
+    assert.equal(dbCacheAfterWs.some(x => x.symbol === 'AMBIGWS'), false, 'DeBot drops ambiguous WS frame without op/position_action');
+    const redRowData = dbCacheAfterWs.find(x => x.txHash === 'dbWsReduce88');
+    const clrRowData = dbCacheAfterWs.find(x => x.txHash === 'dbWsClear88');
+    assert.equal(redRowData?.side, 'sell', 'DeBot wallet-position-track reduce_position without op -> sell');
+    assert.equal(redRowData?.sideText, '减仓', 'DeBot wallet-position-track reduce_position -> 减仓');
+    assert.equal(clrRowData?.side, 'sell', 'DeBot wallet-position-track clear_position without op -> sell');
+    assert.equal(clrRowData?.sideText, '清仓', 'DeBot wallet-position-track clear_position -> 清仓');
+
+    // Verify rendered DOM for full symbol preservation & non-duplicated leading emoji
+    const dbTrackRows = rowHost.querySelectorAll('[data-xxdb-sb-kind="track"]');
+    const emojiTrackRow = dbTrackRows.find(r => r.dataset.xxdbSbHref?.includes('sodbpos88reduce'));
+    assert.ok(emojiTrackRow, 'DeBot renders wallet-position-track row immediately');
+    const dbPill = emojiTrackRow.querySelector('.xxdb-sb-tok-pill');
+    const dbSymEl = dbPill?.querySelector('em');
+    assert.equal(dbSymEl?.textContent, LONG_EMOJI_SYM, 'DeBot preserves full long CJK + emoji symbol without truncation');
+    assert.equal(dbSymEl?.title, LONG_EMOJI_SYM, 'DeBot sets tooltip title on track symbol');
+    assert.equal(dbPill?.querySelector('.xxdb-sb-av-tok'), null, 'DeBot omits duplicate leading-emoji avatar box when tokenAvatar is absent');
+
+    // Broken tokenAvatar triggers onerror once and stays suppressed on subsequent REST tap update
+    const sendRestBroken = mcNum => ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/wallet/track/transactions', search: '',
+        body: {
+          code: 0,
+          data: {
+            meta: {
+              token: { SoDbBrokenAv: { chain: 'solana', symbol: LONG_EMOJI_SYM, logo: 'https://cdn.debot.ai/broken88.png' } },
+              wallet: {}
+            },
+            transactions: [{
+              chain: 'solana', token: 'SoDbBrokenAv', trader: 'SoWalPos88',
+              op: 'sell', base_token_amount: 1, mc: mcNum, tx: 'dbBrokenAv88', unix_time: nowSec + 10
+            }]
+          }
+        }
+      }
+    });
+    sendRestBroken(50000);
+    const brokenRow = rowHost.querySelectorAll('[data-xxdb-sb-kind="track"]').find(r => r.dataset.xxdbSbHref?.includes('sodbbrokenav'));
+    const brokenPill = brokenRow?.querySelector('.xxdb-sb-tok-pill');
+    const brokenImg = brokenPill?.querySelector('.xxdb-sb-av-tok img');
+    assert.ok(brokenImg, 'DeBot renders tokenAvatar img initially');
+    brokenImg.onerror?.();
+    assert.equal(brokenPill?.querySelector('.xxdb-sb-av-tok'), null, 'DeBot removes duplicate leading-emoji avatar on img.onerror');
+    sendRestBroken(99000);
+    assert.equal(brokenPill?.querySelector('.xxdb-sb-av-tok img'), null, 'DeBot does not retry failed tokenAvatar URL on in-place update');
+    assert.equal(brokenRow?.querySelector('.xxdb-sb-tr-foot')?.textContent, '市值: $99K', 'DeBot updated MC in-place via REST tap');
+
+    const dbCss = readText('debot-sidebar.css');
+    assert.ok(/\.xxdb-sb-tok-pill em\s*\{[^}]*white-space:\s*normal/s.test(dbCss), 'debot-sidebar.css enables wrapping on .xxdb-sb-tok-pill em');
+    assert.ok(/\.xxdb-sb-tr-trade\s*\{[^}]*flex-wrap:\s*wrap/s.test(dbCss), 'debot-sidebar.css enables flex-wrap on .xxdb-sb-tr-trade');
+
+    dh.renderDeBotSidebar(false);
+  }
+
+  // =========================================================================
+  // 2) BasedBot: Track parity, empty poll loop guard, chain persistence, emoji dedupe & avFailed persistence
+  // =========================================================================
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/elysium/0xBb88Tok',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      basedbot_sidebar: 'xxyy',
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    let trackFetchCount = 0;
+    ctx.fetch = async url => {
+      if (String(url || '').includes('/api/tracker/trades')) {
+        trackFetchCount++;
+        return { ok: true, status: 200, json: async () => ({ trades: [] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bp = ctx.xxBasedbotPrefs;
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    assert.equal(bp.cleanChainFilter('99901'), 'elysium', 'basedbot-prefs cleanChainFilter maps 99901 -> elysium');
+    assert.equal(bp.cleanChainFilter('eip155:645749'), 'hyperevm', 'basedbot-prefs cleanChainFilter maps eip155:645749 -> hyperevm');
+    assert.equal(bp.cleanChainFilter('rbh'), 'robinhood', 'basedbot-prefs cleanChainFilter maps rbh -> robinhood');
+    assert.equal(bp.cleanChainFilter('okb'), 'xlayer', 'basedbot-prefs cleanChainFilter maps okb -> xlayer');
+
+    assert.equal(bh.resolveTrackActionKey('_sell_'), 'sell', 'BasedBot resolveTrackActionKey handles _sell_');
+    assert.equal(bh.resolveTrackActionKey('Sell All'), 'sell', 'BasedBot resolveTrackActionKey handles Sell All');
+    assert.equal(bh.resolveTrackActionKey('reduce_position'), 'sell', 'BasedBot resolveTrackActionKey handles reduce_position');
+
+    // parseBasedbotTrackPayload: side='swap'+is_buy=false -> sell; position_action='clear_position' -> sell; directionless 'swap' skipped; unix_time & us timestamps; price*supply MC
+    const bbParsed = bh.parseBasedbotTrackPayload({
+      trades: [
+        {
+          chain: 99901, token_address: '0xBbSwapSell', symbol: LONG_EMOJI_SYM, wallet_address: '0xBbWal1',
+          side: 'swap', is_buy: false, volume_native: 1.5, price: 0.002, total_supply: 500000000,
+          txHash: '0xBbHash1', unix_time: nowSec
+        },
+        {
+          chain: 'base', token_address: '0xBbClear', symbol: 'BBCLR', wallet_address: '0xBbWal1',
+          position_action: 'clear_position', volume_native: 0.4, txHash: '0xBbHash2', timestamp: nowSec * 1000000
+        },
+        {
+          chain: 'base', token_address: '0xBbSkipSwap', symbol: 'BBSKIP', wallet_address: '0xBbWal1',
+          side: 'swap', volume_native: 0.9, txHash: '0xBbHash3', unix_time: nowSec - 2
+        }
+      ]
+    }, 'all');
+    assert.equal(bbParsed.length, 2, 'BasedBot skips directionless swap instead of defaulting to buy');
+    assert.equal(bbParsed[0].side, 'sell', 'BasedBot side=swap + is_buy=false resolves to sell');
+    assert.equal(bbParsed[0].mc, '$1M', 'BasedBot computes price * total_supply MC fallback ($1M)');
+    assert.equal(bbParsed[1].side, 'sell', 'BasedBot position_action=clear_position resolves to sell');
+    assert.equal(bbParsed[1].sideText, '清仓', 'BasedBot clear_position -> 清仓');
+    assert.equal(bbParsed[1].tsMs, nowSec * 1000, 'BasedBot parses microsecond timestamps');
+
+    // Empty /api/tracker/trades tap does NOT trigger infinite re-poll
+    await bp.watch((_m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(25);
+    const fetchesBeforeEmptyTap = trackFetchCount;
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/tracker/trades', search: '',
+      body: { trades: [] }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal(trackFetchCount, fetchesBeforeEmptyTap, 'BasedBot empty {trades:[]} read tap does not re-trigger track poll');
+
+    // Broken tokenAvatar -> onerror strips duplicate emoji -> subsequent in-place MC update keeps stripped emoji (avFailed persisted)
+    const bbEmojiBroken = {
+      ...bbParsed[0],
+      tokenAvatar: 'https://cdn.basedbot.app/broken88.png',
+      mc: '$1M',
+      tsMs: (nowSec + 10) * 1000
+    };
+    bh.saveCache('all', 'track', [bbEmojiBroken]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+    const bbPill = rowHost.querySelector('[data-xxbb-sb-kind="track"] .xxbb-sb-tok-pill');
+    const bbSymEl = bbPill?.querySelector('em');
+    const bbAvTok = bbPill?.querySelector('.xxbb-sb-av-tok');
+    const bbAvImg = bbAvTok?.querySelector('img');
+    assert.ok(bbAvImg, 'BasedBot renders tokenAvatar img initially');
+    assert.equal(bbSymEl?.textContent, LONG_EMOJI_SYM, 'BasedBot keeps full symbol with img avatar');
+    assert.equal(bbSymEl?.title, LONG_EMOJI_SYM, 'BasedBot sets full symbol tooltip title');
+    bbAvImg.onerror?.();
+    assert.equal(bbAvTok?.dataset?.avFailed, 'true', 'BasedBot marks avFailed=true on img.onerror');
+    assert.equal(bbSymEl?.textContent, 'relay路由新XXY长名称测试代币', 'BasedBot strips duplicate leading emoji from em after img.onerror');
+
+    // Trigger in-place update with same broken tokenAvatar + updated MC
+    bh.saveCache('all', 'track', [{ ...bbEmojiBroken, mc: '$2.5M' }]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+    assert.equal(bbSymEl?.textContent, 'relay路由新XXY长名称测试代币', 'BasedBot preserves stripped emoji across in-place MC update when avFailed=true');
+    assert.equal(rowHost.querySelector('[data-xxbb-sb-kind="track"] .xxbb-sb-tr-foot')?.textContent, '市值: $2.5M', 'BasedBot updated MC in-place');
+
+    // Emoji-only symbol without avatar hides .xxbb-sb-av-tok cleanly
+    bh.saveCache('all', 'track', [{ ...bbParsed[0], id: 'bb-emoji-only', symbol: EMOJI_ONLY_SYM, tokenAvatar: '', tsMs: (nowSec + 20) * 1000 }]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+    const onlyEmojiPill = rowHost.querySelector('[data-xxbb-sb-kind="track"] .xxbb-sb-tok-pill');
+    assert.equal(onlyEmojiPill?.querySelector('.xxbb-sb-av-tok')?.hidden, true, 'BasedBot hides avatar box on emoji-only token without image');
+    assert.equal(onlyEmojiPill?.querySelector('em')?.textContent, EMOJI_ONLY_SYM, 'BasedBot keeps emoji-only symbol text');
+
+    const bbCss = readText('basedbot-sidebar.css');
+    assert.ok(/\.xxbb-sb-tok-pill em\s*\{[^}]*white-space:\s*normal/s.test(bbCss), 'basedbot-sidebar.css enables wrapping on .xxbb-sb-tok-pill em');
+    assert.ok(/\.xxbb-sb-tr-trade\s*\{[^}]*flex-wrap:\s*wrap/s.test(bbCss), 'basedbot-sidebar.css enables flex-wrap on .xxbb-sb-tr-trade');
+
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // =========================================================================
+  // 3) Ave.ai: position_type/tx_type, tr:tx: overwrite, readAveVirtualTableTrackRows TDZ/title, tap & chain persistence, emoji dedupe
+  // =========================================================================
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve88-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      ave_sidebar: 'xxyy',
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const rowHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, rowHost));
+
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ap = ctx.xxAvePrefs;
+    const ah = ctx.xxAveSidebarHelpers;
+
+    assert.equal(ap.cleanChainFilter('999'), 'hyperliquid', 'ave-prefs cleanChainFilter maps 999 -> hyperliquid');
+    assert.equal(ap.cleanChainFilter('99901'), 'elysium', 'ave-prefs cleanChainFilter maps 99901 -> elysium');
+    assert.equal(ap.cleanChainFilter('4663'), 'robinhood', 'ave-prefs cleanChainFilter maps 4663 -> robinhood');
+    assert.equal(ap.cleanChainFilter('bera'), 'berachain', 'ave-prefs cleanChainFilter maps bera -> berachain');
+
+    assert.equal(ah.resolveAveRecordAction({ position_type: 2 }).actKey, 'sell', 'Ave position_type=2 -> sell');
+    assert.equal(ah.resolveAveRecordAction({ position_type: 2 }).sideText, '减仓', 'Ave position_type=2 -> 减仓');
+    assert.equal(ah.resolveAveRecordAction({ position_type: 3 }).actKey, 'sell', 'Ave position_type=3 -> sell');
+    assert.equal(ah.resolveAveRecordAction({ position_type: 3 }).sideText, '清仓', 'Ave position_type=3 -> 清仓');
+    assert.equal(ah.resolveAveRecordAction({ tx_type: 1 }).actKey, 'sell', 'Ave tx_type=1 -> sell');
+    assert.equal(ah.resolveAveRecordAction({ tx_type: 2 }).actKey, 'transfer', 'Ave tx_type=2 -> transfer');
+    assert.equal(ah.resolveAveRecordAction({ side: 'unknown_event' }).actKey, '', 'Ave unknown side does not default to buy');
+
+    // tr:tx: overwrite across differing side on same txHash
+    const avWsBuy = {
+      kind: 'track', chain: 'bsc', address: '0xAvTok88', href: '/token/0xavtok88-bsc', symbol: LONG_EMOJI_SYM,
+      walletAddress: '0xAvWal88', maker: 'AvWhale', side: 'buy', dir: 'buy', sideText: '买入',
+      amount: '0.5 BNB', txHash: '0xAvTxHash88', ts: nowSec * 1000
+    };
+    const avRestSell = {
+      ...avWsBuy,
+      walletAddress: '0xavwal88', side: 'sell', dir: 'sell', sideText: '卖出', txHash: '0xavtxhash88'
+    };
+    assert.equal(ah.getStreamItemKey(avWsBuy), ah.getStreamItemKey(avRestSell), 'Ave getStreamItemKey normalizes 0x and omits dir for txHash');
+    const avMerged = ah.mergeStreamItems([avWsBuy], [avRestSell], 300, {});
+    assert.equal(avMerged.items.length, 1, 'Ave WS+REST same txHash deduplicates to 1 item');
+    assert.equal(avMerged.items[0].side, 'sell', 'Ave authoritative REST sell overwrites stale buy');
+
+    // readAveVirtualTableTrackRows: empty makerEl.textContent + data-address must NOT throw TDZ ReferenceError & recovers truncated token title
+    const aveTdzWal = '0x880000000000000000000000000000000000a188';
+    ah.ingestAveWalletRemarks({ data: [{ wallet_address: aveTdzWal, remark: 'TdzRemark88', chain: 'bsc' }] }, 'bsc');
+    const vDoc = {
+      querySelectorAll: sel => {
+        if (sel !== '.el-table-v2__row') return [];
+        const c0 = makeEl('div', { className: 'el-table-v2__row-cell', text: '2s' });
+        const c1 = makeEl('div', { className: 'el-table-v2__row-cell', text: '卖出' });
+        const tokA = makeEl('a', { attrs: { href: '/token/0x880000000000000000000000000000000000b188-bsc', title: LONG_EMOJI_SYM }, text: '🩱relay…' });
+        const c2 = makeEl('div', { className: 'el-table-v2__row-cell' }, tokA);
+        const c3 = makeEl('div', { className: 'el-table-v2__row-cell', text: '1.2 BNB' });
+        const c4 = makeEl('div', { className: 'el-table-v2__row-cell', text: '1.2 BNB' });
+        const makerSpan = makeEl('span', { className: 'remark-com-address', attrs: { 'data-address': aveTdzWal } });
+        const c5 = makeEl('div', { className: 'el-table-v2__row-cell' }, makerSpan);
+        return [makeEl('div', { className: 'el-table-v2__row' }, c0, c1, c2, c3, c4, c5)];
+      }
+    };
+    const vRows = ah.readAveVirtualTableTrackRows(vDoc, 'bsc');
+    assert.equal(vRows.length, 1, 'Ave readAveVirtualTableTrackRows parses row with empty maker text without TDZ error');
+    assert.equal(vRows[0].maker, 'TdzRemark88', 'Ave resolves remark from data-address when maker text is empty');
+    assert.equal(vRows[0].symbol, LONG_EMOJI_SYM, 'Ave recovers full title attribute over ... truncated symbol');
+
+    // Leading-emoji fallback char + failedUrl suppression + full symbol rendering
+    assert.equal(ah.pickAvatarFallbackChar(LONG_EMOJI_SYM), 'R', 'Ave pickAvatarFallbackChar skips leading emoji and picks next char');
+    await ap.watch((_m, l, _p, opts) => ctx.xxAveSidebarSync(true, l, opts));
+    await tick(25);
+    const avBrokenRow = { ...avRestSell, avatar: 'https://cdn.ave.ai/broken88.png' };
+    ah.saveCache('all', 'track', [avBrokenRow]);
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols() });
+    const avPill = rowHost.querySelector('[data-xxav-sb-kind="track"] .xxav-sb-tok-pill');
+    const avTokBox = avPill?.querySelector('.xxav-sb-av-tok');
+    const avImg = avTokBox?.querySelector('img');
+    assert.ok(avImg, 'Ave renders token avatar img initially');
+    avImg.onerror?.();
+    assert.equal(avTokBox?.dataset?.failedUrl, 'https://cdn.ave.ai/broken88.png', 'Ave records failedUrl on img.onerror');
+    assert.equal(avTokBox?.querySelector('i')?.textContent, 'R', 'Ave fallback glyph is R (not duplicate leading emoji)');
+    assert.equal(avPill?.querySelector('em')?.textContent, LONG_EMOJI_SYM, 'Ave preserves full long symbol');
+    assert.equal(avPill?.querySelector('em')?.title, LONG_EMOJI_SYM, 'Ave sets tooltip title on symbol');
+
+    const avCss = readText('ave-sidebar.css');
+    assert.ok(/\.xxav-sb-tok-pill em\s*\{[^}]*white-space:\s*normal/s.test(avCss), 'ave-sidebar.css enables wrapping on .xxav-sb-tok-pill em');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // =========================================================================
+  // 4) GMGN: _sell_/position actions, zero-USD base_amount, tr:tx: overwrite, ?chains=sol&chains=bsc, remarks deletion, emoji dedupe
+  // =========================================================================
+  {
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/sol/token/SoGmgn88',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore({
+      sidebar: 'xxyy',
+      sidebarColsVer: 3,
+      sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'track', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'all', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, makeEl('div', {})));
+
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    await ctx.xxPrefs.watch((_m, l, p, o) => ctx.xxSidebarSync(p.sidebar === 'xxyy', l, o));
+    const gh = ctx.xxSidebarHelpers;
+
+    assert.equal(gh.resolveTrackActionKey('_sell_'), 'sell', 'GMGN resolveTrackActionKey handles _sell_');
+    assert.equal(gh.resolveTrackActionKey('wallet_sell_tx'), 'sell', 'GMGN resolveTrackActionKey handles wallet_sell_tx');
+    assert.equal(gh.resolveTrackActionKey('close_position'), 'sell', 'GMGN resolveTrackActionKey handles close_position');
+    assert.equal(gh.resolveTrackActionKey('trans_in'), 'transfer_in', 'GMGN resolveTrackActionKey handles trans_in');
+
+    const gmParsed = gh.parseGmgnTrackTradesPayload({
+      code: 0,
+      data: {
+        list: [
+          {
+            id: 1, chain: 'bsc', maker: '0xGmWal88', base_address: '0xGmTok88',
+            side: 'reduce_position', amount_usd: 0, base_amount: 125,
+            base_token: { symbol: LONG_EMOJI_SYM }, transaction_hash: '0xGmTx88', timestamp: nowSec
+          },
+          {
+            id: 2, chain: 'sol', maker: 'SoGmWal88', base_address: 'SoGmTok88',
+            side: 'trans_in', amount_usd: 0, base_amount: 42,
+            base_token: { symbol: 'XFER88' }, transaction_hash: 'SoGmTx88', timestamp: nowSec - 1
+          }
+        ]
+      }
+    }, '');
+    assert.equal(gmParsed.length, 2, 'GMGN parseGmgnTrackTradesPayload parses reduce_position & trans_in');
+    assert.equal(gmParsed[0].dir, 'sell', 'GMGN reduce_position -> sell');
+    assert.equal(gmParsed[0].sideText, '卖出 (减仓)', 'GMGN reduce_position -> 卖出 (减仓)');
+    assert.equal(gmParsed[0].amount, `125 ${LONG_EMOJI_SYM}`, 'GMGN zero-USD trade falls back to base_amount + symbol');
+    assert.equal(gmParsed[1].dir, 'transfer', 'GMGN trans_in -> transfer');
+    assert.equal(gmParsed[1].sideText, '转入', 'GMGN trans_in -> 转入');
+
+    // tr:tx: overwrite on differing side with 0x mixed-case txHash
+    const gmStaleBuy = { ...gmParsed[0], dir: 'buy', sideText: '买入', txHash: '0xGMTX88#1', wsProvisional: true };
+    assert.equal(gh.getStreamItemKey(gmStaleBuy), gh.getStreamItemKey(gmParsed[0]), 'GMGN getStreamItemKey normalizes 0x and omits dir on tr:tx:');
+    const gmMerged = gh.mergeStreamItems([gmStaleBuy], [gmParsed[0]], 300, {});
+    assert.equal(gmMerged.items.length, 1, 'GMGN WS+REST same txHash deduplicates to 1 row');
+    assert.equal(gmMerged.items[0].dir, 'sell', 'GMGN authoritative REST sell overwrites provisional buy');
+
+    // Repeated ?chains=sol&chains=bsc multi-chain tap routes to 'all' ('') scope
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/vas/api/v1/follow/follow_wallet_trade_list',
+      search: '?chains=sol&chains=bsc',
+      frameFeed: 'track', frameChain: 'all', xTab: '', ts: Date.now(),
+      body: {
+        code: 0,
+        data: {
+          list: [
+            { id: 10, chain: 'sol', maker: 'SoGmMulti88', base_address: 'SoMultiTok88', side: 'sell', quote_amount: 1.2, quote_symbol: 'SOL', base_token: { symbol: LONG_EMOJI_SYM }, transaction_hash: 'SoMultiTx88', timestamp: nowSec + 5 },
+            { id: 11, chain: 'bsc', maker: '0xBscMulti88', base_address: '0xBscMultiTok88', side: 'buy', quote_amount: 0.3, quote_symbol: 'BNB', base_token: { symbol: 'BSC88' }, transaction_hash: '0xBscMultiTx88', timestamp: nowSec + 4 }
+          ]
+        }
+      }
+    }, ctx.window, 'https://gmgn.ai');
+    const gmAllTrack = gh.getCache('', 'track') || [];
+    assert.equal(gmAllTrack.some(x => x.chain === 'sol' && x.symbol === LONG_EMOJI_SYM), true, 'GMGN ?chains=sol&chains=bsc tap populates sol track in all scope');
+    assert.equal(gmAllTrack.some(x => x.chain === 'bsc' && x.symbol === 'BSC88'), true, 'GMGN ?chains=sol&chains=bsc tap populates bsc track in all scope');
+
+    // Verify rendered GMGN track pill: non-duplicated leading-emoji avatar ('r') + full symbol + tooltip title
+    const gmPill = bodyEl.querySelector('[data-xxsb-kind="track"] .sb-tok-pill');
+    const gmAvI = gmPill?.querySelector('.sb-av-tok i');
+    const gmSymEl = gmPill?.querySelector('em');
+    assert.equal(gmAvI?.textContent, 'r', 'GMGN leading-emoji avatar skips 🩱 and falls back to r');
+    assert.equal(gmSymEl?.textContent, LONG_EMOJI_SYM, 'GMGN preserves full long symbol without truncation');
+    assert.equal(gmSymEl?.title, LONG_EMOJI_SYM, 'GMGN sets tooltip title on track symbol');
+
+    const gmCss = readText('sidebar.css');
+    assert.ok(/\.sb-tok-pill em\s*\{[^}]*white-space:\s*normal/s.test(gmCss), 'sidebar.css enables wrapping on .sb-tok-pill em');
+    ctx.xxSidebarSync(false);
+  }
+});
+
+// 89. 4-DEX Watchlist anti-flicker/anti-shrinkage (Part A) and manual drag-reorder + favOrder persistence (Part B)
+await checkAsync('4-DEX Watchlist Part A (GET mutation guard, partial-group protection, price/scrollTop safety) & Part B (favOrder persistence, multi-row drag reorder, click suppression, reset, CSS)', async () => {
+  const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
+  const hostForOrigin = orig => {
+    try { return new URL(orig).hostname; } catch { return ''; }
+  };
+
+  function runTapMethodGuardTest({ file, origin, pathname, readUrl, mutUrl, mutBody }) {
+    const posted = [];
+    class FakeXHR {
+      constructor() {
+        this.readyState = 0;
+        this.status = 0;
+        this.responseType = '';
+        this.responseText = '';
+        this.response = null;
+        this._listeners = {};
+        this.onreadystatechange = null;
+      }
+      open(method, url) {
+        this._reqMethod = method;
+        this._reqUrl = url;
+      }
+      send(body) {
+        this._reqBody = body;
+      }
+      addEventListener(type, fn) {
+        (this._listeners[type] ||= []).push(fn);
+      }
+      _finish(payload = { code: 0, data: {} }) {
+        this.status = 200;
+        this.responseText = JSON.stringify(payload);
+        this.readyState = 4;
+        if (typeof this.onreadystatechange === 'function') this.onreadystatechange();
+        for (const fn of this._listeners.readystatechange || []) fn.call(this);
+        for (const fn of this._listeners.loadend || []) fn.call(this);
+      }
+    }
+    const fakeFetch = async (_input, _init) => ({
+      ok: true,
+      status: 200,
+      clone() {
+        return { text: async () => JSON.stringify({ code: 0, data: [] }) };
+      }
+    });
+    const win = {
+      location: { origin, hostname: hostForOrigin(origin), href: `${origin}${pathname}`, pathname, search: '' },
+      XMLHttpRequest: FakeXHR,
+      fetch: fakeFetch,
+      frameElement: null,
+      addEventListener() {},
+      removeEventListener() {},
+      postMessage(msg, targetOrigin) {
+        posted.push({ msg, targetOrigin });
+      }
+    };
+    win.window = win;
+    win.top = win;
+    const ctx = vm.createContext({
+      window: win,
+      self: win,
+      globalThis: undefined,
+      document: { documentElement: { getAttribute: () => null, dataset: {} } },
+      location: win.location,
+      XMLHttpRequest: FakeXHR,
+      fetch: fakeFetch,
+      URL,
+      URLSearchParams,
+      WebSocket: class { constructor() {} send() {} close() {} addEventListener() {} },
+      Promise,
+      Set,
+      Map,
+      Error,
+      Date,
+      Math,
+      JSON,
+      String,
+      Number,
+      Boolean,
+      Array,
+      Object,
+      RegExp
+    });
+    ctx.globalThis = ctx;
+    vm.runInContext(readText(file), ctx);
+
+    const isMutMsg = p => p.msg?.event === 'mutation' || p.msg?.kind === 'mutation';
+
+    return (async () => {
+      for (const method of ['GET', 'HEAD', 'OPTIONS']) {
+        posted.length = 0;
+        const xhr = new win.XMLHttpRequest();
+        xhr.open(method, `${origin}${readUrl}`);
+        xhr.send(null);
+        xhr._finish({ code: 0, data: [] });
+
+        const xhrMutPath = new win.XMLHttpRequest();
+        xhrMutPath.open(method, `${origin}${mutUrl}`);
+        xhrMutPath.send(null);
+        xhrMutPath._finish({ code: 0, ok: true });
+
+        await win.fetch(`${origin}${mutUrl}`, { method });
+        await new Promise(r => setTimeout(r, 0));
+        assert.equal(
+          posted.some(isMutMsg),
+          false,
+          `${file}: ${method} must NEVER emit mutation`
+        );
+      }
+
+      posted.length = 0;
+      const mutXhr = new win.XMLHttpRequest();
+      mutXhr.open('POST', `${origin}${mutUrl}`);
+      mutXhr.send(JSON.stringify(mutBody || {}));
+      mutXhr._finish({ code: 0, ok: true, data: { ok: true } });
+      assert.equal(
+        posted.some(isMutMsg),
+        true,
+        `${file}: POST to ${mutUrl} emits mutation`
+      );
+    })();
+  }
+
+  function installRectMocks(list, getRows, rowH = 40) {
+    list.getBoundingClientRect = () => ({ top: 0, bottom: 300, left: 0, right: 320, width: 320, height: 300 });
+    for (const r of getRows()) {
+      r.getBoundingClientRect = () => {
+        const curRows = getRows();
+        const idx = curRows.indexOf(r);
+        const top = (idx >= 0 ? idx : 0) * rowH;
+        return { top, bottom: top + rowH, left: 0, right: 320, width: 320, height: rowH };
+      };
+    }
+  }
+
+  function fireClick(list, row) {
+    let stopped = false;
+    const ev = {
+      type: 'click',
+      button: 0,
+      target: row,
+      currentTarget: row,
+      isTrusted: true,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { stopped = true; },
+      stopImmediatePropagation() { stopped = true; }
+    };
+    list.dispatchEvent(ev);
+    if (!stopped) row.dispatchEvent(ev);
+    return ev;
+  }
+
+  async function runDragScenario({
+    label,
+    list,
+    ctxWin,
+    getRows,
+    rowKeyAttr,
+    expectedInitialKeys,
+    expectedDraggedKeys,
+    getNavCount,
+    getSortDir,
+    resetContainer,
+    sortResetSel,
+    expectedResetKeys,
+    getSavedOrder
+  }) {
+    const readRowKeys = () => getRows().map(r => String(r.getAttribute(rowKeyAttr) || r.dataset[rowKeyAttr] || '').toLowerCase());
+    const normKeys = arr => arr.map(s => String(s || '').toLowerCase());
+    const initialRows = getRows();
+    assert.deepEqual(
+      readRowKeys(),
+      normKeys(expectedInitialKeys),
+      `${label}: initial fav row order before drag`
+    );
+    installRectMocks(list, getRows, 40);
+
+    const dragRow = initialRows[0];
+    const normalRow = initialRows[1];
+    assert.equal(dragRow.dataset.favDraggable, 'true', `${label}: fav row carries data-fav-draggable="true"`);
+
+    // 1. Sub-threshold move (<5px) must NOT activate drag
+    list.dispatchEvent({
+      type: 'pointerdown',
+      button: 0,
+      pointerId: 1,
+      clientY: 20,
+      target: dragRow,
+      preventDefault() {},
+      stopPropagation() {}
+    });
+    list.dispatchEvent({ type: 'pointermove', pointerId: 1, clientY: 23, preventDefault() {} });
+    assert.notEqual(list.dataset.favDragging, 'true', `${label}: <5px pointermove does not start drag`);
+    assert.notEqual(dragRow.dataset.favDragActive, 'true', `${label}: <5px pointermove does not mark row dragging`);
+
+    // 2. Single-move multi-row downward jump past 3rd row midpoint (row 2 mid = 100 -> clientY 110)
+    list.dispatchEvent({ type: 'pointermove', pointerId: 1, clientY: 110, preventDefault() {} });
+    assert.equal(list.dataset.favDragging, 'true', `${label}: drag activates data-fav-dragging="true" on list`);
+    assert.equal(dragRow.dataset.favDragActive, 'true', `${label}: dragged row carries data-fav-drag-active="true"`);
+    assert.deepEqual(
+      readRowKeys(),
+      normKeys(expectedDraggedKeys),
+      `${label}: single-move multi-row drag lands dragged row in target slot`
+    );
+
+    // 3. pointerup commits order, clears drag attributes, auto-resets tokSort.dir -> 'none'
+    list.dispatchEvent({ type: 'pointerup', pointerId: 1, clientY: 110, preventDefault() {} });
+    await tick(15);
+    assert.notEqual(list.dataset.favDragging, 'true', `${label}: pointerup clears data-fav-dragging`);
+    assert.notEqual(dragRow.dataset.favDragActive, 'true', `${label}: pointerup clears data-fav-drag-active`);
+    assert.equal(getSortDir(), 'none', `${label}: manual drag auto-resets tokSort.dir to none`);
+    assert.equal(getSavedOrder().length, 3, `${label}: manual drag persists favOrder`);
+
+    // 4. Follow-up click after drag is suppressed (no SPA nav!)
+    const navBeforeSuppressed = getNavCount();
+    const dropClick = fireClick(list, dragRow);
+    assert.equal(dropClick.defaultPrevented, true, `${label}: post-drag click calls preventDefault`);
+    assert.equal(getNavCount(), navBeforeSuppressed, `${label}: post-drag click does NOT trigger SPA navigation`);
+
+    // 5. Normal click after suppression window navigates normally
+    await tick(420);
+    const navBeforeNormal = getNavCount();
+    fireClick(list, normalRow);
+    assert.equal(getNavCount(), navBeforeNormal + 1, `${label}: normal click triggers navigation`);
+
+    // 6. Existing sort-default button preserved + [data-fav-order-reset="true"] resets favOrder
+    assert.ok(resetContainer.querySelector(sortResetSel), `${label}: existing sort reset button (${sortResetSel}) remains intact`);
+    const favResetBtn = resetContainer.querySelector('[data-fav-order-reset="true"]');
+    assert.ok(favResetBtn, `${label}: [data-fav-order-reset="true"] button rendered after manual order`);
+    favResetBtn.click();
+    await tick(15);
+    assert.equal(getSavedOrder().length, 0, `${label}: clicking fav-order reset clears favOrder`);
+    assert.deepEqual(
+      readRowKeys(),
+      normKeys(expectedResetKeys),
+      `${label}: clicking fav-order reset restores native order`
+    );
+  }
+
+  // ---- Part A.1: Read-only GET/HEAD/OPTIONS never emit mutation across all 4 tap scripts ----
+  await runTapMethodGuardTest({
+    file: 'debot-tap.js',
+    origin: 'https://debot.ai',
+    pathname: '/token/solana/SoDb89',
+    readUrl: '/api/self-select/token/group/list',
+    mutUrl: '/api/self-select/token/group/edit',
+    mutBody: { token: 'SoDb89' }
+  });
+  await runTapMethodGuardTest({
+    file: 'basedbot-tap.js',
+    origin: 'https://basedbot.app',
+    pathname: '/token/solana/SoBb89',
+    readUrl: '/api/watchlist',
+    mutUrl: '/api/watchlist',
+    mutBody: { token: 'SoBb89' }
+  });
+  await runTapMethodGuardTest({
+    file: 'ave-tap.js',
+    origin: 'https://ave.ai',
+    pathname: '/token/SoAve89-solana',
+    readUrl: '/v2api/uniform_monitor/v1/tokens/favorite',
+    mutUrl: '/v2api/uniform_monitor/v1/tokens/favorite/add',
+    mutBody: { token: 'SoAve89' }
+  });
+  await runTapMethodGuardTest({
+    file: 'gmgn-tap.js',
+    origin: 'https://gmgn.ai',
+    pathname: '/sol/token/SoGm89',
+    readUrl: '/api/v1/follow_token/list',
+    mutUrl: '/api/v1/follow_token/add',
+    mutBody: { token_address: 'SoGm89' }
+  });
+
+  // ---- Part A.2 + B: Live DEX environments (DeBot, BasedBot, Ave.ai, GMGN) ----
+
+  // 1) DeBot
+  {
+    const rawDbStore = {
+      debot_sidebar: 'xxyy',
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const chromeStore = makeChromeStore(rawDbStore);
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoDbTokA89',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = chromeStore;
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, makeEl('div', { className: 'flex-1' }));
+    const pageWrap = makeEl('div', { classes: ['page-wrapper'] },
+      makeEl('header', {}),
+      makeEl('span', { text: 'MC: $420K' }),
+      makeEl('span', { text: '24h: +12.5%' }),
+      makeEl('div', {}, rowHost)
+    );
+    bodyEl.append(pageWrap);
+
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    const dp = ctx.xxDebotPrefs;
+    const dh = ctx.xxDebotSidebarHelpers;
+
+    // Price safety in readCurrentDeBotTokenDomMeta when DOM lacks current price
+    const dbDomSample = [
+      { id: 'a', chain: 'solana', address: 'SoDbTokA89', href: '/token/solana/SoDbTokA89', symbol: 'DBA', price: 0.42, priceNum: 0.42, priceText: '$0.42', mc: '$300K', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoDbTokB89', href: '/token/solana/SoDbTokB89', symbol: 'DBB', chg24: 20 },
+      { id: 'c', chain: 'solana', address: 'SoDbTokC89', href: '/token/solana/SoDbTokC89', symbol: 'DBC', chg24: 30 }
+    ];
+    dh.saveCache('solana', 'fav', dbDomSample);
+    const metaFallback = dh.readCurrentDeBotTokenDomMeta(doc);
+    assert.equal(metaFallback?.mc, '$420K', 'DeBot readCurrentDeBotTokenDomMeta extracts DOM MC');
+    const afterDomFav = dh.getCache('solana', 'fav') || [];
+    assert.equal(afterDomFav[0]?.priceNum, 0.42, 'DeBot readCurrentDeBotTokenDomMeta preserves cached fav priceNum instead of zeroing');
+    assert.equal(afterDomFav[0]?.priceText, '$0.42', 'DeBot readCurrentDeBotTokenDomMeta preserves cached fav priceText');
+    assert.equal(afterDomFav[0]?.mc, '$420K', 'DeBot readCurrentDeBotTokenDomMeta applies updated DOM MC to cached item');
+
+    // Pure ordering & mergeFavOrderAfterDrag off-chain preservation
+    const sampleItems = [
+      { id: 'a', chain: 'solana', address: 'SoDbTokA89', href: '/token/solana/SoDbTokA89', symbol: 'DBA', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoDbTokB89', href: '/token/solana/SoDbTokB89', symbol: 'DBB', chg24: 20 },
+      { id: 'c', chain: 'solana', address: 'SoDbTokC89', href: '/token/solana/SoDbTokC89', symbol: 'DBC', chg24: 30 }
+    ];
+    const offKey = 'base:0xdbother89';
+    const reordered = dh.applyFavManualOrder(sampleItems, [dh.getFavOrderKey(sampleItems[2]), dh.getFavOrderKey(sampleItems[0])], 'solana');
+    assert.deepEqual(reordered.map(x => x.symbol), ['DBC', 'DBB', 'DBA'], 'DeBot applyFavManualOrder reorders matched slots by favOrder');
+    const mergedOrder = dh.mergeFavOrderAfterDrag([dh.getFavOrderKey(sampleItems[0]), offKey], sampleItems, [sampleItems[1], sampleItems[2], sampleItems[0]], 'solana');
+    assert.ok(mergedOrder.includes(offKey), 'DeBot mergeFavOrderAfterDrag preserves off-chain favOrder keys');
+
+    // Seed fav items directly into cache, render, check scrollTop preservation & live drag reorder
+    let dbNavCount = 0;
+    doc.documentElement.addEventListener('xxdb:spa-nav', () => { dbNavCount++; });
+    await dp.watch((_m, l, _p, opts) => dh.renderDeBotSidebar(true, l, opts));
+    dh.saveCache('solana', 'fav', sampleItems);
+    await tick(20);
+    dh.renderDeBotSidebar(true, 'zh', { sidebarCols: await dp.getCols() });
+
+    const listEl = bodyEl.querySelector('[data-xxdb-sb-part="list"]');
+    assert.ok(listEl, 'DeBot rendered fav list');
+    // scrollTop preservation across aside detach/re-attach in ensureDock
+    listEl.scrollTop = 140;
+    const asideEl = listEl.closest('aside[data-col-id]');
+    asideEl.remove();
+    dh.renderDeBotSidebar(true, 'zh', { sidebarCols: await dp.getCols() });
+    assert.equal(listEl.scrollTop, 140, 'DeBot ensureDock preserves view.list.scrollTop across re-parent');
+
+    await runDragScenario({
+      label: 'DeBot',
+      list: listEl,
+      ctxWin: ctx.window,
+      getRows: () => listEl.children.filter(c => c.dataset?.favDraggable === 'true'),
+      rowKeyAttr: 'data-xxdb-sb-href',
+      expectedInitialKeys: ['/token/solana/SoDbTokA89', '/token/solana/SoDbTokB89', '/token/solana/SoDbTokC89'],
+      expectedDraggedKeys: ['/token/solana/SoDbTokB89', '/token/solana/SoDbTokC89', '/token/solana/SoDbTokA89'],
+      getNavCount: () => dbNavCount,
+      getSortDir: () => (rawDbStore.debot_sidebarCols || [])[0]?.tokSort?.dir,
+      resetContainer: asideEl,
+      sortResetSel: '[data-xxdb-sort-reset="true"]',
+      expectedResetKeys: ['/token/solana/SoDbTokA89', '/token/solana/SoDbTokB89', '/token/solana/SoDbTokC89'],
+      getSavedOrder: () => rawDbStore.debot_favOrder || []
+    });
+
+    // Prefs persistence + reset()
+    await dp.setFavOrder(['solana:SoDbTokC89', 'base:0xOffChainDb']);
+    const loadedDbOrder = (await chromeStore.storage.local.get(['debot_favOrder'])).debot_favOrder;
+    assert.deepEqual(Array.from(loadedDbOrder || []), Array.from(dp.cleanFavOrder(['solana:SoDbTokC89', 'base:0xOffChainDb'])), 'DeBot debot_favOrder persists in chrome.storage.local');
+    await dp.reset();
+    assert.deepEqual(Array.from(rawDbStore.debot_favOrder || []), [], 'DeBot reset() clears debot_favOrder');
+    dh.renderDeBotSidebar(false);
+  }
+
+  // 2) BasedBot
+  {
+    const rawBbStore = {
+      basedbot_sidebar: 'xxyy',
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const chromeStore = makeChromeStore(rawBbStore);
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoBbTokA89',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = chromeStore;
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let bbNavCount = 0;
+    ctx.xxBasedbotChartHelpers = { spaNavigateBasedbot: () => { bbNavCount++; return true; } };
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, rowHost));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bp = ctx.xxBasedbotPrefs;
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    const bbItems = [
+      { id: 'a', chain: 'solana', address: 'SoBbTokA89', href: '/token/solana/SoBbTokA89', symbol: 'BBA', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoBbTokB89', href: '/token/solana/SoBbTokB89', symbol: 'BBB', chg24: 20 },
+      { id: 'c', chain: 'solana', address: 'SoBbTokC89', href: '/token/solana/SoBbTokC89', symbol: 'BBC', chg24: 30 }
+    ];
+    const offKey = 'base:0xoffbb89';
+    const bbMergedOrder = bh.mergeFavOrderAfterDrag([bh.getFavOrderKey(bbItems[0]), offKey], bbItems, [bbItems[1], bbItems[2], bbItems[0]], 'solana');
+    assert.ok(bbMergedOrder.includes(offKey), 'BasedBot mergeFavOrderAfterDrag preserves off-chain keys');
+
+    await bp.watch((_m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    bh.saveCache('solana', 'fav', bbItems);
+    await tick(20);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+
+    const listEl = bodyEl.querySelector('[data-xxbb-sb-part="list"]');
+    assert.ok(listEl, 'BasedBot rendered fav list');
+    listEl.scrollTop = 140;
+    const asideEl = listEl.closest('aside[data-col-id]');
+    asideEl.remove();
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+    assert.equal(listEl.scrollTop, 140, 'BasedBot ensureDock preserves view.list.scrollTop across re-parent');
+
+    await runDragScenario({
+      label: 'BasedBot',
+      list: listEl,
+      ctxWin: ctx.window,
+      getRows: () => listEl.children.filter(c => c.dataset?.favDraggable === 'true'),
+      rowKeyAttr: 'data-xxbb-sb-href',
+      expectedInitialKeys: ['/token/solana/SoBbTokA89', '/token/solana/SoBbTokB89', '/token/solana/SoBbTokC89'],
+      expectedDraggedKeys: ['/token/solana/SoBbTokB89', '/token/solana/SoBbTokC89', '/token/solana/SoBbTokA89'],
+      getNavCount: () => bbNavCount,
+      getSortDir: () => (rawBbStore.basedbot_sidebarCols || [])[0]?.tokSort?.dir,
+      resetContainer: asideEl,
+      sortResetSel: '[data-sort-default="true"]',
+      expectedResetKeys: ['/token/solana/SoBbTokA89', '/token/solana/SoBbTokB89', '/token/solana/SoBbTokC89'],
+      getSavedOrder: () => rawBbStore.basedbot_favOrder || []
+    });
+    await bp.setFavOrder(['solana:SoBbTokC89', 'base:0xOffBb89']);
+    assert.equal(rawBbStore.basedbot_favOrder?.length, 2, 'BasedBot persists basedbot_favOrder');
+    await bp.reset();
+    assert.deepEqual(Array.from(rawBbStore.basedbot_favOrder || []), [], 'BasedBot reset() clears basedbot_favOrder');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // 3) Ave.ai
+  {
+    const rawAvStore = {
+      ave_sidebar: 'xxyy',
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const chromeStore = makeChromeStore(rawAvStore);
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAveTokA89-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = chromeStore;
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let aveNavCount = 0;
+    doc.documentElement.addEventListener('xxav:spa-nav', () => { aveNavCount++; });
+    ctx.window.history = { pushState: () => { aveNavCount++; } };
+    ctx.history = ctx.window.history;
+    const rowHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, rowHost));
+
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ap = ctx.xxAvePrefs;
+    const ah = ctx.xxAveSidebarHelpers;
+
+    const aveItems = [
+      { id: 'a', chain: 'solana', address: 'SoAveTokA89', href: '/token/SoAveTokA89-solana', symbol: 'AVA', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoAveTokB89', href: '/token/SoAveTokB89-solana', symbol: 'AVB', chg24: 20 },
+      { id: 'c', chain: 'solana', address: 'SoAveTokC89', href: '/token/SoAveTokC89-solana', symbol: 'AVC', chg24: 30 }
+    ];
+    const offKey = 'bsc:0xoffave89';
+    const aveMergedOrder = ah.mergeFavOrderAfterDrag([ah.getFavOrderKey(aveItems[0]), offKey], aveItems, [aveItems[1], aveItems[2], aveItems[0]], 'solana');
+    assert.ok(aveMergedOrder.includes(offKey), 'Ave mergeFavOrderAfterDrag preserves off-chain keys');
+
+    await ap.watch((_m, l, _p, opts) => ctx.xxAveSidebarSync(true, l, opts));
+    ah.saveCache('solana', 'fav', aveItems);
+    await tick(20);
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols() });
+
+    // /tokens/favorite/check partial response must NOT clobber full fav list
+    ah.handleTapMessage({
+      __xxavTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/v2api/uniform_monitor/v1/tokens/favorite/check', search: '',
+      body: { data: [{ token: 'SoAveTokA89', chain: 'solana', symbol: 'AVA' }] }
+    }, ctx.window, 'https://ave.ai');
+    assert.equal((ah.getCache('solana', 'fav') || []).length, 3, 'Ave /tokens/favorite/check partial response does not shrink fav cache');
+
+    const listEl = bodyEl.querySelector('[data-xxav-sb-part="list"]');
+    assert.ok(listEl, 'Ave rendered fav list');
+    listEl.scrollTop = 140;
+    const asideEl = listEl.closest('aside[data-col-id]');
+    asideEl.remove();
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols() });
+    assert.equal(listEl.scrollTop, 140, 'Ave ensureDock preserves view.list.scrollTop across re-parent');
+
+    await runDragScenario({
+      label: 'Ave.ai',
+      list: listEl,
+      ctxWin: ctx.window,
+      getRows: () => listEl.children.filter(c => c.dataset?.favDraggable === 'true'),
+      rowKeyAttr: 'data-xxav-sb-href',
+      expectedInitialKeys: ['/token/SoAveTokA89-solana', '/token/SoAveTokB89-solana', '/token/SoAveTokC89-solana'],
+      expectedDraggedKeys: ['/token/SoAveTokB89-solana', '/token/SoAveTokC89-solana', '/token/SoAveTokA89-solana'],
+      getNavCount: () => aveNavCount,
+      getSortDir: () => (rawAvStore.ave_sidebarCols || [])[0]?.tokSort?.dir,
+      resetContainer: asideEl,
+      sortResetSel: '.xxav-sb-sort-def',
+      expectedResetKeys: ['/token/SoAveTokA89-solana', '/token/SoAveTokB89-solana', '/token/SoAveTokC89-solana'],
+      getSavedOrder: () => rawAvStore.ave_favOrder || []
+    });
+    await ap.setFavOrder(['solana:SoAveTokC89', 'bsc:0xOffAve89']);
+    assert.equal(rawAvStore.ave_favOrder?.length, 2, 'Ave persists ave_favOrder');
+    await ap.reset();
+    assert.deepEqual(Array.from(rawAvStore.ave_favOrder || []), [], 'Ave reset() clears ave_favOrder');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // 4) GMGN
+  {
+    const rawGmStore = {
+      sidebar: 'xxyy',
+      sidebarColsVer: 3,
+      sidebarCols: [
+        { id: 'c1', tabs: ['track', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'sol', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const chromeStore = makeChromeStore(rawGmStore);
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/sol/token/SoGmTokA89',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = chromeStore;
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, makeEl('div', {})));
+
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    await ctx.xxPrefs.watch((_m, l, p, o) => ctx.xxSidebarSync(p.sidebar === 'xxyy', l, o));
+    const gp = ctx.xxPrefs;
+    const gh = ctx.xxSidebarHelpers;
+
+    const gmItems = [
+      { id: 'a', chain: 'sol', address: 'SoGmTokA89', href: '/sol/token/SoGmTokA89', symbol: 'GMA', chg24: 10 },
+      { id: 'b', chain: 'sol', address: 'SoGmTokB89', href: '/sol/token/SoGmTokB89', symbol: 'GMB', chg24: 20 },
+      { id: 'c', chain: 'sol', address: 'SoGmTokC89', href: '/sol/token/SoGmTokC89', symbol: 'GMC', chg24: 30 }
+    ];
+    const offKey = 'bsc:0xoffgm89';
+    const gmMergedOrder = gh.mergeFavOrderAfterDrag([gh.getFavOrderKey(gmItems[0]), offKey], gmItems, [gmItems[1], gmItems[2], gmItems[0]], 'sol');
+    assert.ok(gmMergedOrder.includes(offKey), 'GMGN mergeFavOrderAfterDrag preserves off-chain keys');
+
+    gh.saveCache('sol', 'fav', gmItems);
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols() });
+
+    // Single-group fav response must NOT shrink multi-group fav cache
+    gh.handleGmgnTapMessage({
+      __xxyyTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/api/v1/follow_tokens', search: '?chain=sol&group_id=99',
+      body: { code: 0, data: { list: [{ address: 'SoGmTokA89', symbol: 'GMA', price: 0.55 }] } }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal((gh.getCache('sol', 'fav') || []).length, 3, 'GMGN single-group follow_tokens tap preserves all 3 cached fav items');
+
+    const listEl = bodyEl.querySelector('[data-xxsb-part="list"]');
+    assert.ok(listEl, 'GMGN rendered fav list');
+    listEl.scrollTop = 140;
+    const asideEl = listEl.closest('aside[data-col-id]');
+    asideEl.remove();
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols() });
+    assert.equal(listEl.scrollTop, 140, 'GMGN ensureDock preserves view.list.scrollTop across re-parent');
+
+    let lastNavVal = doc.documentElement.dataset.xxyySpaNav || '';
+    let gmNavCount = 0;
+    const getGmNavCount = () => {
+      const cur = doc.documentElement.dataset.xxyySpaNav || '';
+      if (cur && cur !== lastNavVal) {
+        lastNavVal = cur;
+        gmNavCount++;
+      }
+      return gmNavCount;
+    };
+
+    await runDragScenario({
+      label: 'GMGN',
+      list: listEl,
+      ctxWin: ctx.window,
+      getRows: () => listEl.children.filter(c => c.dataset?.favDraggable === 'true'),
+      rowKeyAttr: 'data-xxsb-href',
+      expectedInitialKeys: ['/sol/token/SoGmTokA89', '/sol/token/SoGmTokB89', '/sol/token/SoGmTokC89'],
+      expectedDraggedKeys: ['/sol/token/SoGmTokB89', '/sol/token/SoGmTokC89', '/sol/token/SoGmTokA89'],
+      getNavCount: getGmNavCount,
+      getSortDir: () => (rawGmStore.sidebarCols || [])[0]?.tokSort?.dir,
+      resetContainer: asideEl,
+      sortResetSel: '[data-xxsb-sort-reset]',
+      expectedResetKeys: ['/sol/token/SoGmTokA89', '/sol/token/SoGmTokB89', '/sol/token/SoGmTokC89'],
+      getSavedOrder: () => rawGmStore.favOrder || []
+    });
+    await gp.setFavOrder(['sol:SoGmTokC89', 'bsc:0xOffGm89']);
+    assert.equal(rawGmStore.favOrder?.length, 2, 'GMGN persists favOrder');
+    await gp.reset();
+    assert.deepEqual(Array.from(rawGmStore.favOrder || []), [], 'GMGN reset() clears favOrder');
+    ctx.xxSidebarSync(false);
+  }
+
+  // ---- Part B CSS checks across all 4 *-sidebar.css ----
+  for (const cssFile of ['debot-sidebar.css', 'basedbot-sidebar.css', 'ave-sidebar.css', 'sidebar.css']) {
+    const css = readText(cssFile);
+    assert.ok(/\[data-fav-draggable="true"\]/.test(css), `${cssFile} styles [data-fav-draggable="true"]`);
+    assert.ok(/\[data-fav-draggable="true"\]::before/.test(css), `${cssFile} renders 6-dot ::before drag grip`);
+    assert.ok(/pointer-events:\s*none/i.test(css), `${cssFile} keeps grip ::before pointer-events: none`);
+    assert.ok(/\[data-fav-drag-active="true"\]/.test(css), `${cssFile} styles [data-fav-drag-active="true"]`);
+    assert.ok(/\[data-fav-dragging="true"\]/.test(css), `${cssFile} styles [data-fav-dragging="true"]`);
+  }
+});
+
+// 90. 4-DEX Watchlist Hover Pin-to-Top & Unfavorite overlay actions, tombstone isolation, native contracts & rollback
+await checkAsync('4-DEX Watchlist Hover Pin-to-Top (buildPinnedTopFavOrder/pinFavItemToTop) & Unfavorite (unfavoriteFavItem/tombstones/native sync/rollback) + CSS', async () => {
+  const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
+
+  function assertFavOverlayUi({ label, rows, expectedTextsBefore, tokSorted = false, zh = true }) {
+    assert.ok(rows.length > 0, `${label}: expected rendered fav rows`);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const acts = r.querySelector?.('[data-fav-actions="true"]');
+      assert.ok(acts, `${label} row[${i}]: renders [data-fav-actions="true"] on fav tab`);
+      assert.equal(acts.textContent, '', `${label} row[${i}]: [data-fav-actions="true"] has zero textContent (pure SVG only)`);
+      if (expectedTextsBefore?.[i] !== undefined) {
+        assert.equal(r.textContent, expectedTextsBefore[i], `${label} row[${i}]: row.textContent unchanged after action overlay`);
+      }
+
+      const pinBtn = acts.querySelector?.('[data-fav-act="pin"]');
+      const unfavBtn = acts.querySelector?.('[data-fav-act="unfav"]');
+      assert.ok(pinBtn && unfavBtn, `${label} row[${i}]: renders both pin and unfav buttons`);
+      assert.equal(pinBtn.type, 'button', `${label}: pin button type="button"`);
+      assert.equal(unfavBtn.type, 'button', `${label}: unfav button type="button"`);
+      assert.ok(pinBtn.querySelector?.('svg') && unfavBtn.querySelector?.('svg'), `${label} row[${i}]: overlay buttons contain SVG icons`);
+      assert.equal(pinBtn.textContent, '', `${label}: pin button has zero text nodes`);
+      assert.equal(unfavBtn.textContent, '', `${label}: unfav button has zero text nodes`);
+
+      const shouldTop = !tokSorted && i === 0;
+      assert.equal(pinBtn.dataset.pinnedTop, String(shouldTop), `${label} row[${i}]: data-pinned-top=${shouldTop}`);
+      const wantPinTitle = shouldTop ? (zh ? '已置顶' : 'At top') : (zh ? '置顶' : 'Pin to top');
+      const wantUnfavTitle = zh ? '取消收藏' : 'Unfavorite';
+      assert.equal(pinBtn.title, wantPinTitle, `${label} row[${i}]: pin title`);
+      assert.equal(pinBtn.getAttribute('aria-label'), wantPinTitle, `${label} row[${i}]: pin aria-label`);
+      assert.equal(unfavBtn.title, wantUnfavTitle, `${label} row[${i}]: unfav title`);
+      assert.equal(unfavBtn.getAttribute('aria-label'), wantUnfavTitle, `${label} row[${i}]: unfav aria-label`);
+    }
+  }
+
+  function clickActionIsolated({ label, list, row, btn, getNavCount }) {
+    let pdStopped = false;
+    const pdEv = {
+      type: 'pointerdown',
+      button: 0,
+      pointerId: 7,
+      clientY: 60,
+      target: btn,
+      currentTarget: btn,
+      preventDefault() {},
+      stopPropagation() { pdStopped = true; }
+    };
+    btn.dispatchEvent(pdEv);
+    if (!pdStopped) list.dispatchEvent(pdEv);
+    list.dispatchEvent({ type: 'pointermove', pointerId: 7, clientY: 160, preventDefault() {} });
+    assert.notEqual(list.dataset.favDragging, 'true', `${label}: pointerdown inside overlay action does NOT activate drag`);
+    list.dispatchEvent({ type: 'pointerup', pointerId: 7, clientY: 160, preventDefault() {} });
+
+    const navBefore = getNavCount();
+    let clkStopped = false;
+    const clkEv = {
+      type: 'click',
+      button: 0,
+      target: btn,
+      currentTarget: btn,
+      isTrusted: true,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { clkStopped = true; },
+      stopImmediatePropagation() { clkStopped = true; }
+    };
+    list.dispatchEvent(clkEv);
+    btn.dispatchEvent(clkEv);
+    if (!clkStopped) row.dispatchEvent(clkEv);
+    assert.equal(clkEv.defaultPrevented, true, `${label}: overlay button click calls preventDefault`);
+    assert.equal(clkStopped, true, `${label}: overlay button click stops propagation`);
+    assert.equal(getNavCount(), navBefore, `${label}: overlay button click does NOT trigger SPA token navigation`);
+  }
+
+  // ---- CSS checks across all 4 *-sidebar.css ----
+  for (const cssFile of ['debot-sidebar.css', 'basedbot-sidebar.css', 'ave-sidebar.css', 'sidebar.css']) {
+    const css = readText(cssFile);
+    assert.ok(/\[data-fav-actions="true"\]/.test(css), `${cssFile} styles [data-fav-actions="true"]`);
+    assert.ok(/:not\(\[data-fav-drag-active="true"\]\):hover\s+\[data-fav-actions="true"\]/.test(css), `${cssFile} reveals [data-fav-actions="true"] on non-dragging hover`);
+    assert.ok(/:focus-within\s+\[data-fav-actions="true"\]/.test(css), `${cssFile} reveals [data-fav-actions="true"] on :focus-within`);
+    assert.ok(/\[data-pinned-top="true"\]/.test(css), `${cssFile} styles pinned-top indicator`);
+    assert.ok(/(\[data-fav-act="unfav"\]|\.xxbb-sb-fav-unfav)/.test(css) && /#f5c451/i.test(css), `${cssFile} styles translucent gold unfavorite star`);
+  }
+
+  // =========================================================================
+  // 1) DeBot: UI overlay + reuse cleanup + pin-to-top + reload + unfavorite (sync:v2 + POST delete_token + rollback)
+  // =========================================================================
+  {
+    let dbNavCount = 0;
+    const rawDbStore = {
+      debot_sidebar: 'xxyy',
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [
+        { id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const dbFetchCalls = [];
+    let dbNextDeleteStatus = 200;
+    let dbNextDeleteBody = { code: 0, data: {} };
+
+    const makeDbEnv = (storageEvents = []) => {
+      const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+        pathname: '/token/solana/SoDb90A',
+        origin: 'https://debot.ai',
+        hostname: 'debot.ai'
+      });
+      doc.createElementNS = (_ns, tag) => makeEl(tag);
+      ctx.navigator = { language: 'zh-CN' };
+      ctx.setInterval = () => 1;
+      ctx.clearInterval = () => {};
+      ctx.chrome = makeChromeStore(rawDbStore);
+      ctx.fetch = async (url, init = {}) => {
+        const u = String(url || '');
+        dbFetchCalls.push({ url: u, method: init.method || 'GET', body: init.body });
+        if (u.includes('/api/self-select/token/group/delete_token')) {
+          return {
+            ok: dbNextDeleteStatus >= 200 && dbNextDeleteStatus < 300,
+            status: dbNextDeleteStatus,
+            json: async () => dbNextDeleteBody
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+      ctx.window.addEventListener('storage', ev => storageEvents.push(ev));
+      doc.documentElement.addEventListener('xxdb:spa-nav', () => { dbNavCount++; });
+      const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, makeEl('div', { className: 'flex-1' }));
+      bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+      vm.runInNewContext(readText('debot-prefs.js'), ctx);
+      vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+      return { ctx, doc, bodyEl };
+    };
+
+    const dbStorageEvs = [];
+    const { ctx, bodyEl } = makeDbEnv(dbStorageEvs);
+    const dp = ctx.xxDebotPrefs;
+    const dh = ctx.xxDebotSidebarHelpers;
+    const dbItems = [
+      { id: 'a', chain: 'solana', address: 'SoDb90A', href: '/token/solana/SoDb90A', symbol: 'DB90A', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoDb90B', href: '/token/solana/SoDb90B', symbol: 'DB90B', chg24: 20 },
+      { id: 'c', chain: 'solana', address: 'SoDb90C', href: '/token/solana/SoDb90C', symbol: 'DB90C', chg24: 30 }
+    ];
+
+    // Pure buildPinnedTopFavOrder keeps other-chain keys and moves target first
+    const purePinDb = dh.buildPinnedTopFavOrder(['base:0xKeepDb90', 'solana:SoDb90A'], dbItems, dbItems[2], 'solana');
+    assert.equal(purePinDb[0], 'solana:SoDb90C', 'DeBot buildPinnedTopFavOrder puts target at index 0');
+    assert.ok(purePinDb.includes('base:0xkeepdb90') || purePinDb.includes('base:0xKeepDb90'), 'DeBot buildPinnedTopFavOrder keeps other-chain keys');
+
+    await dp.watch((_m, l, _p, opts) => dh.renderDeBotSidebar(true, l, opts));
+    dh.saveCache('solana', 'fav', dbItems);
+    await tick(20);
+    dh.renderDeBotSidebar(true, 'zh', { sidebarCols: await dp.getCols() });
+
+    const listEl = bodyEl.querySelector('[data-xxdb-sb-part="list"]');
+    let rows = listEl.children.filter(c => c.dataset?.xxdbSbKind === 'token');
+    assertFavOverlayUi({ label: 'DeBot(sorted)', rows, tokSorted: true, zh: true });
+
+    // Reused row on non-fav tab strips [data-fav-actions] cleanly
+    dh.saveCache('solana', 'trending', [dbItems[0]]);
+    await dp.updateCol('c1', { active: 'trending' });
+    await tick(20);
+    dh.renderDeBotSidebar(true, 'zh', { sidebarCols: await dp.getCols() });
+    const recentRows = listEl.children.filter(c => c.dataset?.xxdbSbKind === 'token');
+    assert.ok(recentRows.length >= 1, 'DeBot switched to trending');
+    assert.equal(recentRows[0].querySelector?.('[data-fav-actions="true"]'), null, 'DeBot strips [data-fav-actions] when row is on non-fav tab');
+
+    // Switch back to fav
+    await dp.updateCol('c1', { active: 'fav' });
+    await tick(20);
+    dh.renderDeBotSidebar(true, 'zh', { sidebarCols: await dp.getCols() });
+    rows = listEl.children.filter(c => c.dataset?.xxdbSbKind === 'token');
+    assertFavOverlayUi({ label: 'DeBot(restored)', rows, tokSorted: true, zh: true });
+
+    // Pin 3rd row (SoDb90C) via UI click while preserving scrollTop = 120
+    listEl.scrollTop = 120;
+    const pinBtnC = rows[2].querySelector('[data-fav-act="pin"]');
+    clickActionIsolated({ label: 'DeBot-pin', list: listEl, row: rows[2], btn: pinBtnC, getNavCount: () => dbNavCount });
+    await tick(20);
+    assert.equal(listEl.scrollTop, 120, 'DeBot pinFavItemToTop preserves scrollTop');
+    assert.equal(rawDbStore.debot_sidebarCols[0].tokSort.dir, 'none', 'DeBot pinFavItemToTop resets tokSort.dir to none');
+    rows = listEl.children.filter(c => c.dataset?.xxdbSbKind === 'token');
+    assert.equal(rows[0].dataset.xxdbSbHref, '/token/solana/sodb90c', 'DeBot pinFavItemToTop moves row C to top');
+    assertFavOverlayUi({ label: 'DeBot(pinned)', rows, tokSorted: false, zh: true });
+
+    // Unfavorite error rollback (HTTP 500) restores cache, favOrder, tombstone & UI
+    dbNextDeleteStatus = 500;
+    dbNextDeleteBody = { code: 500 };
+    const orderBeforeRollback = Array.from(rawDbStore.debot_favOrder || []);
+    const resDbFail = await dh.unfavoriteFavItem(dbItems[1], 'c1');
+    assert.equal(resDbFail.rolledBack, true, 'DeBot unfavoriteFavItem rolls back on HTTP 500');
+    assert.equal(dh.isFavTombstoned(dbItems[1], 'solana'), false, 'DeBot rollback clears tombstone');
+    assert.equal((dh.getCache('solana', 'fav') || []).length, 3, 'DeBot rollback restores fav cache');
+    assert.deepEqual(Array.from(rawDbStore.debot_favOrder || []), orderBeforeRollback, 'DeBot rollback restores favOrder');
+    dh.renderDeBotSidebar(false);
+
+    // Reload persistence check + successful unfavorite with localStorage debot:favorite-token-sync:v2 + StorageEvent + tombstone
+    const dbReloadEvs = [];
+    const envReload = makeDbEnv(dbReloadEvs);
+    const dp2 = envReload.ctx.xxDebotPrefs;
+    const dh2 = envReload.ctx.xxDebotSidebarHelpers;
+    await dp2.watch((_m, l, _p, opts) => dh2.renderDeBotSidebar(true, l, opts));
+    dh2.saveCache('solana', 'fav', dbItems);
+    await tick(20);
+    dh2.renderDeBotSidebar(true, 'zh', { sidebarCols: await dp2.getCols() });
+    const list2 = envReload.bodyEl.querySelector('[data-xxdb-sb-part="list"]');
+    let rows2 = list2.children.filter(c => c.dataset?.xxdbSbKind === 'token');
+    assert.equal(rows2[0].dataset.xxdbSbHref, '/token/solana/sodb90c', 'DeBot keeps pinned SoDb90C at top after reload');
+
+    dbNextDeleteStatus = 200;
+    dbNextDeleteBody = { code: 0, data: {} };
+    dbFetchCalls.length = 0;
+    list2.scrollTop = 120;
+    const unfavBtnB = rows2[2].querySelector('[data-fav-act="unfav"]'); // SoDb90B
+    clickActionIsolated({ label: 'DeBot-unfav', list: list2, row: rows2[2], btn: unfavBtnB, getNavCount: () => dbNavCount });
+    await tick(25);
+    assert.equal(list2.scrollTop, 120, 'DeBot unfavorite preserves scrollTop');
+    assert.equal(dh2.isFavTombstoned('solana:SoDb90B', 'solana'), true, 'DeBot records 45s tombstone');
+    assert.equal((dh2.getCache('solana', 'fav') || []).some(x => x.address === 'SoDb90B'), false, 'DeBot removes SoDb90B from fav cache immediately');
+    const delCall = dbFetchCalls.find(c => c.url.includes('/api/self-select/token/group/delete_token'));
+    assert.ok(delCall && delCall.method === 'POST', 'DeBot sends POST /api/self-select/token/group/delete_token');
+    assert.equal(delCall.body, JSON.stringify({ delete_type: 1, chain: 'solana', token_address: 'SoDb90B' }), 'DeBot sends exact delete_token payload');
+    const syncRaw = envReload.ctx.window.localStorage.getItem('debot:favorite-token-sync:v2');
+    const syncJson = JSON.parse(syncRaw || '{}');
+    assert.equal(syncJson.isCollected, false, 'DeBot writes debot:favorite-token-sync:v2 isCollected=false');
+    assert.equal(syncJson.items?.[0]?.tokenAddress, 'SoDb90B', 'DeBot writes tokenAddress to sync:v2');
+    assert.ok(dbReloadEvs.some(e => e.key === 'debot:favorite-token-sync:v2'), 'DeBot dispatches StorageEvent on window');
+
+    // Passive poll/tap ignores tombstoned SoDb90B until clearFavTombstones()
+    envReload.ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      source: envReload.ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, transport: 'http', status: 200,
+        path: '/api/self-select/token/group/rank', search: '?group_id=1&chain=solana',
+        body: { code: 0, data: { tokens: dbItems.map(x => ({ chain: x.chain, address: x.address, symbol: x.symbol })) } }
+      }
+    });
+    assert.equal((dh2.getCache('solana', 'fav') || []).some(x => x.address === 'SoDb90B'), false, 'DeBot tombstone filters SoDb90B out of passive tap');
+    dh2.clearFavTombstones();
+    assert.equal(dh2.isFavTombstoned('solana:SoDb90B', 'solana'), false, 'DeBot clearFavTombstones resets tombstone state');
+    dh2.renderDeBotSidebar(false);
+  }
+
+  // =========================================================================
+  // 2) BasedBot: UI overlay + reuse cleanup + pin-to-top + unfavorite (axiom_watchlist + StorageEvent + per-chain cache + tombstone)
+  // =========================================================================
+  {
+    const rawBbStore = {
+      basedbot_sidebar: 'xxyy',
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/solana/SoBb90A',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore(rawBbStore);
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let bbNavCount = 0;
+    ctx.xxBasedbotChartHelpers = { spaNavigateBasedbot: () => { bbNavCount++; return true; } };
+    const bbStorageEvs = [];
+    ctx.window.addEventListener('storage', ev => bbStorageEvs.push(ev));
+
+    let nativeUnstarClicks = 0;
+    const unstarBtn = makeEl('button', { attrs: { 'aria-label': 'Remove favorite' } });
+    unstarBtn.addEventListener('click', () => { nativeUnstarClicks++; });
+    const subWatchLink = makeEl('a', { attrs: { href: '/token/solana/SoBb90B' }, text: 'BB90B' });
+    const subRow = makeEl('div', { attrs: { 'data-token-row': '1' } }, subWatchLink, unstarBtn);
+    const subBar = makeEl('div', {}, subRow);
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    const nextRoot = makeEl('div', { attrs: { id: '__next' } }, makeEl('div', {}, makeEl('div', {}), subBar, rowHost));
+    bodyEl.append(nextRoot);
+
+    const bbItems = [
+      { id: 'solana:SoBb90A', chain: 'solana', addr: 'SoBb90A', href: '/token/solana/SoBb90A', symbol: 'BB90A', chg24: 10 },
+      { id: 'solana:SoBb90B', chain: 'solana', addr: 'SoBb90B', href: '/token/solana/SoBb90B', symbol: 'BB90B', chg24: 20 },
+      { id: 'solana:SoBb90C', chain: 'solana', addr: 'SoBb90C', href: '/token/solana/SoBb90C', symbol: 'BB90C', chg24: 30 }
+    ];
+    ctx.window.localStorage.setItem('axiom_watchlist', JSON.stringify(bbItems.map(x => ({ chain: x.chain, address: x.addr, symbol: x.symbol }))));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bp = ctx.xxBasedbotPrefs;
+    const bh = ctx.xxBasedbotSidebarHelpers;
+
+    await bp.watch((_m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    // Seed ONLY per-chain 'solana:fav' (testing #383 single-chain unfavorite cache preservation!)
+    bh.saveCache('solana', 'fav', bbItems);
+    await tick(20);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+
+    const listEl = bodyEl.querySelector('[data-xxbb-sb-part="list"]');
+    let rows = listEl.children.filter(c => c.dataset?.xxbbSbKind === 'token');
+    assertFavOverlayUi({ label: 'BasedBot(sorted)', rows, tokSorted: true, zh: true });
+
+    // Non-fav cleanup
+    bh.saveCache('solana', 'trending', [bbItems[0]]);
+    await bp.updateCol('c1', { active: 'trending' });
+    await tick(20);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+    const trRows = listEl.children.filter(c => c.dataset?.xxbbSbKind === 'token');
+    assert.equal(trRows[0]?.querySelector?.('[data-fav-actions="true"]'), null, 'BasedBot removes [data-fav-actions] on non-fav tab');
+
+    await bp.updateCol('c1', { active: 'fav' });
+    await tick(20);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols() });
+    rows = listEl.children.filter(c => c.dataset?.xxbbSbKind === 'token');
+
+    // Pin 3rd row C to top
+    listEl.scrollTop = 120;
+    clickActionIsolated({ label: 'BasedBot-pin', list: listEl, row: rows[2], btn: rows[2].querySelector('[data-fav-act="pin"]'), getNavCount: () => bbNavCount });
+    await tick(20);
+    assert.equal(listEl.scrollTop, 120, 'BasedBot pinFavItemToTop preserves scrollTop');
+    assert.equal(rawBbStore.basedbot_sidebarCols[0].tokSort.dir, 'none', 'BasedBot pin resets tokSort.dir');
+    rows = listEl.children.filter(c => c.dataset?.xxbbSbKind === 'token');
+    assert.equal(rows[0].dataset.xxbbSbHref, '/token/solana/sobb90c', 'BasedBot pins SoBb90C first');
+    assertFavOverlayUi({ label: 'BasedBot(pinned)', rows, tokSorted: false, zh: true });
+
+    // Unfavorite SoBb90B via UI click -> single-chain solana:fav retains [C, A], updates axiom_watchlist + StorageEvent + native unstar click + tombstone
+    listEl.scrollTop = 120;
+    clickActionIsolated({ label: 'BasedBot-unfav', list: listEl, row: rows[2], btn: rows[2].querySelector('[data-fav-act="unfav"]'), getNavCount: () => bbNavCount });
+    await tick(20);
+    assert.equal(listEl.scrollTop, 120, 'BasedBot unfavorite preserves scrollTop');
+    const bbRemain = bh.getCache('solana', 'fav') || [];
+    assert.deepEqual(Array.from(bbRemain, x => x.addr), ['SoBb90A', 'SoBb90C'], 'BasedBot single-chain solana:fav keeps remaining tokens without wiping');
+    assert.equal(nativeUnstarClicks, 1, 'BasedBot clicks exact non-navigating native unstar button');
+    const bbLsWatch = JSON.parse(ctx.window.localStorage.getItem('axiom_watchlist') || '[]');
+    assert.equal(bbLsWatch.some(x => x.address === 'SoBb90B'), false, 'BasedBot removes SoBb90B from axiom_watchlist');
+    assert.ok(bbStorageEvs.some(e => e.key === 'axiom_watchlist'), 'BasedBot dispatches axiom_watchlist StorageEvent');
+    assert.equal(bh.isFavTombstoned('solana:SoBb90B', 'solana'), true, 'BasedBot records 45s tombstone');
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/api/watchlist', search: '?chain=solana',
+      body: { tokens: bbItems.map(x => ({ chain: x.chain, address: x.addr, symbol: x.symbol })) }
+    }, ctx.window, 'https://basedbot.app');
+    assert.equal((bh.getCache('solana', 'fav') || []).some(x => x.addr === 'SoBb90B'), false, 'BasedBot tombstone filters SoBb90B from /api/watchlist tap');
+    bh.clearFavTombstones();
+    assert.equal(bh.isFavTombstoned('solana:SoBb90B', 'solana'), false, 'BasedBot clearFavTombstones clears state');
+    ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // =========================================================================
+  // 3) Ave.ai: UI overlay + reuse cleanup + pin-to-top + unfavorite (POST favorite/delete, status:0 success, HTTP 500 rollback, tombstone)
+  // =========================================================================
+  {
+    const rawAvStore = {
+      ave_sidebar: 'xxyy',
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [
+        { id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/token/SoAve90A-solana',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore(rawAvStore);
+    let aveNavCount = 0;
+    doc.documentElement.addEventListener('xxav:spa-nav', () => { aveNavCount++; });
+    const aveFetchCalls = [];
+    let aveDelStatus = 200;
+    let aveDelBody = { status: 0, msg: 'Success', data: {} };
+    ctx.fetch = async (url, init = {}) => {
+      const u = String(url || '');
+      aveFetchCalls.push({ url: u, method: init.method || 'GET', body: init.body });
+      if (u.includes('/v2api/uniform_monitor/v1/tokens/favorite/delete')) {
+        return {
+          ok: aveDelStatus >= 200 && aveDelStatus < 300,
+          status: aveDelStatus,
+          json: async () => aveDelBody
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const rowHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, rowHost));
+
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ap = ctx.xxAvePrefs;
+    const ah = ctx.xxAveSidebarHelpers;
+
+    const aveItems = [
+      { id: 'a', chain: 'solana', address: 'SoAve90A', href: '/token/SoAve90A-solana', symbol: 'AV90A', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoAve90B', href: '/token/SoAve90B-solana', symbol: 'AV90B', chg24: 20 },
+      { id: 'c', chain: 'solana', address: 'SoAve90C', href: '/token/SoAve90C-solana', symbol: 'AV90C', chg24: 30 }
+    ];
+    await ap.watch((_m, l, _p, opts) => ctx.xxAveSidebarSync(true, l, opts));
+    ah.saveCache('solana', 'fav', aveItems);
+    await tick(20);
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols() });
+
+    const listEl = bodyEl.querySelector('[data-xxav-sb-part="list"]');
+    let rows = listEl.children.filter(c => c.dataset?.xxavSbKind === 'token');
+    assertFavOverlayUi({ label: 'Ave(sorted)', rows, tokSorted: true, zh: true });
+
+    // Non-fav cleanup
+    ah.saveCache('solana', 'trending', [aveItems[0]]);
+    await ap.updateCol('c1', { active: 'trending' });
+    await tick(20);
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols() });
+    const aveTrRows = listEl.children.filter(c => c.dataset?.xxavSbKind === 'token');
+    assert.ok(aveTrRows.length >= 1, 'Ave switched to trending');
+    assert.equal(aveTrRows[0]?.querySelector?.('[data-fav-actions="true"]'), null, 'Ave removes [data-fav-actions] on non-fav');
+
+    await ap.updateCol('c1', { active: 'fav' });
+    await tick(20);
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols() });
+    rows = listEl.children.filter(c => c.dataset?.xxavSbKind === 'token');
+
+    // Pin 3rd row C
+    listEl.scrollTop = 120;
+    clickActionIsolated({ label: 'Ave-pin', list: listEl, row: rows[2], btn: rows[2].querySelector('[data-fav-act="pin"]'), getNavCount: () => aveNavCount });
+    await tick(20);
+    assert.equal(listEl.scrollTop, 120, 'Ave pinFavItemToTop preserves scrollTop');
+    assert.equal(rawAvStore.ave_sidebarCols[0].tokSort.dir, 'none', 'Ave pin resets tokSort.dir');
+    rows = listEl.children.filter(c => c.dataset?.xxavSbKind === 'token');
+    assert.equal(rows[0].dataset.xxavSbHref, '/token/soave90c-solana', 'Ave pins SoAve90C first');
+    assertFavOverlayUi({ label: 'Ave(pinned)', rows, tokSorted: false, zh: true });
+
+    // Error rollback on HTTP 500
+    aveDelStatus = 500;
+    aveDelBody = { status: 500, msg: 'Error' };
+    const avOrderBeforeRb = Array.from(rawAvStore.ave_favOrder || []);
+    const resAvFail = await ah.unfavoriteFavItem(aveItems[1], 'c1');
+    await tick(20);
+    assert.equal(resAvFail.rolledBack, true, 'Ave unfavoriteFavItem rolls back on HTTP 500');
+    assert.equal(ah.isFavTombstoned(aveItems[1], 'solana'), false, 'Ave rollback clears tombstone');
+    assert.equal((ah.getCache('solana', 'fav') || []).length, 3, 'Ave rollback restores fav cache');
+    assert.deepEqual(Array.from(rawAvStore.ave_favOrder || []), avOrderBeforeRb, 'Ave rollback restores favOrder');
+
+    // Success with status: 0 && msg: 'Success' (must NOT roll back!)
+    aveDelStatus = 200;
+    aveDelBody = { status: 0, msg: 'Success', data: {} };
+    aveFetchCalls.length = 0;
+    listEl.scrollTop = 120;
+    rows = listEl.children.filter(c => c.dataset?.xxavSbKind === 'token');
+    clickActionIsolated({ label: 'Ave-unfav', list: listEl, row: rows[2], btn: rows[2].querySelector('[data-fav-act="unfav"]'), getNavCount: () => aveNavCount });
+    await tick(25);
+    assert.equal(listEl.scrollTop, 120, 'Ave unfavorite preserves scrollTop');
+    assert.equal(ah.isFavTombstoned('solana:SoAve90B', 'solana'), true, 'Ave status:0 success keeps tombstone');
+    assert.equal((ah.getCache('solana', 'fav') || []).some(x => x.address === 'SoAve90B'), false, 'Ave status:0 removes SoAve90B cleanly');
+    const avDelReq = aveFetchCalls.find(c => c.url.includes('/v2api/uniform_monitor/v1/tokens/favorite/delete'));
+    assert.ok(avDelReq && avDelReq.method === 'POST', 'Ave sends POST /v2api/uniform_monitor/v1/tokens/favorite/delete');
+    assert.equal(avDelReq.body, JSON.stringify({ tokens: [{ token_address: 'SoAve90B', token_chain: 'solana' }] }), 'Ave sends exact tokens payload');
+
+    ctx.window.dispatchEvent({
+      type: 'message',
+      origin: 'https://ave.ai',
+      source: ctx.window,
+      data: {
+        __xxavTap: 1, v: 1, status: 200, transport: 'http',
+        path: '/v2api/uniform_monitor/v1/tokens/favorite', search: '',
+        body: { status: 0, data: aveItems.map(x => ({ token: x.address, chain: x.chain, symbol: x.symbol })) }
+      }
+    });
+    assert.equal((ah.getCache('solana', 'fav') || []).some(x => x.address === 'SoAve90B'), false, 'Ave tombstone filters SoAve90B out of passive /tokens/favorite tap');
+    ah.clearFavTombstones();
+    assert.equal(ah.isFavTombstoned('solana:SoAve90B', 'solana'), false, 'Ave clearFavTombstones resets tombstone');
+    ctx.xxAveSidebarSync(false);
+  }
+
+  // =========================================================================
+  // 4) GMGN: UI overlay + reuse cleanup + pin-to-top + unfavorite (native feeder star OR fetch unfollow_token, rollback on sole-fetch error)
+  // =========================================================================
+  {
+    const rawGmStore = {
+      sidebar: 'xxyy',
+      sidebarColsVer: 3,
+      sidebarCols: [
+        { id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'sol', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'asc' } }
+      ]
+    };
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({
+      pathname: '/sol/token/SoGm90A',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai'
+    });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore(rawGmStore);
+    const gmFetchCalls = [];
+    let gmUnfollowStatus = 500;
+    let gmUnfollowBody = { code: 500 };
+    ctx.fetch = async (url, init = {}) => {
+      const u = String(url || '');
+      gmFetchCalls.push({ url: u, method: init.method || 'GET', body: init.body });
+      if (u.includes('/api/v1/follow_token/unfollow_token')) {
+        return {
+          ok: gmUnfollowStatus >= 200 && gmUnfollowStatus < 300,
+          status: gmUnfollowStatus,
+          json: async () => gmUnfollowBody
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, makeEl('div', {})));
+
+    let lastNavVal = '';
+    let gmNavCount = 0;
+    const getGmNavCount = () => {
+      const cur = doc.documentElement.dataset.xxyySpaNav || '';
+      if (cur && cur !== lastNavVal) {
+        lastNavVal = cur;
+        gmNavCount++;
+      }
+      return gmNavCount;
+    };
+
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    await ctx.xxPrefs.watch((_m, l, p, o) => ctx.xxSidebarSync(p.sidebar === 'xxyy', l, o));
+    const gp = ctx.xxPrefs;
+    const gh = ctx.xxSidebarHelpers;
+
+    const gmItems = [
+      { id: 'a', chain: 'sol', address: 'SoGm90A', href: '/sol/token/SoGm90A', symbol: 'GM90A', chg24: 10 },
+      { id: 'b', chain: 'sol', address: 'SoGm90B', href: '/sol/token/SoGm90B', symbol: 'GM90B', chg24: 20 },
+      { id: 'c', chain: 'sol', address: 'SoGm90C', href: '/sol/token/SoGm90C', symbol: 'GM90C', chg24: 30 }
+    ];
+    gh.saveCache('sol', 'fav', gmItems);
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols() });
+
+    const listEl = bodyEl.querySelector('[data-xxsb-part="list"]');
+    let rows = listEl.children.filter(c => c.dataset?.xxsbKind === 'token');
+    assertFavOverlayUi({ label: 'GMGN(sorted)', rows, tokSorted: true, zh: true });
+
+    // Non-fav cleanup
+    gh.saveCache('sol', 'trending', [gmItems[0]]);
+    await gp.updateCol('c1', { active: 'trending' });
+    await tick(20);
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols() });
+    const gmTrRows = listEl.children.filter(c => c.dataset?.xxsbKind === 'token');
+    assert.ok(gmTrRows.length >= 1, 'GMGN switched to trending');
+    assert.equal(gmTrRows[0]?.querySelector?.('[data-fav-actions="true"]'), null, 'GMGN removes [data-fav-actions] on non-fav');
+
+    await gp.updateCol('c1', { active: 'fav' });
+    await tick(20);
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols() });
+    rows = listEl.children.filter(c => c.dataset?.xxsbKind === 'token');
+
+    // Pin 3rd row C
+    listEl.scrollTop = 120;
+    clickActionIsolated({ label: 'GMGN-pin', list: listEl, row: rows[2], btn: rows[2].querySelector('[data-fav-act="pin"]'), getNavCount: getGmNavCount });
+    await tick(20);
+    assert.equal(listEl.scrollTop, 120, 'GMGN pinFavItemToTop preserves scrollTop');
+    assert.equal(rawGmStore.sidebarCols[0].tokSort.dir, 'none', 'GMGN pin resets tokSort.dir');
+    rows = listEl.children.filter(c => c.dataset?.xxsbKind === 'token');
+    assert.equal(rows[0].dataset.xxsbHref, '/sol/token/sogm90c', 'GMGN pins SoGm90C first');
+    assertFavOverlayUi({ label: 'GMGN(pinned)', rows, tokSorted: false, zh: true });
+
+    // 4a. Without native feeder star present: sole-fetch HTTP 500 must roll back cleanly
+    const gmOrderBeforeRb = Array.from(rawGmStore.favOrder || []);
+    const resGmFail = await gh.unfavoriteFavItem(gmItems[1], 'c1');
+    await tick(20);
+    assert.equal(resGmFail.rolledBack, true, 'GMGN rolls back when no feeder toggle clicked and fetch returns HTTP 500');
+    assert.equal(gh.isFavTombstoned(gmItems[1], 'sol'), false, 'GMGN rollback clears tombstone');
+    assert.equal((gh.getCache('sol', 'fav') || []).length, 3, 'GMGN rollback restores fav cache');
+    assert.deepEqual(Array.from(rawGmStore.favOrder || []), gmOrderBeforeRb, 'GMGN rollback restores favOrder');
+
+    // 4b. With native feeder star on /watchlists path + fetch returning 401 (Turnstile): native toggle clicks & skips rollback
+    ctx.window.location.pathname = '/watchlists';
+    let gmNativeStarClicks = 0;
+    const gmNativeStarBtn = makeEl('button', { attrs: { 'aria-label': 'Star favorite' } });
+    gmNativeStarBtn.addEventListener('click', () => { gmNativeStarClicks++; });
+    const gmNativeRow = makeEl('div', { attrs: { 'role': 'row' } },
+      makeEl('a', { attrs: { href: '/sol/token/SoGm90B' }, text: 'GM90B' }),
+      gmNativeStarBtn
+    );
+    bodyEl.append(gmNativeRow);
+    gmUnfollowStatus = 401;
+    gmUnfollowBody = { code: 401 };
+    gmFetchCalls.length = 0;
+    listEl.scrollTop = 120;
+    rows = listEl.children.filter(c => c.dataset?.xxsbKind === 'token');
+    clickActionIsolated({ label: 'GMGN-unfav', list: listEl, row: rows[2], btn: rows[2].querySelector('[data-fav-act="unfav"]'), getNavCount: getGmNavCount });
+    await tick(25);
+    assert.equal(listEl.scrollTop, 120, 'GMGN unfavorite preserves scrollTop');
+    assert.equal(gmNativeStarClicks, 1, 'GMGN clicks native star button cleanly');
+    assert.equal((gh.getCache('sol', 'fav') || []).some(x => x.address === 'SoGm90B'), false, 'GMGN keeps optimistic removal when native star clicked despite 401 fetch');
+    assert.equal(gh.isFavTombstoned('sol:SoGm90B', 'sol'), true, 'GMGN keeps tombstone');
+
+    gh.handleGmgnTapMessage({
+      __xxyyTap: 1, v: 1, status: 200, transport: 'http',
+      path: '/api/v1/follow_token/following_group_tokens/1', search: '?chain=sol',
+      body: { code: 0, data: { list: gmItems.map(x => ({ chain: x.chain, address: x.address, symbol: x.symbol })) } }
+    }, ctx.window, 'https://gmgn.ai');
+    assert.equal((gh.getCache('sol', 'fav') || []).some(x => x.address === 'SoGm90B'), false, 'GMGN tombstone filters SoGm90B from passive tap');
+    gh.clearFavTombstones();
+    assert.equal(gh.isFavTombstoned('sol:SoGm90B', 'sol'), false, 'GMGN clearFavTombstones resets tombstone');
+    ctx.xxSidebarSync(false);
   }
 });
 

@@ -15,7 +15,9 @@ globalThis.xxPrefs = (() => {
   const optKeys = Object.keys(defaults);
   const ZOOM_KEY = 'viewZoom';
   const SCOPES_KEY = 'viewZoomScopes';
-  const keys = ['mode', 'language', ...parts, ...optKeys, ZOOM_KEY, SCOPES_KEY, 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'];
+  const FAV_ORDER_KEY = 'favOrder';
+  const MAX_FAV_ORDER = 500;
+  const keys = ['mode', 'language', ...parts, ...optKeys, ZOOM_KEY, SCOPES_KEY, FAV_ORDER_KEY, 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'];
   const LS_COLS_KEY = 'xxyy_gmgn_sidebar_cols_v1';
   const LS_PREFS_KEY = 'xxyy_gmgn_prefs_v1';
   const cleanMode = v => (v === 'gmgn' ? 'gmgn' : 'xxyy');
@@ -192,6 +194,19 @@ globalThis.xxPrefs = (() => {
     });
   }
 
+  function cleanFavOrder(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < raw.length && out.length < MAX_FAV_ORDER; i++) {
+      const k = typeof raw[i] === 'string' ? raw[i].trim() : '';
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(k);
+    }
+    return out;
+  }
+
   function getLs() {
     try {
       if (typeof location !== 'undefined' && location?.protocol === 'chrome-extension:') return null;
@@ -221,6 +236,10 @@ globalThis.xxPrefs = (() => {
   let chromeScopesWriteChain = Promise.resolve();
   let latestScopesSnapshot = null;
   const pendingLocalScopeSigs = [];
+  let favOrderOpChain = Promise.resolve();
+  let chromeFavOrderWriteChain = Promise.resolve();
+  let latestFavOrderSnapshot = null;
+  const pendingLocalFavOrderSigs = [];
 
   function updateLatestColsSnapshot(cols, ts) {
     if (!Array.isArray(cols) || !cols.length) return;
@@ -254,6 +273,19 @@ globalThis.xxPrefs = (() => {
       if (patch) writePromise = persistScopesPatch(patch);
     });
     scopeOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function enqueueFavOrderMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = favOrderOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavOrderPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavOrderPatch(patch);
+    });
+    favOrderOpChain = stateDone.catch(() => {});
     return stateDone.then(() => writePromise);
   }
 
@@ -383,6 +415,47 @@ globalThis.xxPrefs = (() => {
     return Promise.resolve();
   }
 
+  function persistFavOrderPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasFavOrder = Object.hasOwn(patch, FAV_ORDER_KEY);
+    const cleanedOrder = hasFavOrder ? cleanFavOrder(patch[FAV_ORDER_KEY]) : null;
+    if (cleanedOrder) {
+      latestFavOrderSnapshot = cleanedOrder;
+      patch = { ...patch, [FAV_ORDER_KEY]: cleanedOrder };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedOrder && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedOrder) : '';
+      if (trackEcho) pendingLocalFavOrderSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalFavOrderSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalFavOrderSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalFavOrderSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalFavOrderSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalFavOrderSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeFavOrderWriteChain.then(runWrite, runWrite);
+      chromeFavOrderWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
   function hasChromeStorage() {
     return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
   }
@@ -425,6 +498,9 @@ globalThis.xxPrefs = (() => {
     if (latestScopesSnapshot && reqKeys.includes(SCOPES_KEY)) {
       merged[SCOPES_KEY] = { ...latestScopesSnapshot };
     }
+    if (latestFavOrderSnapshot !== null && reqKeys.includes(FAV_ORDER_KEY)) {
+      merged[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+    }
     return merged;
   }
 
@@ -445,6 +521,7 @@ globalThis.xxPrefs = (() => {
     const opts = Object.fromEntries(optKeys.map(k => [k, cleanOpt(k, srcState[k])]));
     opts.viewZoom = cleanViewZoom(srcState[ZOOM_KEY]);
     opts.viewZoomScopes = cleanViewZoomScopes(srcState[SCOPES_KEY]);
+    opts.favOrder = cleanFavOrder(srcState[FAV_ORDER_KEY]);
     opts.sidebarCols = cleanCols(srcState.sidebarCols, srcState.sidebarCollapsed);
     opts.sidebarCollapsed = opts.sidebarCols.every(c => c.collapsed);
     const set = new Set(Object.values(modes));
@@ -520,6 +597,18 @@ globalThis.xxPrefs = (() => {
             }
             latestScopesSnapshot = cleanedScopes;
           }
+          if (key === FAV_ORDER_KEY) {
+            const cleanedOrder = cleanFavOrder(nextVal);
+            const incomingSig = JSON.stringify(cleanedOrder);
+            const matchIdx = pendingLocalFavOrderSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalFavOrderSigs.splice(0, matchIdx + 1);
+              if (pendingLocalFavOrderSigs.length > 0) continue;
+            } else {
+              pendingLocalFavOrderSigs.length = 0;
+            }
+            latestFavOrderSnapshot = cleanedOrder;
+          }
           state[key] = nextVal;
           liveUpdates[key] = nextVal;
           patchForLs[key] = nextVal;
@@ -542,9 +631,10 @@ globalThis.xxPrefs = (() => {
     const lsPrefs = readLsPrefs();
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsPrefs && Object.keys(lsPrefs).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot) {
+    if ((lsPrefs && Object.keys(lsPrefs).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot !== null) {
       if (lsPrefs) state = { ...lsPrefs };
       if (latestScopesSnapshot) state[SCOPES_KEY] = { ...latestScopesSnapshot };
+      if (latestFavOrderSnapshot !== null) state[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
       if (lsCols) {
         const stateTs = Number(state.sidebarColsTs) || 0;
         const hasCols = Array.isArray(state.sidebarCols) && state.sidebarCols.length > 0;
@@ -602,6 +692,7 @@ globalThis.xxPrefs = (() => {
     }
     observeColsTs(baseLoaded.sidebarColsTs);
     if (latestScopesSnapshot) baseLoaded[SCOPES_KEY] = { ...latestScopesSnapshot };
+    if (latestFavOrderSnapshot !== null) baseLoaded[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
     // Preserve any newer storage changes or in-session edits that landed while get() was awaiting
     const mergedState = { ...baseLoaded, ...liveUpdates };
     const liveHasCols = Array.isArray(liveUpdates.sidebarCols) && liveUpdates.sidebarCols.length > 0;
@@ -701,8 +792,12 @@ globalThis.xxPrefs = (() => {
   }
 
   function setCols(cols) {
-    const patch = buildColsPatch(cols);
-    return persistColsPatch(patch);
+    const syncPatch = buildColsPatch(cols);
+    writeLsPrefsPatch(syncPatch);
+    return enqueueColMutation(async () => {
+      const { prevTs } = await readColsState();
+      return buildColsPatch(cols, prevTs ? prevTs + 1 : 0);
+    });
   }
 
   function addCol(preferredFeed) {
@@ -857,6 +952,13 @@ globalThis.xxPrefs = (() => {
     return enqueueScopeMutation(() => ({ [SCOPES_KEY]: next }));
   }
 
+  function setFavOrder(nextOrder) {
+    const cleaned = cleanFavOrder(nextOrder);
+    latestFavOrderSnapshot = cleaned;
+    writeLsPrefsPatch({ [FAV_ORDER_KEY]: cleaned });
+    return enqueueFavOrderMutation(() => ({ [FAV_ORDER_KEY]: cleaned }));
+  }
+
   function setTokenPriceTop(enabled) {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
@@ -916,6 +1018,8 @@ globalThis.xxPrefs = (() => {
     DEFAULT_VIEW_ZOOM_SCOPES,
     cleanViewZoom,
     cleanViewZoomScopes,
+    cleanFavOrder,
+    setFavOrder,
     computeUiZoom,
     setViewZoom,
     setViewZoomScope,
@@ -946,13 +1050,17 @@ globalThis.xxPrefs = (() => {
       latestScopesSnapshot = null;
       scopeOpChain = Promise.resolve();
       pendingLocalScopeSigs.length = 0;
+      latestFavOrderSnapshot = [];
+      favOrderOpChain = Promise.resolve();
+      pendingLocalFavOrderSigs.length = 0;
       return buildColsPatch(defaultCols(), 0, {
         mode: 'xxyy',
         language: defaultLang(),
         ...Object.fromEntries(parts.map(k => [k, 'xxyy'])),
         ...defaults,
         [ZOOM_KEY]: VIEW_ZOOM_DEFAULT,
-        [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES }
+        [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES },
+        [FAV_ORDER_KEY]: []
       });
     })
   };
@@ -980,7 +1088,7 @@ globalThis.xxWalletRemarks = (() => {
     return '';
   }
 
-  function ingestMap(rawObj) {
+  function ingestMap(rawObj, targetMap = map) {
     if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return 0;
     let changed = 0;
     for (const [rawKey, rawVal] of Object.entries(rawObj)) {
@@ -997,14 +1105,14 @@ globalThis.xxWalletRemarks = (() => {
       }
       if (!mark) continue;
       const lower = addr.toLowerCase();
-      const prevExact = map.get(addr);
-      const prevLower = lower !== addr ? map.get(lower) : prevExact;
+      const prevExact = targetMap.get(addr);
+      const prevLower = lower !== addr ? targetMap.get(lower) : prevExact;
       const sameExact = prevExact && prevExact.mark === mark && prevExact.color === color;
       const sameLower = prevLower && prevLower.mark === mark && prevLower.color === color;
       if (!sameExact || !sameLower) {
         const entry = { mark, color };
-        map.set(addr, entry);
-        if (lower !== addr) map.set(lower, entry);
+        targetMap.set(addr, entry);
+        if (lower !== addr) targetMap.set(lower, entry);
         changed++;
       }
     }
@@ -1064,7 +1172,7 @@ globalThis.xxWalletRemarks = (() => {
     });
   }
 
-  function readMatchingKeys(store) {
+  function readMatchingKeys(store, targetMap = map) {
     return new Promise(resolve => {
       let changed = 0;
       if (typeof store.getAllKeys === 'function') {
@@ -1072,7 +1180,7 @@ globalThis.xxWalletRemarks = (() => {
         try {
           keysReq = store.getAllKeys();
         } catch {
-          resolve(0);
+          resolve(-1);
           return;
         }
         keysReq.onsuccess = () => {
@@ -1089,7 +1197,7 @@ globalThis.xxWalletRemarks = (() => {
             }
             getReq.onsuccess = () => {
               const parsed = normalizeStoreVal(getReq.result, key);
-              if (parsed) changed += ingestMap(parsed);
+              if (parsed) changed += ingestMap(parsed, targetMap);
               if (--pending === 0) resolve(changed);
             };
             getReq.onerror = () => {
@@ -1097,7 +1205,7 @@ globalThis.xxWalletRemarks = (() => {
             };
           }
         };
-        keysReq.onerror = () => resolve(0);
+        keysReq.onerror = () => resolve(-1);
         return;
       }
       if (typeof store.openCursor === 'function') {
@@ -1105,7 +1213,7 @@ globalThis.xxWalletRemarks = (() => {
         try {
           curReq = store.openCursor();
         } catch {
-          resolve(0);
+          resolve(-1);
           return;
         }
         curReq.onsuccess = () => {
@@ -1113,14 +1221,14 @@ globalThis.xxWalletRemarks = (() => {
           if (!cur) { resolve(changed); return; }
           if (typeof cur.key === 'string' && KEY_RE.test(cur.key)) {
             const parsed = normalizeStoreVal(cur.value, cur.key);
-            if (parsed) changed += ingestMap(parsed);
+            if (parsed) changed += ingestMap(parsed, targetMap);
           }
           cur.continue();
         };
-        curReq.onerror = () => resolve(changed);
+        curReq.onerror = () => resolve(-1);
         return;
       }
-      resolve(0);
+      resolve(-1);
     });
   }
 
@@ -1135,7 +1243,20 @@ globalThis.xxWalletRemarks = (() => {
         if (!db.objectStoreNames?.contains('app_state')) return 0;
         const tx = db.transaction('app_state', 'readonly');
         const store = tx.objectStore('app_state');
-        changed = await readMatchingKeys(store);
+        const nextMap = new Map();
+        const readStatus = await readMatchingKeys(store, nextMap);
+        if (readStatus < 0) return 0;
+        for (const [k, v] of nextMap.entries()) {
+          const prev = map.get(k);
+          if (!prev || prev.mark !== v.mark || prev.color !== v.color) changed++;
+        }
+        for (const k of map.keys()) {
+          if (!nextMap.has(k)) changed++;
+        }
+        if (changed > 0) {
+          map.clear();
+          for (const [k, v] of nextMap.entries()) map.set(k, v);
+        }
       } catch {
         return 0;
       } finally {

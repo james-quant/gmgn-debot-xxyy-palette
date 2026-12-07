@@ -1242,7 +1242,8 @@ aside[data-xxbb-sb] {
   }
 
   aside[data-xxbb-sb] .xxbb-sb-sort-btn,
-  aside[data-xxbb-sb] .xxbb-sb-sort-def {
+  aside[data-xxbb-sb] .xxbb-sb-sort-def,
+  aside[data-xxbb-sb] .xxbb-sb-fav-reset {
     appearance: none;
     border: 0;
     border-radius: 5px;
@@ -1257,7 +1258,8 @@ aside[data-xxbb-sb] {
   }
 
   aside[data-xxbb-sb] .xxbb-sb-sort-btn:hover,
-  aside[data-xxbb-sb] .xxbb-sb-sort-def:hover {
+  aside[data-xxbb-sb] .xxbb-sb-sort-def:hover,
+  aside[data-xxbb-sb] .xxbb-sb-fav-reset:hover {
     color: var(--xxbb-ink);
   }
 
@@ -1286,6 +1288,20 @@ aside[data-xxbb-sb] {
     border-color: rgba(86, 138, 250, 0.45);
     background: rgba(86, 138, 250, 0.14);
     color: #DCE6FF;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-reset {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-reset[hidden] {
+    display: none;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-reset:hover {
+    border-color: rgba(86, 138, 250, 0.45);
+    background: rgba(86, 138, 250, 0.10);
   }
 
   /* Twitter sub-bar */
@@ -1558,6 +1574,113 @@ aside[data-xxbb-sb] {
     box-shadow: inset 2px 0 0 var(--xxbb-selected), inset 0 -1px 0 var(--xxbb-line);
   }
 
+  aside[data-xxbb-sb] [data-xxbb-sb-part="list"][data-fav-dragging="true"] {
+    user-select: none;
+    cursor: grabbing;
+  }
+
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-draggable="true"] {
+    position: relative;
+  }
+
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-draggable="true"]::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 6px;
+    height: 12px;
+    pointer-events: none;
+    opacity: 0;
+    background-image: radial-gradient(circle, rgba(255, 255, 255, 0.55) 1px, transparent 1px);
+    background-size: 3px 4px;
+    transition: opacity 120ms ease;
+  }
+
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-draggable="true"]:hover::before,
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-drag-active="true"]::before {
+    opacity: 0.72;
+  }
+
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-drag-active="true"] {
+    opacity: 0.78;
+    cursor: grabbing;
+    background: rgba(86, 138, 250, 0.10) !important;
+    outline: 1px solid rgba(86, 138, 250, 0.50);
+    outline-offset: -1px;
+    z-index: 2;
+  }
+
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-draggable="true"] [data-fav-actions="true"],
+  aside[data-xxbb-sb] .xxbb-sb-fav-acts {
+    position: absolute;
+    top: 50%;
+    right: 6px;
+    transform: translateY(-50%);
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 3px 6px;
+    border-radius: 8px;
+    background: rgba(17, 17, 20, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-draggable="true"]:not([data-fav-drag-active="true"]):hover [data-fav-actions="true"],
+  aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"][data-fav-draggable="true"]:not([data-fav-drag-active="true"]):focus-within [data-fav-actions="true"] {
+    opacity: 0.88;
+    pointer-events: auto;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-act {
+    appearance: none;
+    border: 0;
+    padding: 0;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.72);
+    opacity: 0.58;
+    cursor: pointer;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-act svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-act:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.10);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-pin[data-pinned-top="true"] {
+    color: var(--xxbb-selected);
+    opacity: 0.92;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-unfav {
+    color: rgba(245, 196, 81, 0.65);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-fav-unfav:hover {
+    color: #f5c451;
+  }
+
   aside[data-xxbb-sb] .xxbb-sb-tok-av {
     position: relative;
     grid-area: av;
@@ -1629,18 +1752,17 @@ aside[data-xxbb-sb] {
     align-items: baseline;
     gap: 5px;
     min-width: 0;
-    overflow: hidden;
   }
 
   aside[data-xxbb-sb] [data-xxbb-sb-part="title"] {
     flex: 0 1 auto;
     min-width: 0;
-    overflow: hidden;
     color: var(--xxbb-ink);
     font-size: 13px;
     font-weight: 700;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   aside[data-xxbb-sb] a[data-xxbb-sb-kind="token"] [data-xxbb-sb-part="title"] {
@@ -2012,11 +2134,11 @@ aside[data-xxbb-sb] {
 
   aside[data-xxbb-sb] .xxbb-sb-tr-trade {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 3px 5px;
     min-height: 20px;
     min-width: 0;
-    white-space: nowrap;
   }
 
   aside[data-xxbb-sb] .xxbb-sb-dot {
@@ -2148,6 +2270,7 @@ aside[data-xxbb-sb] {
     display: inline-flex;
     align-items: center;
     min-height: 20px;
+    max-width: 100%;
     background: var(--xxbb-chip);
     border-radius: 4px;
     flex: 0 1 auto;
@@ -2167,14 +2290,14 @@ aside[data-xxbb-sb] {
   aside[data-xxbb-sb] .xxbb-sb-tok-pill em {
     font-style: normal;
     font-size: calc(var(--xxbb-fs-symbol, 12px) * var(--xxbb-fs-scale, 1));
-    line-height: 1.4;
+    line-height: 1.35;
     font-weight: 700;
     color: var(--xxbb-ink);
-    padding: 0 5px;
+    padding: 1px 5px;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   aside[data-xxbb-sb] .xxbb-sb-tr-foot {
@@ -2582,7 +2705,8 @@ aside[data-xxbb-sb] {
     }
 
     aside[data-xxbb-sb] .xxbb-sb-sort-btn,
-    aside[data-xxbb-sb] .xxbb-sb-sort-def {
+    aside[data-xxbb-sb] .xxbb-sb-sort-def,
+    aside[data-xxbb-sb] .xxbb-sb-fav-reset {
       padding: 2px 5px;
       font-size: 10px;
     }

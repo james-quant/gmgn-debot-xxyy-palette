@@ -23,6 +23,10 @@
     '/v2api/signals/v2/public/multi_chain/list',
     '/v2api/uniform_monitor/v1/tokens/favorite',
     '/v2api/uniform_monitor/v1/wallets/favorite',
+    '/v2api/uniform_monitor/v1/wallet_remarks/list',
+    '/v2api/uniform_monitor/v1/wallet_remarks/simple_list',
+    '/v2api/uniform_monitor/v1/wallet_remarks/batch_get',
+    '/v1api/v3/users/fav/users',
     '/v2api/social/v1/post/homepage',
     '/v2api/telegram/v1/message/homepage',
     '/v2api/pump/v1/list'
@@ -30,12 +34,27 @@
   const MUTATION_PREFIXES = [
     '/v2api/uniform_monitor/v1/tokens/',
     '/v2api/uniform_monitor/v1/wallets/',
+    '/v2api/uniform_monitor/v1/wallet_remarks/',
+    '/v2api/uniform_monitor/v1/monitor/',
     '/v2api/fav_users/v1/',
     '/v2api/social/v1/follow',
     '/v2api/social/v1/subscribe',
     '/v1api/v4/user/fav',
     '/v2api/user/fav'
   ];
+  const READONLY_UNIFORM_PATHS = new Set([
+    '/v2api/uniform_monitor/v1/tokens/favorite',
+    '/v2api/uniform_monitor/v1/tokens/favorite/check',
+    '/v2api/uniform_monitor/v1/tokens/favorite/groups',
+    '/v2api/uniform_monitor/v1/wallets/favorite',
+    '/v2api/uniform_monitor/v1/wallets/favorite/groups',
+    '/v2api/uniform_monitor/v1/wallets/favorite/export',
+    '/v2api/uniform_monitor/v1/wallet_remarks/list',
+    '/v2api/uniform_monitor/v1/wallet_remarks/simple_list',
+    '/v2api/uniform_monitor/v1/wallet_remarks/batch_get',
+    '/v2api/uniform_monitor/v1/monitor/wallets',
+    '/v2api/uniform_monitor/v1/monitor/check'
+  ]);
   const STRIP_QUERY_KEYS = [
     'self_address',
     'userAddress',
@@ -176,7 +195,7 @@
       eventName = parsed[0];
       body = parsed[1];
     } else if (!Array.isArray(parsed)) {
-      eventName = String(parsed.event || parsed.type || parsed.channel || parsed.topic || parsed.op || '');
+      eventName = String(parsed.event || parsed.type || parsed.channel || parsed.topic || parsed.op || parsed.method || '');
     }
     const evLower = eventName.toLowerCase();
     if (evLower === 'ping' || evLower === 'pong' || evLower === 'heartbeat' || evLower === 'hb') return null;
@@ -204,11 +223,11 @@
     return null;
   }
 
-  function isMutationTapUrl(u) {
+  function isMutationTapUrl(u, method = '') {
     if (!u || !u.pathname) return false;
-    for (let i = 0; i < WHITELIST_PREFIXES.length; i++) {
-      if (u.pathname.startsWith(WHITELIST_PREFIXES[i])) return false;
-    }
+    const m = String(method || '').trim().toUpperCase();
+    if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false;
+    if (READONLY_UNIFORM_PATHS.has(u.pathname)) return false;
     for (let i = 0; i < MUTATION_PREFIXES.length; i++) {
       if (u.pathname.startsWith(MUTATION_PREFIXES[i])) return true;
     }
@@ -273,11 +292,12 @@
     const xhrMeta = new WeakMap();
 
     if (typeof origOpen === 'function' && typeof origSend === 'function') {
-      XHR.prototype.open = function (_method, url) {
+      XHR.prototype.open = function (method, url) {
         try {
           if (isEligibleFrame()) {
             const prev = xhrMeta.get(this);
             xhrMeta.set(this, {
+              method: method == null || String(method).trim() === '' ? 'GET' : String(method).trim().toUpperCase(),
               url: url == null ? '' : String(url),
               listening: Boolean(prev && prev.listening),
               done: false
@@ -296,7 +316,7 @@
           if (!isEligibleFrame()) return;
           const u = parseTapUrl(meta.url);
           if (!u) return;
-          const isMut = isMutationTapUrl(u);
+          const isMut = isMutationTapUrl(u, meta.method || 'GET');
           if (isMut ? (this.status < 200 || this.status >= 300) : this.status !== 200) return;
 
           const rt = String(this.responseType || '').toLowerCase();
@@ -358,18 +378,23 @@
     ? window.fetch
     : (typeof fetch === 'function' ? fetch : null);
   if (typeof origFetch === 'function') {
-    const wrappedFetch = function (input) {
+    const wrappedFetch = function (input, init) {
       const promise = origFetch.apply(this, arguments);
       try {
         if (!isEligibleFrame()) return promise;
         const rawUrl = (typeof input === 'string' || (typeof URL !== 'undefined' && input instanceof URL))
           ? String(input)
           : (input && typeof input === 'object' && input.url ? String(input.url) : '');
+        const reqMethod = String(
+          (init && init.method)
+          || (input && typeof input === 'object' && input.method)
+          || 'GET'
+        ).trim().toUpperCase() || 'GET';
         const u = parseTapUrl(rawUrl);
         if (!u || !promise || typeof promise.then !== 'function') return promise;
         promise.then(res => {
           try {
-            const isMut = isMutationTapUrl(u);
+            const isMut = isMutationTapUrl(u, reqMethod);
             if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
             if (typeof res.clone !== 'function') {
               if (isMut) emitTap(u, { status: 1, ok: true }, 'http', 'mutation');
@@ -499,10 +524,10 @@
 
     if (rawData.type && COMLINK_CTRL_TYPES.has(String(rawData.type).toUpperCase())) return [];
     if (isErrorEnvelope(rawData)) return [];
-    const evName = String(rawData.event || rawData.type || rawData.channel || rawData.topic || rawData.op || '');
+    const evName = String(rawData.event || rawData.type || rawData.channel || rawData.topic || rawData.op || rawData.method || '');
     if (STREAM_SKIP_EVENTS.has(evName.toLowerCase())) return [];
     const looksLikeStream = Boolean(
-      rawData.event || rawData.data != null || rawData.prices != null || rawData.tx != null || rawData.msg != null
+      rawData.event || rawData.data != null || rawData.prices != null || rawData.tx != null || rawData.msg != null || rawData.msgs != null || rawData.list != null
     );
     if (!looksLikeStream) return [];
     if (Array.isArray(rawData) ? rawData.length === 0 : Object.keys(rawData).length === 0) return [];
