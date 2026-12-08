@@ -557,11 +557,12 @@
     if(!obj||typeof obj!=='object'||Array.isArray(obj))return null;
     const pctDelta=(cur,past)=>(Number.isFinite(cur)&&Number.isFinite(past)&&cur>0&&past>0)?((cur-past)/past)*100:NaN;
     const firstFinite=arr=>{for(const x of arr){const n=parseMetricNum(x);if(Number.isFinite(n))return Math.round(n*10000)/10000;}return NaN;};
-    const price=parseMetricNum(obj.price??obj.usd_price);
+    const pObj=(obj.price&&typeof obj.price==='object'&&!Array.isArray(obj.price))?obj.price:null;
+    const price=parseMetricNum(pObj?(pObj.price??pObj.usd_price??pObj.price_usd):(obj.price??obj.usd_price));
     const mObj=obj.metrics&&typeof obj.metrics==='object'?obj.metrics:null;
-    const p5m=firstFinite([pctDelta(price,parseMetricNum(obj.price_5m)),obj.price_change_percent5m,obj.price_change_5m_percent,obj.change_5m,obj.pct_5m,obj.price_5m_change,obj['5m'],mObj?.['5m']]);
-    const p1h=firstFinite([pctDelta(price,parseMetricNum(obj.price_1h)),obj.price_change_percent1h,obj.price_change_1h_percent,obj.change_1h,obj.pct_1h,obj.price_1h_change,obj['1h'],mObj?.['1h']]);
-    const p24h=firstFinite([pctDelta(price,parseMetricNum(obj.price_24h)),obj.price_change_percent24h,obj.price_change_24h_percent,obj.price_change_percent,obj.change_24h,obj.pct_24h,obj.price_24h_change,obj['24h'],mObj?.['24h']]);
+    const p5m=firstFinite([pctDelta(price,parseMetricNum(obj.price_5m??pObj?.price_5m)),obj.price_change_percent5m,obj.price_change_5m_percent,obj.change_5m,obj.pct_5m,obj.price_5m_change,pObj?.price_change_percent5m,obj['5m'],mObj?.['5m']]);
+    const p1h=firstFinite([pctDelta(price,parseMetricNum(obj.price_1h??pObj?.price_1h)),obj.price_change_percent1h,obj.price_change_1h_percent,obj.change_1h,obj.pct_1h,obj.price_1h_change,pObj?.price_change_percent1h,obj['1h'],mObj?.['1h']]);
+    const p24h=firstFinite([pctDelta(price,parseMetricNum(obj.price_24h??pObj?.price_24h)),obj.price_change_percent24h,obj.price_change_24h_percent,obj.price_change_percent,obj.change_24h,obj.pct_24h,obj.price_24h_change,pObj?.price_change_percent24h,pObj?.price_change_percent,obj['24h'],mObj?.['24h']]);
     const mcpRaw=firstFinite([obj.mcp,obj.market_cap,obj.usd_market_cap,obj.mkt_cap]);
     const out={};
     if(Number.isFinite(p5m))out['5m']=p5m;
@@ -669,6 +670,10 @@
           for(let f=findFiber(t),hop=0;f&&hop<18;hop++,f=f.return){
             inspectProps(f.memoizedProps,hop);
             if(f.pendingProps&&f.pendingProps!==f.memoizedProps)inspectProps(f.pendingProps,hop);
+            let ctxItem=f.dependencies?.firstContext,ctxSteps=0;
+            while(ctxItem&&ctxSteps++<10){inspectProps(ctxItem.memoizedValue,hop);ctxItem=ctxItem.next;}
+            let hook=f.memoizedState,hookSteps=0;
+            while(hook&&typeof hook==='object'&&hookSteps++<14){if(hook.memoizedState&&typeof hook.memoizedState==='object')inspectProps(hook.memoizedState,hop);hook=hook.next;}
           }
         }
         const cached=key?map.get(key):null;
@@ -679,6 +684,53 @@
           if(node.getAttribute?.('data-xx-metrics')!==json)node.setAttribute?.('data-xx-metrics',json);
           if(link!==node&&link.getAttribute?.('data-xx-metrics')!==json)link.setAttribute?.('data-xx-metrics',json);
           stamped++;
+        }
+      }
+      if(!isFrame){
+        const pageRoute=parseTokRoute(location.pathname||'',defChain);
+        if(pageRoute.key){
+          const pageNodes=[...(doc.querySelectorAll('[data-sentry-component="BaseInfoBar"],[data-sentry-component*="TokenInfo"],main h1')||[])];
+          for(const pn of pageNodes){
+            const found={};
+            const inspectPageProps=(props,hop)=>{
+              if(!props||typeof props!=='object')return;
+              if(typeof props.value?.getQueryCache==='function')harvestClient(props.value,pageRoute.chain);
+              if(typeof props.getQueryCache==='function')harvestClient(props,pageRoute.chain);
+              for(const a of [props.data,props.list,props.items,props.tokens,props.rank])if(Array.isArray(a))harvestArr(a,pageRoute.chain);
+              const cands=[props,props.data,props.token,props.tokenInfo,props.baseInfo,props.info,props.value,props.data?.token,props.tokenStat,props.baseToken];
+              for(const c of cands){
+                if(!c||typeof c!=='object'||Array.isArray(c))continue;
+                const cAddr=String(c.address||c.token_address||c.addr||c.mint||c.base_address||c.token?.address||'').trim();
+                if(cAddr){
+                  const cNorm=/^0x/i.test(cAddr)?cAddr.toLowerCase():cAddr;
+                  if(cNorm!==pageRoute.norm)continue;
+                }else if(hop>=10)continue;
+                const m=extractMetricsFromObj(c);
+                if(m)for(const [mk,mv] of Object.entries(m))if(!(mk in found))found[mk]=mv;
+              }
+            };
+            inspectPageProps(findReactProps(pn),0);
+            for(let f=findFiber(pn),hop=0;f&&hop<28;hop++,f=f.return){
+              inspectPageProps(f.memoizedProps,hop);
+              if(f.pendingProps&&f.pendingProps!==f.memoizedProps)inspectPageProps(f.pendingProps,hop);
+              let ctxItem=f.dependencies?.firstContext,ctxSteps=0;
+              while(ctxItem&&ctxSteps++<12){
+                inspectPageProps(ctxItem.memoizedValue,hop);
+                ctxItem=ctxItem.next;
+              }
+              let hook=f.memoizedState,hookSteps=0;
+              while(hook&&typeof hook==='object'&&hookSteps++<16){
+                if(hook.memoizedState&&typeof hook.memoizedState==='object')inspectPageProps(hook.memoizedState,hop);
+                hook=hook.next;
+              }
+            }
+            if(Object.keys(found).length){
+              putMap(pageRoute.key,found);
+              const json=JSON.stringify(found);
+              if(pn.getAttribute?.('data-xx-metrics')!==json)pn.setAttribute?.('data-xx-metrics',json);
+              stamped++;
+            }
+          }
         }
       }
     };
@@ -699,6 +751,9 @@
         const trimmed=[...map.entries()].slice(-MAX_METRICS_CACHE);
         if(trimmed.length<map.size){map.clear();for(const [k,v] of trimmed)map.set(k,v);}
         sessionStorage.setItem(METRICS_CACHE_KEY,JSON.stringify(Object.fromEntries(trimmed)));
+        if(typeof window!=='undefined'&&typeof window.dispatchEvent==='function'&&typeof CustomEvent==='function'){
+          try{window.dispatchEvent(new CustomEvent('xxsb:tok-metrics-updated',{detail:{keys:trimmed.map(([k])=>k),ts:Date.now()}}));}catch{}
+        }
       }catch{}
     }
     return stamped;

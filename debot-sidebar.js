@@ -1206,12 +1206,19 @@
   let activeMetricsWorkers = 0;
 
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      const savedMetrics = JSON.parse(sessionStorage.getItem(METRICS_CACHE_KEY) || '{}');
-      const now = Date.now();
+    const now = Date.now();
+    for (const st of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null
+    ]) {
+      if (!st || typeof st.getItem !== 'function') continue;
+      const savedMetrics = JSON.parse(st.getItem(METRICS_CACHE_KEY) || '{}');
       for (const [k, v] of Object.entries(savedMetrics || {})) {
         if (v && typeof v === 'object' && now - (Number(v.ts) || 0) < METRICS_TTL_MS) {
-          metricsMemCache.set(k, v);
+          const prev = metricsMemCache.get(k);
+          if (!prev || (Number(v.ts) || 0) >= (Number(prev.ts) || 0)) {
+            metricsMemCache.set(k, v);
+          }
         }
       }
     }
@@ -1225,14 +1232,130 @@
     metricsCacheDirty = false;
     lastMetricsPersistAt = Date.now();
     try {
-      if (typeof sessionStorage === 'undefined') return;
       const now = Date.now();
       const kept = [];
       for (const [k, v] of metricsMemCache.entries()) {
         if (v && now - (Number(v.ts) || 0) < METRICS_TTL_MS) kept.push([k, v]);
       }
-      sessionStorage.setItem(METRICS_CACHE_KEY, JSON.stringify(Object.fromEntries(kept.slice(-80))));
+      const serialized = JSON.stringify(Object.fromEntries(kept.slice(-80)));
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(METRICS_CACHE_KEY, serialized);
+      if (typeof localStorage !== 'undefined') localStorage.setItem(METRICS_CACHE_KEY, serialized);
     } catch {}
+  }
+
+  let metricsEventTimer = 0;
+  let lastMetricsEventAt = 0;
+  const pendingMetricsEventKeys = new Set();
+
+  function dispatchMetricsUpdatedNow() {
+    metricsEventTimer = 0;
+    lastMetricsEventAt = Date.now();
+    const keys = [...pendingMetricsEventKeys];
+    pendingMetricsEventKeys.clear();
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    try {
+      const ev = typeof CustomEvent === 'function'
+        ? new CustomEvent('xxdb:tok-metrics-updated', { detail: { keys, ts: lastMetricsEventAt } })
+        : { type: 'xxdb:tok-metrics-updated', detail: { keys, ts: lastMetricsEventAt } };
+      window.dispatchEvent(ev);
+    } catch {}
+  }
+
+  function emitMetricsUpdated(keys = []) {
+    if (Array.isArray(keys)) {
+      for (const k of keys) {
+        if (k) pendingMetricsEventKeys.add(String(k));
+      }
+    }
+    const now = Date.now();
+    if (now - lastMetricsEventAt >= 80 || typeof setTimeout !== 'function') {
+      if (metricsEventTimer) {
+        try { clearTimeout(metricsEventTimer); } catch {}
+        metricsEventTimer = 0;
+      }
+      dispatchMetricsUpdatedNow();
+      return;
+    }
+    if (!metricsEventTimer) {
+      metricsEventTimer = setTimeout(dispatchMetricsUpdatedNow, 80);
+      if (typeof metricsEventTimer?.unref === 'function') metricsEventTimer.unref();
+    }
+  }
+
+  function getPersistedMetricsEntry(key) {
+    if (!key) return null;
+    const now = Date.now();
+    for (const st of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null
+    ]) {
+      if (!st || typeof st.getItem !== 'function') continue;
+      try {
+        const raw = st.getItem(METRICS_CACHE_KEY);
+        if (!raw) continue;
+        const map = JSON.parse(raw);
+        const hit = map?.[key];
+        if (hit && typeof hit === 'object' && (!hit.ts || now - (Number(hit.ts) || 0) < METRICS_TTL_MS)) {
+          return hit;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  function getToken24hPct(chain, rawAddr) {
+    const normCh = normalizeDebotChainKey(chain) || String(chain || '').trim().toLowerCase();
+    const key = buildMetricsKey(normCh, rawAddr);
+    if (!key) return null;
+    const entry = getCachedTokenMetrics(normCh, rawAddr) || getPersistedMetricsEntry(key);
+    if (!entry) return null;
+    const num = Number.isFinite(entry.pct24hNum) ? entry.pct24hNum : parsePct24hValue(entry.pct24h);
+    if (num === null || !Number.isFinite(num)) return null;
+    const text = (typeof entry.pct24h === 'string' && entry.pct24h.trim()) ? entry.pct24h.trim() : formatPct24h(num);
+    if (!text) return null;
+    return {
+      pct: text,
+      pctNum: num,
+      down: num < 0
+    };
+  }
+
+  function resolveTrackItemPct24h(item) {
+    if (!item || typeof item !== 'object') return null;
+    let num = Number.isFinite(item.pct24hNum) ? item.pct24hNum : parsePct24hValue(item.pct24h);
+    let text = (typeof item.pct24h === 'string' && item.pct24h.trim()) ? item.pct24h.trim() : '';
+    if (num === null) {
+      const hp = parseTokenHref(item.href || '', item.chain || activeChain);
+      if (hp.addr) {
+        const normCh = normalizeDebotChainKey(hp.chain || item.chain || activeChain) || item.chain || activeChain;
+        const cached = getCachedTokenMetrics(normCh, hp.addr);
+        if (cached) {
+          const cNum = Number.isFinite(cached.pct24hNum) ? cached.pct24hNum : parsePct24hValue(cached.pct24h);
+          if (cNum !== null && Number.isFinite(cNum)) {
+            num = cNum;
+            text = (typeof cached.pct24h === 'string' && cached.pct24h.trim()) ? cached.pct24h.trim() : formatPct24h(cNum);
+          }
+        }
+      }
+    }
+    if (num === null || !Number.isFinite(num)) return null;
+    if (!text) text = formatPct24h(num);
+    if (!text) return null;
+    return { pct: text, pctNum: num, down: num < 0 };
+  }
+
+  function apply24hMetricToTrackItem(item, entry) {
+    if (!item || typeof item !== 'object' || !entry) return false;
+    const num = Number.isFinite(entry.pct24hNum) ? entry.pct24hNum : parsePct24hValue(entry.pct24h);
+    if (num === null || !Number.isFinite(num)) return false;
+    const text = (typeof entry.pct24h === 'string' && entry.pct24h.trim()) ? entry.pct24h.trim() : formatPct24h(num);
+    if (!text) return false;
+    const nextDown = num < 0;
+    if (item.pct24h === text && item.pct24hNum === num && Boolean(item.pctDown) === nextDown) return false;
+    item.pct24h = text;
+    item.pct24hNum = num;
+    item.pctDown = nextDown;
+    return true;
   }
 
   function persistMetricsCache(immediate = true) {
@@ -1266,7 +1389,7 @@
       for (const col of getCols()) {
         if (col.collapsed) continue;
         const cfk = feedKeyForCol(col);
-        if (cfk === 'track' || cfk.startsWith('twitter')) continue;
+        if (cfk.startsWith('twitter')) continue;
         openColScopes.add(resolveColEffectiveChain(col) + ':' + cfk);
       }
     }
@@ -1276,16 +1399,20 @@
       const colon = ck.indexOf(':');
       const ch = colon > 0 ? ck.slice(0, colon) : '';
       const fk = colon > 0 ? ck.slice(colon + 1) : ck;
-      if (fk === 'track' || fk.startsWith('twitter')) continue;
+      if (fk.startsWith('twitter')) continue;
       let listTouched = false;
       const nextArr = list.map(it => {
         const hp = parseTokenHref(it?.href || '', it?.chain || ch);
-        const mk = hp.addr ? buildMetricsKey(hp.chain || ch, hp.addr) : '';
+        const normCh = normalizeDebotChainKey(hp.chain || it?.chain || ch) || hp.chain || ch;
+        const mk = hp.addr ? buildMetricsKey(normCh, hp.addr) : '';
         if (!mk || !touched.has(mk)) return it;
-        const cachedM = getCachedTokenMetrics(hp.chain || ch, hp.addr);
+        const cachedM = getCachedTokenMetrics(normCh, hp.addr);
         if (cachedM) {
           const copy = { ...it };
-          if (applyMetricsToTokenItem(copy, cachedM)) { listTouched = true; return copy; }
+          const changed = fk === 'track'
+            ? apply24hMetricToTrackItem(copy, cachedM)
+            : applyMetricsToTokenItem(copy, cachedM);
+          if (changed) { listTouched = true; return copy; }
         }
         return it;
       });
@@ -1294,6 +1421,7 @@
         if (openColScopes.has(ck)) syncViewsForScope(fk, ch, nextArr);
       }
     }
+    emitMetricsUpdated([...touched]);
   }
 
   function isValidWsTwitterItem(item) {
@@ -1480,6 +1608,10 @@
       ? payload.data
       : (payload && typeof payload === 'object' ? payload : null);
     if (!data) return null;
+    const subObjs = [data];
+    for (const k of ['token', 'token_info', 'tokenInfo', 'market_info', 'marketInfo', 'pair', 'stats', 'metrics']) {
+      if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) subObjs.push(data[k]);
+    }
     const m = (data.metrics && typeof data.metrics === 'object') ? data.metrics : {};
 
     const parseRatioPct = entry => {
@@ -1491,9 +1623,15 @@
       return num * 100;
     };
 
-    const pct5mNum = parseRatioPct(m['5m']);
-    const pct1hNum = parseRatioPct(m['1h']);
-    const pct24hNum = parseRatioPct(m['24h']);
+    const pct5mNum = parseRatioPct(m['5m'] ?? data.market_info?.percent_5m ?? data.token_info?.percent_5m ?? data.percent_5m);
+    const pct1hNum = parseRatioPct(m['1h'] ?? data.market_info?.percent_1h ?? data.token_info?.percent_1h ?? data.percent_1h);
+    let pct24hNum = null;
+    for (const src of subObjs) {
+      const r24 = parseRatioPct(src.metrics?.['24h'] ?? (src === m ? src['24h'] : undefined) ?? src.percent_24h ?? src.percent24h);
+      if (r24 !== null) { pct24hNum = r24; break; }
+      const d24 = parsePct24hValue(src.price_change_24h ?? src.priceChange24h ?? src.price_change_percent_24h ?? src.priceChangePercent24h ?? src.pct_24h ?? src.pct24h);
+      if (d24 !== null && Number.isFinite(d24)) { pct24hNum = d24; break; }
+    }
     const mktCap = Number(data.mkt_cap ?? data.market_cap ?? data.mc);
     const rawPrice = Number(data.price ?? data.price_usd ?? data.usd_price ?? 0);
     const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
@@ -1639,25 +1777,36 @@
         token: desc.token,
         pair: desc.pair || ''
       });
-      const url = '/api/dashboard/token/market/metrics?' + qs.toString();
-      try {
-        const res = await fetchFn(url, {
-          method: 'GET',
-          credentials: 'include',
-          headers: { accept: 'application/json' }
-        });
-        if (!res || (res.ok === false && res.status !== 200)) return null;
-        const json = await res.json();
-        if (json && typeof json.code === 'number' && json.code !== 0) return null;
-        const normalized = normalizeMetricsApiPayload(json);
-        if (normalized) {
-          metricsMemCache.set(key, normalized);
-          persistMetricsCache();
+      const tryFetchNormalized = async url => {
+        try {
+          const res = await fetchFn(url, {
+            method: 'GET',
+            credentials: 'include',
+            headers: { accept: 'application/json' }
+          });
+          if (!res || (res.ok === false && res.status !== 200)) return null;
+          const json = await res.json();
+          if (json && typeof json.code === 'number' && json.code !== 0) return null;
+          return normalizeMetricsApiPayload(json);
+        } catch {
+          return null;
         }
-        return normalized;
-      } catch {
-        return null;
+      };
+      let normalized = await tryFetchNormalized('/api/dashboard/token/market/metrics?' + qs.toString());
+      if (!normalized || (normalized.pct24hNum === null && !normalized.pct24h)) {
+        const qsInfo = new URLSearchParams({ chain: desc.chain, token: desc.token });
+        const infoNorm = await tryFetchNormalized('/api/dashboard/token/info?' + qsInfo.toString())
+          || await tryFetchNormalized('/api/dashboard/token/pool/info?' + qsInfo.toString());
+        if (infoNorm && (infoNorm.pct24hNum !== null || infoNorm.pct24h || !normalized)) {
+          normalized = normalized ? { ...normalized, ...infoNorm, pct24h: infoNorm.pct24h || normalized.pct24h, pct24hNum: infoNorm.pct24hNum ?? normalized.pct24hNum } : infoNorm;
+        }
       }
+      if (normalized) {
+        metricsMemCache.set(key, normalized);
+        persistMetricsCache();
+        emitMetricsUpdated([key]);
+      }
+      return normalized;
     }).finally(() => {
       metricsInFlight.delete(key);
     });
@@ -4109,6 +4258,7 @@
     if (!cap) return { items: [], newKeys: [] };
 
     const items = [];
+    const touchedTrackMetrics = [];
     const seen = new Set();
 
     if (opts && opts.appendOlder) {
@@ -4215,6 +4365,7 @@
     const incoming = Array.isArray(incomingItems) ? incomingItems : [];
     const cap = Math.max(0, Number(maxCap) || 240);
     const items = [];
+    const touchedTrackMetrics = [];
     const seen = new Set();
     const keyForTok = it => {
       if (!it || typeof it !== 'object') return '';
@@ -4962,6 +5113,7 @@
       if (out.length >= 60) break;
     }
     persistMetricsCache();
+    emitMetricsUpdated();
     return out;
   }
 
@@ -5325,6 +5477,7 @@
     const twRemarks = readDeBotTwitterRemarks(storage || (typeof localStorage !== 'undefined' ? localStorage : null));
     const acctPrefix = getCurrentAcctPrefix();
     const items = [];
+    const touchedTrackMetrics = [];
 
     for (const f of d.feeds) {
       if (!f || typeof f !== 'object') continue;
@@ -5587,6 +5740,7 @@
       ? (normalizeDebotChainKey(chainHint) || 'solana')
       : 'solana';
     const items = [];
+    const touchedTrackMetrics = [];
 
     for (const tx of txs) {
       if (!tx || typeof tx !== 'object') continue;
@@ -5687,6 +5841,30 @@
       const calcMc = (price > 0 && rawSup > 0) ? (price * (rawSup / Math.pow(10, dec >= 0 ? dec : 0))) : 0;
       const mcNum = Number(tx.mc || 0) || calcMc;
       const mc = (Number.isFinite(mcNum) && mcNum > 0) ? formatCompactUsd(mcNum) : '—';
+      const tokMi = (tokMeta?.market_info && typeof tokMeta.market_info === 'object') ? tokMeta.market_info : (tokMeta || {});
+      const rawPct24h = tokMi.percent_24h ?? tokMeta?.percent_24h ?? tx.percent_24h;
+      let pct24hNum = parseApiRatioPct(rawPct24h);
+      if (pct24hNum === null && typeof (tokMi.pct24h ?? tx.pct24h) === 'string' && String(tokMi.pct24h ?? tx.pct24h).trim().endsWith('%')) {
+        pct24hNum = parsePct24hValue(tokMi.pct24h ?? tx.pct24h);
+      }
+      let pct24h = pct24hNum !== null ? formatPct24h(pct24hNum) : '';
+      if (pct24hNum !== null || (Number.isFinite(mcNum) && mcNum > 0) || (Number.isFinite(price) && price > 0)) {
+        const lpMeta = resolveTokenLaunchpad(tokMeta || tx, baseOrigin);
+        if (cacheMetricsFromApi(itemChain, rawTok, mcNum, null, null, pct24hNum, price, lpMeta)) {
+          const mk = buildMetricsKey(itemChain, rawTok);
+          if (mk) touchedTrackMetrics.push(mk);
+        }
+      }
+      if (!pct24h) {
+        const cachedTok = getCachedTokenMetrics(itemChain, rawTok);
+        if (cachedTok) {
+          const cNum = Number.isFinite(cachedTok.pct24hNum) ? cachedTok.pct24hNum : parsePct24hValue(cachedTok.pct24h);
+          if (cNum !== null && Number.isFinite(cNum)) {
+            pct24hNum = cNum;
+            pct24h = (typeof cachedTok.pct24h === 'string' && cachedTok.pct24h.trim()) ? cachedTok.pct24h.trim() : formatPct24h(cNum);
+          }
+        }
+      }
 
       let pnl = '';
       let pnlDown = false;
@@ -5735,9 +5913,14 @@
         symbol,
         tokenAvatar,
         mc,
+        ...(pct24h ? { pct24h, pct24hNum, pctDown: pct24hNum < 0 } : {}),
         href,
         ...(txHash ? { txHash } : {})
       });
+    }
+    if (touchedTrackMetrics.length) {
+      persistMetricsCache(false);
+      emitMetricsUpdated(touchedTrackMetrics);
     }
     return { items, next: String(payload.data?.next || '') };
   }
@@ -7567,6 +7750,43 @@
     else prefs?.opt?.('tokenPriceTop', priceTop);
   }
 
+  function applyTrackToken24hChoice(next) {
+    const enabled = next !== false;
+    currentOpts = { ...currentOpts, trackToken24h: enabled };
+    for (const v of colViews.values()) {
+      if (v.cfgControls?.track24hBtn) {
+        v.cfgControls.track24hBtn.setAttribute('aria-pressed', String(enabled));
+      }
+    }
+    if (isDomConnected(dock)) {
+      for (const col of getCols()) {
+        if (col.collapsed || col.active !== 'track') continue;
+        const view = colViews.get(col.id);
+        if (!view) continue;
+        const colChain = resolveColEffectiveChain(col);
+        const cached = getCache(colChain, 'track');
+        if (cached && cached.length) renderItemsIntoView(view, col, cached);
+      }
+    }
+    const prefs = globalThis.xxDebotPrefs;
+    if (typeof prefs?.setTrackToken24h === 'function') prefs.setTrackToken24h(enabled);
+    else prefs?.opt?.('trackToken24h', enabled);
+  }
+
+  function applyHeaderToken24hChoice(next) {
+    const enabled = next !== false;
+    currentOpts = { ...currentOpts, headerToken24h: enabled };
+    for (const v of colViews.values()) {
+      if (v.cfgControls?.header24hBtn) {
+        v.cfgControls.header24hBtn.setAttribute('aria-pressed', String(enabled));
+      }
+    }
+    const prefs = globalThis.xxDebotPrefs;
+    if (typeof prefs?.setHeaderToken24h === 'function') prefs.setHeaderToken24h(enabled);
+    else prefs?.opt?.('headerToken24h', enabled);
+    globalThis.xxDebotUiHelpers?.syncHeaderToken24h?.();
+  }
+
   function makeFavOverlaySvg(kind) {
     const create = tag => (typeof document?.createElementNS === 'function'
       ? document.createElementNS(SVG_NS, tag)
@@ -7908,6 +8128,19 @@
         pill.append(avT, sym);
       }
       r3.append(dot, side, amt, pill);
+      const showTrack24h = currentOpts.trackToken24h !== false;
+      const track24h = showTrack24h ? resolveTrackItemPct24h(item) : null;
+      if (track24h) {
+        const badge24h = document.createElement('span');
+        badge24h.className = 'xxdb-sb-tr-24h';
+        badge24h.setAttribute('data-track-24h', 'true');
+        badge24h.dataset.track24h = 'true';
+        badge24h.dataset.trend = track24h.pctNum > 0 ? 'up' : (track24h.pctNum < 0 ? 'down' : 'flat');
+        badge24h.dataset.down = String(track24h.down);
+        badge24h.textContent = track24h.pct;
+        badge24h.title = (zh ? '24h 涨跌幅: ' : '24h change: ') + track24h.pct;
+        r3.append(badge24h);
+      }
 
       const r4 = document.createElement('div');
       r4.className = 'xxdb-sb-tr-foot';
@@ -8640,6 +8873,29 @@
         const wantTitle = item.symbol || '';
         if (symEl.title !== wantTitle) symEl.title = wantTitle;
       }
+      const r3El = node.querySelector('.xxdb-sb-tr-trade');
+      if (r3El) {
+        const showTrack24h = currentOpts.trackToken24h !== false;
+        const track24h = showTrack24h ? resolveTrackItemPct24h(item) : null;
+        let badge24h = r3El.querySelector('[data-track-24h]');
+        if (track24h) {
+          if (!badge24h) {
+            badge24h = document.createElement('span');
+            badge24h.className = 'xxdb-sb-tr-24h';
+            badge24h.setAttribute('data-track-24h', 'true');
+            badge24h.dataset.track24h = 'true';
+            r3El.insertBefore(badge24h, (pill && pill.parentElement === r3El) ? (pill.nextElementSibling || null) : null);
+          }
+          const wantTrend = track24h.pctNum > 0 ? 'up' : (track24h.pctNum < 0 ? 'down' : 'flat');
+          if (badge24h.dataset.trend !== wantTrend) badge24h.dataset.trend = wantTrend;
+          if (badge24h.dataset.down !== String(track24h.down)) badge24h.dataset.down = String(track24h.down);
+          if (badge24h.textContent !== track24h.pct) badge24h.textContent = track24h.pct;
+          const want24hTitle = (zh ? '24h 涨跌幅: ' : '24h change: ') + track24h.pct;
+          if (badge24h.title !== want24hTitle) badge24h.title = want24hTitle;
+        } else if (badge24h) {
+          badge24h.remove();
+        }
+      }
       const footEl = node.querySelector('.xxdb-sb-tr-foot');
       if (footEl) {
         const wantFoot = (zh ? '市值: ' : 'MC: ') + (item.mc || '—');
@@ -9048,7 +9304,11 @@
         : `No trades match filter (${items.length} buffered)`;
     }
 
-    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', isFavFeed ? favOrder : null, displayItems, newTab, currentLang, effectiveEmpty]);
+    const track24hOn = currentOpts.trackToken24h !== false;
+    const track24hSig = (fk === 'track' && track24hOn)
+      ? displayItems.map(it => resolveTrackItemPct24h(it)?.pct || '')
+      : null;
+    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', isFavFeed ? favOrder : null, fk === 'track' ? track24hOn : null, track24hSig, displayItems, newTab, currentLang, effectiveEmpty]);
     if (sig === view.lastSig && view.streamScope === scope) {
       syncCurrentMarkers(view.list, curPath);
       syncViewFooter(view, col, displayItems.length);
@@ -9148,7 +9408,10 @@
       const dupCount = seenKeys.get(baseKey) || 0;
       seenKeys.set(baseKey, dupCount + 1);
       const rowKey = dupCount === 0 ? baseKey : (baseKey + '#' + dupCount);
-      const itemSig = JSON.stringify([item, zh, newTab, displayPeriod]);
+      const row24hVal = item?.kind === 'track'
+        ? (track24hOn ? (resolveTrackItemPct24h(item)?.pct || '') : false)
+        : null;
+      const itemSig = JSON.stringify([item, zh, newTab, displayPeriod, row24hVal]);
       const prevEntry = view.rowMap.get(rowKey);
 
       const isNewItem = Boolean(newKeySet && newKeySet.has(baseKey));
@@ -9234,6 +9497,9 @@
       view.unreadCount = (view.unreadCount || 0) + newlyAddedCount;
       view.newPill.textContent = zh ? `↑ ${view.unreadCount} 条新动态` : `↑ ${view.unreadCount} new`;
       view.newPill.hidden = false;
+    }
+    if (fk === 'track' && displayItems.length && track24hOn) {
+      scheduleTokenMetricsEnrichment('track', displayItems, colChain);
     }
   }
 
@@ -10043,7 +10309,7 @@
 
   function syncConfigDrawerInPlace(view, col, width, bg, zh, priceTop = Boolean(currentOpts?.tokenPriceTop)) {
     if (!view?.cfgControls) return;
-    const { widthBtns, pxBadge, swatchBtns, colorPicker, bgHexBadge, resetBgBtn, orderBtns } = view.cfgControls;
+    const { widthBtns, pxBadge, swatchBtns, colorPicker, bgHexBadge, resetBgBtn, orderBtns, badgesLbl, track24hBtn, header24hBtn } = view.cfgControls;
     for (const [w, btn] of widthBtns) {
       btn.setAttribute('aria-pressed', String(width === w));
     }
@@ -10071,6 +10337,22 @@
     if (orderBtns) {
       orderBtns.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
       orderBtns.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
+    }
+    if (badgesLbl) {
+      const wantBadgesLbl = zh ? '24h 涨跌标签：' : '24h change badges:';
+      if (badgesLbl.textContent !== wantBadgesLbl) badgesLbl.textContent = wantBadgesLbl;
+    }
+    if (track24hBtn) {
+      const on = currentOpts?.trackToken24h !== false;
+      track24hBtn.setAttribute('aria-pressed', String(on));
+      const wantTxt = zh ? '追踪 24h 涨跌' : 'Track 24h %';
+      if (track24hBtn.textContent !== wantTxt) track24hBtn.textContent = wantTxt;
+    }
+    if (header24hBtn) {
+      const on = currentOpts?.headerToken24h !== false;
+      header24hBtn.setAttribute('aria-pressed', String(on));
+      const wantTxt = zh ? '代币栏 24h 涨跌' : 'Header 24h %';
+      if (header24hBtn.textContent !== wantTxt) header24hBtn.textContent = wantTxt;
     }
   }
 
@@ -10614,8 +10896,64 @@
         orderSeg.append(pctTopBtn, priceTopBtn);
         orderRow.append(orderLbl, orderSeg);
 
-        view.cfgControls = { widthBtns, pxBadge, swatchBtns, colorPicker, bgHexBadge, resetBgBtn, orderBtns: { pctTopBtn, priceTopBtn } };
-        view.configBox.append(titleRow, checks, widthRow, bgRow, orderRow);
+        const badgesRow = document.createElement('div');
+        badgesRow.className = 'xxdb-sb-cfg-badges';
+        badgesRow.setAttribute('data-xxdb-sb-part', 'cfg-24h-toggles');
+        badgesRow.dataset.xxdbSbPart = 'cfg-24h-toggles';
+        const badgesLbl = document.createElement('span');
+        badgesLbl.className = 'xxdb-sb-cfg-order-lbl';
+        badgesLbl.textContent = zh ? '24h 涨跌标签：' : '24h change badges:';
+        const badgesCtrl = document.createElement('div');
+        badgesCtrl.className = 'xxdb-sb-cfg-badges-ctrl';
+        badgesCtrl.setAttribute('role', 'group');
+        badgesCtrl.setAttribute('aria-label', zh ? '24h 涨跌开关' : '24h change toggles');
+
+        const track24hBtn = document.createElement('button');
+        track24hBtn.type = 'button';
+        track24hBtn.className = 'xxdb-sb-cfg-badge-btn';
+        track24hBtn.setAttribute('data-action', 'trackToken24h');
+        track24hBtn.setAttribute('data-track-token-24h', 'true');
+        track24hBtn.dataset.action = 'trackToken24h';
+        track24hBtn.dataset.trackToken24h = 'true';
+        track24hBtn.textContent = zh ? '追踪 24h 涨跌' : 'Track 24h %';
+        track24hBtn.setAttribute('aria-pressed', String(currentOpts?.trackToken24h !== false));
+        track24hBtn.addEventListener('click', e => {
+          if (e?.isTrusted === false) return;
+          e?.stopPropagation?.();
+          applyTrackToken24hChoice(currentOpts?.trackToken24h === false);
+        });
+
+        const header24hBtn = document.createElement('button');
+        header24hBtn.type = 'button';
+        header24hBtn.className = 'xxdb-sb-cfg-badge-btn';
+        header24hBtn.setAttribute('data-action', 'headerToken24h');
+        header24hBtn.setAttribute('data-header-token-24h', 'true');
+        header24hBtn.dataset.action = 'headerToken24h';
+        header24hBtn.dataset.headerToken24h = 'true';
+        header24hBtn.textContent = zh ? '代币栏 24h 涨跌' : 'Header 24h %';
+        header24hBtn.setAttribute('aria-pressed', String(currentOpts?.headerToken24h !== false));
+        header24hBtn.addEventListener('click', e => {
+          if (e?.isTrusted === false) return;
+          e?.stopPropagation?.();
+          applyHeaderToken24hChoice(currentOpts?.headerToken24h === false);
+        });
+
+        badgesCtrl.append(track24hBtn, header24hBtn);
+        badgesRow.append(badgesLbl, badgesCtrl);
+
+        view.cfgControls = {
+          widthBtns,
+          pxBadge,
+          swatchBtns,
+          colorPicker,
+          bgHexBadge,
+          resetBgBtn,
+          orderBtns: { pctTopBtn, priceTopBtn },
+          badgesLbl,
+          track24hBtn,
+          header24hBtn
+        };
+        view.configBox.append(titleRow, checks, widthRow, bgRow, orderRow, badgesRow);
       }
       syncConfigDrawerInPlace(view, col, width, bg, zh, priceTop);
       const fontFeed = fontFeedForCol(col);
@@ -11044,13 +11382,63 @@
     }
   }
 
+  const track24hFetchCooldown = new Map();
+
   function scheduleTokenMetricsEnrichment(feedKey, items, targetChain = activeChain) {
     const base = feedBaseKey(feedKey);
-    if (!TOKEN_FEED_SET.has(base) || !Array.isArray(items) || !items.length) return;
+    if ((!TOKEN_FEED_SET.has(base) && base !== 'track') || !Array.isArray(items) || !items.length) return;
     if (typeof fetch !== 'function') return;
+    const chainSnap = targetChain || activeChain;
+    if (base === 'track') {
+      if (currentOpts.trackToken24h === false) return;
+      const now = Date.now();
+      const seenKeys = new Set();
+      const trackDescriptors = [];
+      for (const it of items) {
+        if (!it || resolveTrackItemPct24h(it)) continue;
+        const desc = extractTokenTargetDescriptor(it, chainSnap);
+        if (!desc) continue;
+        const mk = buildMetricsKey(normalizeDebotChainKey(desc.chain) || desc.chain, desc.token);
+        if (!mk || seenKeys.has(mk)) continue;
+        if (now - (track24hFetchCooldown.get(mk) || 0) < 15000) continue;
+        track24hFetchCooldown.set(mk, now);
+        seenKeys.add(mk);
+        trackDescriptors.push({ chain: normalizeDebotChainKey(desc.chain) || desc.chain, token: desc.token, pair: desc.pair || '' });
+        if (trackDescriptors.length >= 24) break;
+      }
+      if (!trackDescriptors.length) return;
+      fetchDebotTokenMetrics(trackDescriptors, { chain: chainSnap }).then(() => {
+        const patchedKeys = [];
+        const touchedScopes = [];
+        for (const [ck, arr] of memCache.entries()) {
+          if (!ck.endsWith(':track') || !Array.isArray(arr) || !arr.length) continue;
+          const scopeCh = ck.slice(0, ck.length - ':track'.length) || 'all';
+          let patched = false;
+          for (const curItem of arr) {
+            const p = parseTokenHref(curItem?.href || '', scopeCh === 'all' ? chainSnap : scopeCh);
+            const normCh = normalizeDebotChainKey(curItem?.chain || p.chain || (scopeCh === 'all' ? chainSnap : scopeCh)) || chainSnap;
+            const addr = curItem?.address || p.addr;
+            const cm = addr ? getCachedTokenMetrics(normCh, addr) : null;
+            if (cm && apply24hMetricToTrackItem(curItem, cm)) {
+              patched = true;
+              const mk = buildMetricsKey(normCh, addr);
+              if (mk) patchedKeys.push(mk);
+            }
+          }
+          if (patched) touchedScopes.push([scopeCh, arr]);
+        }
+        if (touchedScopes.length) {
+          for (const [scCh, arr] of touchedScopes) {
+            saveCache(scCh, feedKey, arr, { immediate: false });
+            if (isDomConnected(dock)) syncViewsForScope(feedKey, scCh, arr);
+          }
+          emitMetricsUpdated(patchedKeys);
+        }
+      }).catch(() => {});
+      return;
+    }
     const needsAny = items.some(it => it && (!it.mc || !it.pct5m || !it.pct1h || !it.pct24h));
     if (!needsAny) return;
-    const chainSnap = targetChain || activeChain;
     const snapHeadKey = items[0] ? (parseTokenHref(items[0].href, chainSnap).key || items[0].title || '') : '';
     const snapLen = items.length;
     fetchDebotTokenMetrics(items, { chain: chainSnap }).then(() => {
@@ -11065,6 +11453,7 @@
           }
           saveCache(chainSnap, feedKey, latest);
           if (isDomConnected(dock)) syncViewsForScope(feedKey, chainSnap, latest);
+          emitMetricsUpdated();
           return;
         }
       }
@@ -11072,6 +11461,7 @@
       if (isDomConnected(dock)) {
         syncViewsForScope(feedKey, chainSnap, items);
       }
+      emitMetricsUpdated();
     }).catch(() => {});
   }
 
@@ -11624,7 +12014,7 @@
     fav: 4000
   };
 
-  const MAIN_OWN_MUT_SEL = '[data-xxdb-sb-dock], [data-xxdb-sb], [data-xxdb-sb-frame], [data-xxdb-quicknav], [data-xxdb-quicknav-pop], [data-xxyy-debot-trigger], [data-xxyy-debot-popover-host]';
+  const MAIN_OWN_MUT_SEL = '[data-xxdb-sb-dock], [data-xxdb-sb], [data-xxdb-sb-frame], [data-xxdb-quicknav], [data-xxdb-quicknav-pop], [data-xxyy-debot-trigger], [data-xxyy-debot-popover-host], [data-xxdb-header-24h]';
   let mainDocObserver = null;
   let mainDocObserverRoot = null;
   let mainDocSyncTimer = 0;
@@ -11645,7 +12035,7 @@
     const parsed = parseTokenHref(p, activeChain);
     if (!parsed.addr || !parsed.chain) return null;
     const isIgnored = el => Boolean(
-      !el || el.closest?.('header, nav, footer, [data-xxdb-sb-dock], [data-xxdb-sb], .favorite-bar-virtual-scroller, [data-xxdb-dashboard], [data-xxdb-trade-pane], table, iframe')
+      !el || el.closest?.('header, nav, footer, [data-xxdb-sb-dock], [data-xxdb-sb], [data-xxdb-header-24h], .favorite-bar-virtual-scroller, [data-xxdb-dashboard], [data-xxdb-trade-pane], table, iframe')
     );
     let mc = '';
     let pct5mNum = null;
@@ -11755,18 +12145,23 @@
     if (changed) {
       metricsMemCache.set(key, nextEntry);
       persistMetricsCache();
+      emitMetricsUpdated([key]);
       for (const [ck, list] of memCache.entries()) {
         if (!Array.isArray(list) || !list.length) continue;
         const colon = ck.indexOf(':');
         const ch = colon > 0 ? ck.slice(0, colon) : '';
         const fk = colon > 0 ? ck.slice(colon + 1) : ck;
-        if (fk === 'track' || fk.startsWith('twitter')) continue;
+        if (fk.startsWith('twitter')) continue;
         let touched = false;
         const nextArr = list.map(it => {
           const hp = parseTokenHref(it?.href || '', it?.chain || ch);
-          if (hp.addr && buildMetricsKey(hp.chain || ch, hp.addr) === key) {
+          const normCh = normalizeDebotChainKey(hp.chain || it?.chain || ch) || hp.chain || ch;
+          if (hp.addr && buildMetricsKey(normCh, hp.addr) === key) {
             const copy = { ...it };
-            if (applyMetricsToTokenItem(copy, nextEntry)) { touched = true; return copy; }
+            const changedItem = fk === 'track'
+              ? apply24hMetricToTrackItem(copy, nextEntry)
+              : applyMetricsToTokenItem(copy, nextEntry);
+            if (changedItem) { touched = true; return copy; }
           }
           return it;
         });
@@ -11900,6 +12295,7 @@
           || tapPath.startsWith('/api/token/group/rank')
           || tapPath.startsWith('/api/token/group/bytoken')
           || tapPath.startsWith('/api/token/remark/')
+          || tapPath.startsWith('/api/dashboard/token/')
           || tapPath.startsWith('/api/social/subscribe/list');
         const isReadSuffix = (tapPath.startsWith('/api/self-select/') || tapPath.startsWith('/api/token/group/'))
           && /\/(?:list|rank|bytoken|get|collected|check|count|info|detail|status)(?:\/|$)/.test(tapPath);
@@ -12062,6 +12458,46 @@
               syncViewsForScope(sc.fk, sc.colChain, items);
             }
             return true;
+          }
+        } else if (tapPath.startsWith('/api/dashboard/token/')) {
+          const dataTok = body?.data?.token;
+          const tapTok = String(
+            sp.get('token') || sp.get('address') || body?.data?.address
+            || (typeof dataTok === 'string' ? dataTok : (dataTok?.address || dataTok?.token_address || body?.data?.token_info?.address || ''))
+            || ''
+          ).trim().replace(/^\d+_/, '');
+          const effTapChain = normalizeDebotChainKey(
+            body?.data?.chain || (typeof dataTok === 'object' ? dataTok?.chain : '') || body?.data?.token_info?.chain || tapChain
+          ) || tapChain;
+          const norm = normalizeMetricsApiPayload(body);
+          if (tapTok && norm && (norm.pct24hNum !== null || norm.pct24h || norm.mcNum > 0)) {
+            const mk = buildMetricsKey(effTapChain, tapTok);
+            if (mk) {
+              metricsMemCache.set(mk, norm);
+              persistMetricsCache(false);
+              if (isDomConnected(dock)) {
+                for (const col of getCols()) {
+                  if (col.collapsed || col.active !== 'track') continue;
+                  const cChain = resolveColEffectiveChain(col);
+                  const cached = getCache(cChain, 'track');
+                  if (!Array.isArray(cached) || !cached.length) continue;
+                  let changed = false;
+                  for (const it of cached) {
+                    const p = parseTokenHref(it?.href || '', cChain);
+                    const ic = normalizeDebotChainKey(it?.chain || p.chain || cChain) || cChain;
+                    if (buildMetricsKey(ic, it?.address || p.addr) === mk && apply24hMetricToTrackItem(it, norm)) {
+                      changed = true;
+                    }
+                  }
+                  if (changed) {
+                    saveCache(cChain, 'track', cached, { immediate: false });
+                    syncViewsForScope('track', cChain, cached);
+                  }
+                }
+              }
+              emitMetricsUpdated([mk]);
+              return true;
+            }
           }
         } else if ((tapPath.startsWith('/api/self-select/token/group/rank') || tapPath.startsWith('/api/token/group/rank')) && isDomConnected(dock)) {
           const rawQChain = sp.get('chain');
@@ -13434,6 +13870,8 @@
     resolveItemDisplayAge,
     refreshVisibleAges,
     extractPct24hFromItem,
+    getToken24hPct,
+    resolveTrackItemPct24h,
     fetchDebotTokenMetrics,
     resolveTokenDisplayPct,
     sortTokenItems,
@@ -13561,6 +13999,56 @@
         const remarks = getMergedWalletRemarks(typeof localStorage !== 'undefined' ? localStorage : null);
         applyRemarksToCachedFeeds(remarks);
         pollAll();
+      } else if (ev.key === METRICS_CACHE_KEY) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(METRICS_CACHE_KEY) || '{}');
+          if (parsed && typeof parsed === 'object') {
+            for (const [k, v] of Object.entries(parsed)) {
+              if (v && typeof v === 'object') metricsMemCache.set(k, v);
+            }
+          }
+        } catch {}
+        for (const [ck, cached] of memCache.entries()) {
+          if (!ck.endsWith(':track') || !Array.isArray(cached) || !cached.length) continue;
+          const cChain = ck.slice(0, ck.length - ':track'.length) || 'all';
+          let patched = false;
+          for (const it of cached) {
+            const p = parseTokenHref(it?.href || '', cChain === 'all' ? '' : cChain);
+            const ic = normalizeDebotChainKey(it?.chain || p.chain || (cChain === 'all' ? '' : cChain)) || cChain;
+            const cm = (it?.address || p.addr) ? getCachedTokenMetrics(ic, it?.address || p.addr) : null;
+            if (cm && apply24hMetricToTrackItem(it, cm)) patched = true;
+          }
+          if (patched) {
+            saveCache(cChain, 'track', cached, { immediate: false });
+            syncViewsForScope('track', cChain, cached);
+          }
+        }
+      }
+    });
+    window.addEventListener('xxdb:tok-metrics-updated', () => {
+      if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return;
+      try {
+        const parsed = JSON.parse(localStorage.getItem(METRICS_CACHE_KEY) || '{}');
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (v && typeof v === 'object') metricsMemCache.set(k, v);
+          }
+        }
+      } catch {}
+      for (const [ck, cached] of memCache.entries()) {
+        if (!ck.endsWith(':track') || !Array.isArray(cached) || !cached.length) continue;
+        const cChain = ck.slice(0, ck.length - ':track'.length) || 'all';
+        let patched = false;
+        for (const it of cached) {
+          const p = parseTokenHref(it?.href || '', cChain === 'all' ? '' : cChain);
+          const ic = normalizeDebotChainKey(it?.chain || p.chain || (cChain === 'all' ? '' : cChain)) || cChain;
+          const cm = (it?.address || p.addr) ? getCachedTokenMetrics(ic, it?.address || p.addr) : null;
+          if (cm && apply24hMetricToTrackItem(it, cm)) patched = true;
+        }
+        if (patched) {
+          saveCache(cChain, 'track', cached, { immediate: false });
+          syncViewsForScope('track', cChain, cached);
+        }
       }
     });
     window.addEventListener('message', handleDebotTapMessage);

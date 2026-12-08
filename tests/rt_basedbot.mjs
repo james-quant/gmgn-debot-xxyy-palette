@@ -726,9 +726,160 @@ async function runTests() {
     assert.equal(bh.basedbotTokenMeta.has('elysium:0xlivepoolswapbatch'), false, '(e) SWAP_BATCH_INSERT pool must NEVER be stored as token');
   }
 
+  // (f) Native token avatars + DEX/launchpad badges across fav, trending (API + DOM harvest), and recent
+  {
+    bh.ingestFactoryRegistry({
+      factories: {
+        PUMP_FUN: { name: 'Pump.fun', logo_cdn: 'logos/dex/pumpfun.png' },
+        PUMPSWAP: { name: 'PumpSwap', logo_cdn: 'logos/dex/pumpswap.png' }
+      },
+      dexes: {
+        RAYDIUM: { name: 'Raydium', logo_cdn: 'logos/dex/raydium.png' },
+        UNISWAP_V3: { name: 'Uniswap V3', logo_cdn: 'logos/dex/uniswap.png' }
+      }
+    });
+
+    const rayLp = bh.resolveBasedbotLaunchpad({ is_launchpad: false, dex: 'raydium' });
+    assert.equal(rayLp.launchpad, 'RAYDIUM');
+    assert.equal(rayLp.launchpadIcon, 'https://storage.basedbot.app/logos/dex/raydium.png');
+
+    const pumpLp = bh.resolveBasedbotLaunchpad({ factory: 'PUMP_FUN' });
+    const swapLp = bh.resolveBasedbotLaunchpad({ is_launchpad: false, dex: 'pumpswap' });
+    assert.equal(pumpLp.launchpadIcon, 'https://storage.basedbot.app/logos/dex/pumpfun.png', 'PUMP_FUN must retain pumpfun.png');
+    assert.equal(swapLp.launchpadIcon, 'https://storage.basedbot.app/logos/dex/pumpswap.png', 'PUMPSWAP must retain pumpswap.png');
+
+    const uniLp = bh.resolveBasedbotLaunchpad({ dex: 'uniswap-v3' });
+    assert.equal(uniLp.launchpadIcon, 'https://storage.basedbot.app/logos/dex/uniswap.png', 'Hyphenated DEX key resolves registry icon');
+
+    const unknownDex = bh.resolveBasedbotLaunchpad({ dex: 'totally_unknown_dex_xyz' });
+    assert.equal(unknownDex.launchpad, '');
+    assert.equal(unknownDex.launchpadIcon, '');
+
+    assert.equal(bh.resolveBasedbotTokenIcon({ icon_cdn: 'token/uuid-cdn-1/icon' }), 'https://storage.basedbot.app/token/uuid-cdn-1/icon');
+    assert.equal(bh.resolveBasedbotTokenIcon({ token: { image_url: 'https://cdn.example.com/tok.png' } }), 'https://cdn.example.com/tok.png');
+
+    // Tailwind-nested native DOM card on /pulse/solana with /_next/image DEX corner badge + chain badge
+    env.win.location.pathname = '/pulse/solana';
+    env.win.dispatchEvent({ type: 'popstate' });
+    const domCard = env.makeEl(
+      'div',
+      { attrs: { 'data-index': '0' } },
+      env.makeEl('div', { className: 'relative w-9 h-9' },
+        env.makeEl('div', { className: 'w-full h-full rounded-full overflow-hidden' },
+          env.makeEl('img', { attrs: { src: 'https://storage.basedbot.app/token/dom-ray-1/icon' } })
+        ),
+        env.makeEl('span', { className: 'absolute bottom-0 right-0' },
+          env.makeEl('img', { attrs: { src: '/_next/image?url=https%3A%2F%2Fstorage.basedbot.app%2Flogos%2Fdex%2Fmeteora.png&w=32&q=75' } })
+        ),
+        env.makeEl('img', { attrs: { src: '/chains/solana.svg', alt: 'Solana' } })
+      ),
+      env.makeEl('a', { attrs: { href: '/token/solana/SoDomTrend1' } }, env.makeEl('span', { text: 'DOMRAY' })),
+      env.makeEl('span', { text: 'MC $880K' }),
+      env.makeEl('span', { text: '+22.5%' })
+    );
+    const mainWrap = env.doc.createElement('main');
+    mainWrap.append(domCard);
+    env.bodyEl.append(mainWrap);
+
+    // Switch column to trending and populate via /api/tokens WITHOUT avatar/launchpadIcon
+    aside.querySelector('[data-xxbb-sb-key="trending"]').click();
+    await tick(20);
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/tokens', search: '?chain=-1&timeframe=24h&tab=top',
+      body: { data: [{ chain: 'solana', address: 'SoDomTrend1', symbol: 'DOMRAY', market_cap_usd: 880000, price_change_24h: 22.5 }] }
+    }, env.ctx.window, 'https://basedbot.app');
+    bh.syncFromLiveMainDom();
+    const trRows = aside.querySelectorAll('a[data-xxbb-sb-kind="token"]');
+    assert.equal(trRows.length, 1);
+    assert.equal(trRows[0].querySelector('.xxbb-sb-tok-av-inner img')?.src, 'https://storage.basedbot.app/token/dom-ray-1/icon', '(f) trending API row upgraded with native DOM avatar');
+    assert.ok(trRows[0].querySelector('.xxbb-sb-lp-badge img')?.src?.includes('meteora'), '(f) trending API row upgraded with native DOM corner DEX badge');
+
+    // recordBasedbotRecentVisit preserves launchpad + launchpadIcon
+    bh.recordBasedbotRecentVisit('/token/solana/SoRecDex1', {
+      title: 'RECDEX',
+      avatar: 'https://storage.basedbot.app/token/rec-dex-1/icon',
+      launchpad: 'RAYDIUM',
+      launchpadIcon: 'https://storage.basedbot.app/logos/dex/raydium.png'
+    });
+    const recItems = bh.readBasedbotRecent('solana');
+    assert.equal(recItems[0].avatar, 'https://storage.basedbot.app/token/rec-dex-1/icon');
+    assert.equal(recItems[0].launchpadIcon, 'https://storage.basedbot.app/logos/dex/raydium.png');
+
+    // (g) Bug fixes: token/bonk UUID not skipped as DEX icon, uuid->domAvatar upgrade + onerror fallbackAvatar,
+    // numeric id + pool suffix in registry, late /api/registry/factories dexHint recovery, null raw.token fields, feeder preservation
+    assert.equal(bh.resolveBasedbotTokenIcon({ uuid: 'bonk123456' }), 'https://storage.basedbot.app/token/bonk123456/icon');
+
+    // Token header with bonk UUID avatar + inline <svg> corner badge and no MC/pct yet still extracts avatar + badge
+    env.win.location.pathname = '/token/solana/SoBonkHdr1';
+    const hdrWrap = env.makeEl('div', {},
+      env.makeEl('div', { className: 'relative' },
+        env.makeEl('img', { attrs: { src: 'https://storage.basedbot.app/token/bonk123456/icon' } }),
+        env.makeEl('svg', { attrs: { 'aria-label': 'Pump.fun' } })
+      ),
+      env.makeEl('h1', { text: 'BONKHDR' })
+    );
+    mainWrap.replaceChildren(hdrWrap);
+    const hdrMeta = bh.readCurrentBasedbotTokenDomMeta(env.doc, 'SoBonkHdr1', 'solana');
+    assert.equal(hdrMeta?.avatar, 'https://storage.basedbot.app/token/bonk123456/icon', '(g) bonk UUID token avatar not skipped by isDexOrLaunchpadIconUrl');
+    assert.equal(hdrMeta?.launchpad, 'PUMP_FUN', '(g) inline SVG aria-label inside avWrap resolved');
+
+    // Numeric id array in /api/registry/factories + _clmm pool suffix + late arrival dexHint recovery
+    const lateToks = bh.parseBasedbotTokensPayload({
+      data: [{
+        chain: 'solana',
+        address: 'SoLateDex1',
+        symbol: 'LATEDEX',
+        uuid: 'lateuuid999',
+        is_launchpad: false,
+        dex: 'meteora_dlmm',
+        factory: 'PUMP_FUN',
+        token: { address: 'SoLateDex1', symbol: 'LATEDEX', factory: null, dex: null }
+      }]
+    }, 'solana', '24h');
+    assert.equal(lateToks[0].launchpad, 'PUMP_FUN', '(g) null raw.token.factory must not clobber raw.factory');
+
+    const latePlainDex = bh.parseBasedbotTokensPayload({
+      data: [{
+        chain: 'solana',
+        address: 'SoLateOrca1',
+        symbol: 'LATEORCA',
+        uuid: 'orca123456',
+        is_launchpad: false,
+        dex: 'orca_whirlpool'
+      }]
+    }, 'solana', '24h');
+    assert.equal(latePlainDex[0].launchpadIcon, '', '(g) unbacked orca_whirlpool starts with no icon');
+    bh.saveCache('solana', 'trending', latePlainDex);
+    env.ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: [{ id: 'c1', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana' }] });
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/registry/factories', search: '',
+      body: { dexes: [{ id: 42, key: 'ORCA', name: 'Orca', logo_cdn: 'logos/dex/orca.png' }] }
+    }, env.ctx.window, 'https://basedbot.app');
+    const upgradedCached = bh.getCache('solana', 'trending');
+    assert.equal(upgradedCached?.[0]?.launchpadIcon, 'https://storage.basedbot.app/logos/dex/orca.png', '(g) late /api/registry/factories recovers dexHint with numeric id + _whirlpool suffix');
+
+    // uuid-synthesized avatar upgraded by native DOM avatar while keeping fallbackAvatar + onerror fallback
+    env.win.location.pathname = '/trenches';
+    const trenchCard = env.makeEl('div', {},
+      env.makeEl('div', { className: 'relative w-9 h-9' },
+        env.makeEl('img', { attrs: { src: 'https://cdn.example.com/native-orca.png' } })
+      ),
+      env.makeEl('div', {}, env.makeEl('div', {}, env.makeEl('a', { attrs: { href: '/token/solana/SoLateOrca1' } }, env.makeEl('span', { text: 'LATEORCA' }))))
+    );
+    mainWrap.replaceChildren(trenchCard);
+    bh.syncFromLiveMainDom();
+    const afterDomSync = bh.getCache('solana', 'trending');
+    assert.equal(afterDomSync?.[0]?.avatar, 'https://cdn.example.com/native-orca.png', '(g) /trenches multi-level DOM card upgrades uuid-synthesized avatar');
+    assert.equal(afterDomSync?.[0]?.fallbackAvatar, 'https://storage.basedbot.app/token/orca123456/icon', '(g) retains uuid URL as fallbackAvatar');
+    const avImg = aside.querySelector('.xxbb-sb-tok-av-inner img');
+    assert.equal(avImg?.src, 'https://cdn.example.com/native-orca.png');
+    avImg.onerror?.();
+    assert.equal(avImg?.src, 'https://storage.basedbot.app/token/orca123456/icon', '(g) onerror falls back to fallbackAvatar before collapsing to initials');
+  }
+
   // Tear down timers
   env.ctx.xxBasedbotSidebarSync(false);
-  console.log('PASS: rt_basedbot.mjs (300-entry batch, duplicate newest-wins, 1500ms tracked wallet memo, untouched-column skip + row reuse + rAF coalescing, pools & SWAP_BATCH_INSERT mapping)');
+  console.log('PASS: rt_basedbot.mjs (300-entry batch, duplicate newest-wins, 1500ms tracked wallet memo, untouched-column skip + row reuse + rAF coalescing, pools & SWAP_BATCH_INSERT mapping, native avatars & DEX/launchpad badges)');
 }
 
 runTests().catch(err => {

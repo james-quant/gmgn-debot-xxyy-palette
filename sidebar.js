@@ -1349,8 +1349,9 @@
   function extractPriceFromObj(obj) {
     if (!obj || typeof obj !== 'object') return { price: '', priceNum: 0 };
     const base = obj.base_token && typeof obj.base_token === 'object' ? obj.base_token : null;
+    const pObj = (obj.price && typeof obj.price === 'object' && !Array.isArray(obj.price)) ? obj.price : null;
     for (const cand of [
-      obj.price_usd, obj.price, obj.usd_price, obj.current_price_usd, obj.uprice,
+      obj.price_usd, pObj?.price, pObj?.usd_price, obj.price, obj.usd_price, obj.current_price_usd, obj.uprice,
       base?.price_usd, base?.price, base?.usd_price, base?.current_price_usd
     ]) {
       if (cand === null || cand === undefined || cand === '' || typeof cand === 'boolean') continue;
@@ -1465,7 +1466,7 @@
   }
 
   function parseTokenHrefInfo(href, chainHint = '') {
-    const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/([A-Za-z0-9]+)/i);
+    const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#_]+_)?([A-Za-z0-9]+)/i);
     if (m && !/^(?:follow|monitor|watchlists|login|settings|trend)$/i.test(m[1])) {
       const chain = m[1].toLowerCase();
       const addr = m[2];
@@ -1771,6 +1772,69 @@
       hasWsMc,
       hasWsPrice
     };
+  }
+
+  let cachedLocalMetricsRaw = '';
+  let cachedLocalMetricsObj = {};
+
+  function readLocalMetricsMap(doc) {
+    try {
+      const ls = (typeof localStorage !== 'undefined' ? localStorage : null) || doc?.defaultView?.localStorage || null;
+      const raw = ls?.getItem?.(TOK_METRICS_KEY) || '';
+      if (raw === cachedLocalMetricsRaw) return cachedLocalMetricsObj;
+      cachedLocalMetricsRaw = raw;
+      const parsed = raw ? JSON.parse(raw) : null;
+      cachedLocalMetricsObj = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch {
+      cachedLocalMetricsObj = {};
+    }
+    return cachedLocalMetricsObj;
+  }
+
+  function writeLocalMetricsEntry(key, pct24hNum) {
+    if (!key || !Number.isFinite(pct24hNum)) return;
+    try {
+      const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+      if (!ls || typeof ls.getItem !== 'function' || typeof ls.setItem !== 'function') return;
+      const cur = { ...(readLocalMetricsMap(null) || {}) };
+      const prev = cur[key] && typeof cur[key] === 'object' ? cur[key] : null;
+      const rounded = Math.round(pct24hNum * 10000) / 10000;
+      if (prev && prev['24h'] === rounded) return;
+      cur[key] = { ...(prev || {}), '24h': rounded };
+      const keysArr = Object.keys(cur);
+      if (keysArr.length > 260) {
+        const drop = keysArr.length - 260;
+        for (let i = 0; i < drop; i++) delete cur[keysArr[i]];
+      }
+      const nextRaw = JSON.stringify(cur);
+      cachedLocalMetricsRaw = nextRaw;
+      cachedLocalMetricsObj = cur;
+      ls.setItem(TOK_METRICS_KEY, nextRaw);
+    } catch {}
+  }
+
+  function formatToken24hBadge(num) {
+    if (!Number.isFinite(num)) return null;
+    const rounded = Math.round(num * 100) / 100;
+    if (Math.abs(rounded) < 0.005) {
+      return { num: 0, pct: '0.00%', text: '0.00%', down: false, tone: 'flat' };
+    }
+    const text = (rounded > 0 ? '+' : '-') + Math.abs(rounded).toFixed(2) + '%';
+    return { num: rounded, pct: text, text, down: rounded < 0, tone: rounded > 0 ? 'up' : 'down' };
+  }
+
+  function extractAny24hNum(obj) {
+    if (typeof obj === 'number') return Number.isFinite(obj) ? obj : NaN;
+    if (!obj || typeof obj !== 'object') return NaN;
+    for (const cand of [
+      obj.pct24hNum, obj['24h'], obj.price_change_percent24h, obj.price_change_24h_percent,
+      obj.price_change_percent, obj.change24h, obj.change_24h, obj.pct_24h, obj.price_24h_change,
+      obj.pct24h, obj.num, obj.pct, obj.text, obj.pctNums?.['24h'], obj.pcts?.['24h'], obj.metrics?.['24h']
+    ]) {
+      const n = parseFiniteNum(cand);
+      if (Number.isFinite(n)) return n;
+    }
+    return NaN;
   }
 
   function detectMonitorActivePeriod(doc) {
@@ -2378,6 +2442,23 @@
       };
       if (txHash) itemObj.txHash = txHash;
       if (resolvedTsMs !== null) itemObj.ts = resolvedTsMs;
+      if (itemHref) {
+        const tm = readTokenMultiMetrics(doc, symBox || row, symBox, itemHref, itemChain, null);
+        if (Number.isFinite(tm?.pctNums?.['24h'])) {
+          const b = formatToken24hBadge(tm.pctNums['24h']);
+          if (b) {
+            itemObj.pct24hNum = b.num;
+            itemObj.pct24h = b.text;
+          }
+        } else {
+          const info = parseTokenHrefInfo(itemHref, itemChain);
+          const cached24 = info.normAddr ? getToken24hPct(info.chain || itemChain, info.normAddr) : null;
+          if (cached24) {
+            itemObj.pct24hNum = cached24.num;
+            itemObj.pct24h = cached24.text;
+          }
+        }
+      }
       return itemObj;
     }).filter(Boolean);
     return filterItemsByChain(items, chainHint).slice(0, cap);
@@ -3648,6 +3729,292 @@
   const FAV_MUTATION_TTL_MS = 15000;
   const favMutationAt = new Map();
   const liveWsMetricsMap = new Map();
+  const trackTokMetricsCache = new Map();
+  const trackEnrichAt = new Map();
+  const trackTokEnrichAt = new Map();
+  const trackTokEnrichInFlight = new Set();
+  const pendingMetricsEmitKeys = new Set();
+  let metricsEmitTimer = 0;
+
+  function dispatchMetricsUpdatedEvent() {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') {
+      pendingMetricsEmitKeys.clear();
+      return;
+    }
+    if (metricsEmitTimer) return;
+    metricsEmitTimer = setTimeout(() => {
+      metricsEmitTimer = 0;
+      const keys = [...pendingMetricsEmitKeys];
+      pendingMetricsEmitKeys.clear();
+      if (!keys.length) return;
+      try {
+        window.dispatchEvent(new CustomEvent('xxsb:tok-metrics-updated', { detail: { keys, ts: Date.now() } }));
+      } catch {}
+    }, 120);
+    if (typeof metricsEmitTimer?.unref === 'function') metricsEmitTimer.unref();
+  }
+
+  function syncTrackCacheWith24hMetrics() {
+    let anySynced = false;
+    for (const [k, list] of memCache.entries()) {
+      if (!k.endsWith(':track') && k !== 'track') continue;
+      if (!Array.isArray(list) || !list.length) continue;
+      const scopeCh = parseCacheScope(k).chain;
+      let changed = false;
+      const touched = new Set();
+      const nextList = list.map(it => {
+        if (!it || it.kind !== 'track' || !it.href) return it;
+        const info = parseTokenHrefInfo(it.href, it.chain || scopeCh);
+        if (!info.normAddr) return it;
+        const m = getToken24hPct(info.chain || scopeCh, info.normAddr);
+        if (!m) return it;
+        if (it.pct24hNum === m.num && it.pct24h === m.text) return it;
+        changed = true;
+        if (info.key) touched.add(info.key);
+        touched.add('*:' + info.normAddr);
+        return { ...it, pct24hNum: m.num, pct24h: m.text };
+      });
+      if (changed) {
+        memCache.set(k, nextList);
+        anySynced = true;
+        if (dock?.isConnected) syncTouchedRowsForFeed(scopeCh, 'track', nextList, touched);
+      }
+    }
+    return anySynced;
+  }
+
+  function recordToken24hMetric(chain, addr, num, opts = {}) {
+    const cleanAddr = String(addr || '').trim();
+    if (!cleanAddr || !Number.isFinite(num)) return false;
+    const normAddr = /^0x/i.test(cleanAddr) ? cleanAddr.toLowerCase() : cleanAddr;
+    const normCh = normChainSlug(chain || '');
+    const ch = (normCh && normCh !== 'all') ? normCh : '';
+    const badge = formatToken24hBadge(num);
+    if (!badge) return false;
+    const key = ch ? (ch + ':' + normAddr) : ('*:' + normAddr);
+    const prev = trackTokMetricsCache.get(key);
+    const changed = !prev || prev.num !== badge.num || prev.text !== badge.text;
+    trackTokMetricsCache.set(key, { ...badge, ts: Date.now() });
+    if (trackTokMetricsCache.size > 400) {
+      const oldest = trackTokMetricsCache.keys().next().value;
+      if (oldest) trackTokMetricsCache.delete(oldest);
+    }
+    writeLocalMetricsEntry(key, badge.num);
+    if (changed) {
+      if (!opts?.silent) {
+        pendingMetricsEmitKeys.add(key);
+        dispatchMetricsUpdatedEvent();
+      }
+      if (!opts?.skipBackfill) syncTrackCacheWith24hMetrics();
+    }
+    return changed;
+  }
+
+  function getToken24hPct(chain, addr) {
+    const cleanAddr = String(addr || '').trim();
+    if (!cleanAddr) return null;
+    const normAddr = /^0x/i.test(cleanAddr) ? cleanAddr.toLowerCase() : cleanAddr;
+    const normCh = normChainSlug(chain || '');
+    const ch = (normCh && normCh !== 'all') ? normCh : '';
+    const fullKey = ch ? (ch + ':' + normAddr) : '';
+
+    const wsTick = (fullKey && liveWsMetricsMap.get(fullKey)) || liveWsMetricsMap.get('*:' + normAddr) || null;
+    if (wsTick && Number.isFinite(wsTick.pct24hNum)) return formatToken24hBadge(wsTick.pct24hNum);
+
+    const cacheHit = (fullKey && trackTokMetricsCache.get(fullKey)) || trackTokMetricsCache.get('*:' + normAddr) || null;
+    if (cacheHit && Number.isFinite(cacheHit.num)) return formatToken24hBadge(cacheHit.num);
+
+    for (const [k, list] of memCache.entries()) {
+      if (!Array.isArray(list) || !list.length) continue;
+      if (k === 'track' || k.endsWith(':track')) continue;
+      for (const it of list) {
+        const info = parseTokenHrefInfo(it?.href || '', it?.chain || '');
+        if (!info.normAddr || info.normAddr !== normAddr) continue;
+        if (ch && info.chain && info.chain !== ch) continue;
+        const n = extractAny24hNum(it);
+        if (Number.isFinite(n)) return formatToken24hBadge(n);
+      }
+    }
+
+    const doc = typeof document !== 'undefined' ? document : null;
+    const suffix = ':' + normAddr;
+    for (const mapObj of [readSessionMetricsMap(doc), readLocalMetricsMap(doc)]) {
+      if (!mapObj || typeof mapObj !== 'object') continue;
+      const hit = (fullKey && mapObj[fullKey]) || mapObj['*:' + normAddr]
+        || Object.entries(mapObj).find(([k]) => k === normAddr || k.endsWith(suffix))?.[1]
+        || null;
+      const n = extractAny24hNum(hit);
+      if (Number.isFinite(n)) return formatToken24hBadge(n);
+    }
+
+    if (doc?.querySelectorAll) {
+      for (const el of doc.querySelectorAll('[data-xx-metrics]') || []) {
+        if (el.closest?.('[data-xxsb-dock]')) continue;
+        const link = el.matches?.('a[href*="/token/"]') ? el : el.querySelector?.('a[href*="/token/"]');
+        const href = link ? (link.getAttribute?.('href') || '') : (typeof location !== 'undefined' ? location.pathname : '');
+        const info = parseTokenHrefInfo(href, ch);
+        if (!info.normAddr || info.normAddr !== normAddr) continue;
+        if (ch && info.chain && info.chain !== ch) continue;
+        const raw = el.getAttribute?.('data-xx-metrics') || el.dataset?.xxMetrics || '';
+        if (!raw) continue;
+        try {
+          const n = extractAny24hNum(JSON.parse(raw));
+          if (Number.isFinite(n)) return formatToken24hBadge(n);
+        } catch {}
+      }
+    }
+
+    const atomMaps = readSearchAtomMaps(doc);
+    const atomHit = (fullKey && atomMaps.byKey.get(fullKey)) || atomMaps.byAddr.get(normAddr) || null;
+    const atomNum = extractAny24hNum(atomHit);
+    if (Number.isFinite(atomNum)) return formatToken24hBadge(atomNum);
+    return null;
+  }
+
+  function resolveTrackItem24h(item) {
+    if (!item || typeof item !== 'object') return null;
+    if (Number.isFinite(item.pct24hNum)) return formatToken24hBadge(item.pct24hNum);
+    if (item.pctNums && Number.isFinite(item.pctNums['24h'])) return formatToken24hBadge(item.pctNums['24h']);
+    const ch = normChainSlug(item.chain || '') || resolveItemUnitChain(item) || '';
+    const info = parseTokenHrefInfo(item.href || '', ch);
+    if (!info.normAddr) return null;
+    return getToken24hPct(info.chain || ch, info.normAddr);
+  }
+
+  function ingestGmgnTokenMetricsPayload(payload, chainHint = '') {
+    if (!payload || typeof payload !== 'object') return 0;
+    if ('code' in payload && Number(payload.code) !== 0) return 0;
+    let count = 0;
+    const seen = new Set();
+    const stack = [payload];
+    let steps = 0;
+    const defCh = normChainSlug(chainHint || activeChain || 'sol') || 'sol';
+    while (stack.length && steps++ < 400) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (let i = node.length - 1; i >= 0 && i >= node.length - 120; i--) stack.push(node[i]);
+        continue;
+      }
+      const rawAddr = String(
+        node.address || node.token_address || node.base_address || node.addr || node.mint
+        || node.token?.address || node.base_token?.address || ''
+      ).trim();
+      if (rawAddr) {
+        let p24 = NaN;
+        for (const src of [node, node.token, node.base_token, node.stats, node.metrics, node.price, node.pool, node.market, node.market_info]) {
+          if (!src || typeof src !== 'object') continue;
+          p24 = extractAny24hNum(src);
+          if (Number.isFinite(p24)) break;
+          const rawCurP = (src.price && typeof src.price === 'object') ? (src.price.price ?? src.price.usd_price ?? src.price.price_usd) : (src.price ?? src.usd_price ?? src.price_usd);
+          const curP = parseFiniteNum(rawCurP);
+          const p24Base = parseFiniteNum(src.price_24h ?? src.price24h);
+          if (Number.isFinite(curP) && curP > 0 && Number.isFinite(p24Base) && p24Base > 0) {
+            p24 = ((curP - p24Base) / p24Base) * 100;
+            if (Number.isFinite(p24)) break;
+          }
+        }
+        if (Number.isFinite(p24)) {
+          const ch = normChainSlug(node.chain || node.token?.chain || node.base_token?.chain || defCh) || defCh;
+          recordToken24hMetric(ch, rawAddr, p24, { silent: true, skipBackfill: true });
+          count++;
+        }
+      }
+      for (const k of ['data', 'token', 'base_token', 'rank', 'tokens', 'list', 'items', 'rows', 'result']) {
+        if (node[k] && typeof node[k] === 'object') stack.push(node[k]);
+      }
+    }
+    return count;
+  }
+
+  function scheduleTrackMetricsEnrichment(items) {
+    if (!Array.isArray(items) || !items.length) return;
+    const now = Date.now();
+    const missingByChain = new Map();
+    const seenTok = new Set();
+    for (let i = 0; i < items.length && i < 60; i++) {
+      const it = items[i];
+      if (!it || it.kind !== 'track' || !it.href) continue;
+      if (resolveTrackItem24h(it)) continue;
+      const parsed = parseTokenHrefInfo(it.href, it.chain || '');
+      const ch = normChainSlug(it.chain || '') || parsed.chain || normChainSlug(activeChain) || '';
+      const addr = parsed.addr || '';
+      const normAddr = parsed.normAddr || '';
+      if (!ch || ch === 'all' || !addr || !normAddr) continue;
+      const tokKey = ch + ':' + normAddr;
+      if (seenTok.has(tokKey)) continue;
+      seenTok.add(tokKey);
+      if (!missingByChain.has(ch)) missingByChain.set(ch, []);
+      missingByChain.get(ch).push({ addr, normAddr, tokKey });
+    }
+    if (!missingByChain.size) return;
+    requestMainMetricsSync(false);
+    if (!hasGmgnFetch()) return;
+    const commonQs = buildGmgnCommonQuery();
+    const qsSuffix = commonQs ? ('?' + commonQs) : '';
+
+    for (const [ch, list] of missingByChain.entries()) {
+      const toFetch = [];
+      for (const entry of list) {
+        if (trackTokEnrichInFlight.has(entry.tokKey)) continue;
+        const lastTokAt = trackTokEnrichAt.get(entry.tokKey) || 0;
+        if (lastTokAt && (now - lastTokAt) < 15000) continue;
+        trackTokEnrichAt.set(entry.tokKey, now);
+        trackTokEnrichInFlight.add(entry.tokKey);
+        toFetch.push(entry);
+        if (toFetch.length >= 24) break;
+      }
+
+      if (toFetch.length) {
+        Promise.resolve().then(async () => {
+          let updated = 0;
+          try {
+            const batchRes = await fetchGmgnJsonWithTimeout(`/api/v1/mutil_window_token_info${qsSuffix}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ chain: ch, addresses: toFetch.map(x => x.addr) })
+            });
+            if (batchRes.ok && batchRes.json) {
+              updated += ingestGmgnTokenMetricsPayload(batchRes.json, ch);
+            }
+            const stillMissing = toFetch.filter(x => !getToken24hPct(ch, x.normAddr)).slice(0, 16);
+            for (const entry of stillMissing) {
+              const statRes = await fetchGmgnJsonWithTimeout(`/api/v1/token_stat/${encodeURIComponent(ch)}/${encodeURIComponent(entry.addr)}${qsSuffix}`, {});
+              if (statRes.ok && statRes.json) {
+                updated += ingestGmgnTokenMetricsPayload(statRes.json, ch);
+              }
+              if (!getToken24hPct(ch, entry.normAddr)) {
+                const tokRes = await fetchGmgnJsonWithTimeout(`/defi/quotation/v1/tokens/${encodeURIComponent(ch)}/${encodeURIComponent(entry.addr)}${qsSuffix}`, {});
+                if (tokRes.ok && tokRes.json) {
+                  updated += ingestGmgnTokenMetricsPayload(tokRes.json, ch);
+                }
+              }
+            }
+            if (updated > 0) {
+              syncTrackCacheWith24hMetrics();
+              pendingMetricsEmitKeys.add(ch + ':*');
+              dispatchMetricsUpdatedEvent();
+            }
+          } catch {} finally {
+            for (const entry of toFetch) trackTokEnrichInFlight.delete(entry.tokKey);
+          }
+        });
+      }
+
+      const lastAt = trackEnrichAt.get(ch) || 0;
+      if (!lastAt || (now - lastAt) >= 12000) {
+        trackEnrichAt.set(ch, now);
+        fetchGmgnFeedViaApi('trending', ch, {}).then(res => {
+          if (res?.ok && Array.isArray(res.items) && res.items.length) {
+            syncTrackCacheWith24hMetrics();
+            pendingMetricsEmitKeys.add(ch + ':*');
+            dispatchMetricsUpdatedEvent();
+          }
+        }).catch(() => {});
+      }
+    }
+  }
   const markFavMutation = (chain = '') => {
     const now = Date.now();
     const norm = normChainSlug(chain || '');
@@ -4172,6 +4539,7 @@
         item.pcts = pcts;
         item.pctNums = pctNums;
       }
+      if (Number.isFinite(pct24hNum)) recordToken24hMetric(itemChain, addr, pct24hNum, { silent: true, skipBackfill: true });
       out.push(item);
     }
 
@@ -4709,6 +5077,35 @@
       const rawId = compact(row.id ?? '');
       const txHash = rawTx && rawId ? (rawTx + '#' + rawId) : (rawTx || rawId);
 
+      let pct24hNum = NaN;
+      for (const cand of [
+        row.price_change_percent24h, row.price_change_24h_percent, row.change24h, row.change_24h,
+        row.price_change_percent, row.pct24h, row.pct_24h, row.price_24h_change, row['24h'],
+        row.base_token?.price_change_percent24h, row.base_token?.price_change_24h_percent,
+        row.base_token?.change24h, row.base_token?.change_24h, row.base_token?.price_change_percent,
+        row.base_token?.pct24h, row.base_token?.pct_24h, row.base_token?.['24h']
+      ]) {
+        const n = parseFiniteNum(cand);
+        if (Number.isFinite(n)) { pct24hNum = n; break; }
+      }
+      if (!Number.isFinite(pct24hNum)) {
+        const p24Base = parseFiniteNum(row.base_token?.price_24h ?? row.price_24h);
+        if (Number.isFinite(priceUsd) && priceUsd > 0 && Number.isFinite(p24Base) && p24Base > 0) {
+          pct24hNum = ((priceUsd - p24Base) / p24Base) * 100;
+        }
+      }
+      if (!Number.isFinite(pct24hNum)) {
+        const rawPc = parseFiniteNum(row.price_change ?? row.base_token?.price_change);
+        const priceNow = parseFiniteNum(row.price_now);
+        const isTradeEntryDelta = Number.isFinite(rawPc) && Number.isFinite(priceUsd) && priceUsd > 0
+          && Number.isFinite(priceNow) && priceNow > 0
+          && Math.abs(rawPc - ((priceNow - priceUsd) / priceUsd)) < 1e-4;
+        if (Number.isFinite(rawPc) && !isTradeEntryDelta) pct24hNum = rawPc;
+      }
+      const badge24 = Number.isFinite(pct24hNum)
+        ? formatToken24hBadge(pct24hNum)
+        : getToken24hPct(itemChain, baseAddr);
+
       const itemObj = {
         kind: 'track',
         chain: itemChain,
@@ -4731,6 +5128,11 @@
       };
       if (txHash) itemObj.txHash = txHash;
       if (tsMs !== null) itemObj.ts = tsMs;
+      if (badge24) {
+        itemObj.pct24hNum = badge24.num;
+        itemObj.pct24h = badge24.text;
+        recordToken24hMetric(itemChain, baseAddr, badge24.num, { silent: true, skipBackfill: true });
+      }
       out.push(itemObj);
       if (out.length >= 600) break;
     }
@@ -4895,8 +5297,11 @@
         item.pcts = { [p]: pctStr };
         item.pctNums = { [p]: pctRounded };
         item.pctPeriod = p;
-        if (p === '24h') { item.pct24h = pctStr; item.pct24hNum = pctRounded; }
-        else if (p === '1h') { item.pct1h = pctStr; item.pct1hNum = pctRounded; }
+        if (p === '24h') {
+          item.pct24h = pctStr;
+          item.pct24hNum = pctRounded;
+          recordToken24hMetric(itemChain, addr, pctRounded, { silent: true, skipBackfill: true });
+        } else if (p === '1h') { item.pct1h = pctStr; item.pct1hNum = pctRounded; }
         else if (p === '5m') { item.pct5m = pctStr; item.pct5mNum = pctRounded; }
       }
       out.push(item);
@@ -5007,6 +5412,7 @@
         item.pcts = pcts;
         item.pctNums = pctNums;
       }
+      if (pct24hNum !== null) recordToken24hMetric(itemChain, addr, pct24hNum, { silent: true, skipBackfill: true });
       byKey.set(dedupeKey, item);
       out.push(item);
     }
@@ -5198,7 +5604,11 @@
       if (lpMeta.launchpadIcon) entry.launchpadIcon = lpMeta.launchpadIcon;
       if (Number.isFinite(p5Raw)) { entry.pct5mNum = p5Raw; entry.pct5m = formatSignedPct(p5Raw); }
       if (Number.isFinite(p1Raw)) { entry.pct1hNum = p1Raw; entry.pct1h = formatSignedPct(p1Raw); }
-      if (Number.isFinite(p24Raw)) { entry.pct24hNum = p24Raw; entry.pct24h = formatSignedPct(p24Raw); }
+      if (Number.isFinite(p24Raw)) {
+        entry.pct24hNum = p24Raw;
+        entry.pct24h = formatSignedPct(p24Raw);
+        recordToken24hMetric(ch, normAddr, p24Raw, { skipBackfill: true });
+      }
       const hasDisplayTick = Boolean(entry.mc || entry.price || entry.launchpad || entry.launchpadIcon || entry.pct5m || entry.pct1h || entry.pct24h);
       if (!hasDisplayTick && !entry.supply) continue;
       if (ch) {
@@ -5224,7 +5634,31 @@
     for (const [k, list] of memCache.entries()) {
       if (!Array.isArray(list) || !list.length) continue;
       const { chain, feedKey, isGlobal } = parseCacheScope(k);
-      if (isGlobal || feedKey === 'track') continue;
+      if (isGlobal) continue;
+      if (feedKey === 'track') {
+        let trackChanged = false;
+        const trackTouched = new Set();
+        const nextTrack = list.map(it => {
+          if (!it || it.kind !== 'track' || !it.href) return it;
+          const info = parseTokenHrefInfo(it.href, it.chain || chain);
+          if (!info.normAddr) return it;
+          const tick = (info.chain && byNorm.get(info.chain + ':' + info.normAddr)) || byNorm.get('*:' + info.normAddr);
+          if (!tick || !Number.isFinite(tick.pct24hNum)) return it;
+          const b = formatToken24hBadge(tick.pct24hNum);
+          if (!b || (it.pct24hNum === b.num && it.pct24h === b.text)) return it;
+          trackChanged = true;
+          if (info.key) trackTouched.add(info.key);
+          trackTouched.add('*:' + info.normAddr);
+          return { ...it, pct24hNum: b.num, pct24h: b.text };
+        });
+        if (trackChanged) {
+          memCache.set(k, nextTrack);
+          memCacheTs.set(k, now);
+          touchedScopes.push({ chain, feedKey, items: nextTrack, touchedKeys: trackTouched });
+          updatedAny = true;
+        }
+        continue;
+      }
       let listChanged = false;
       const touchedKeys = new Set();
       const nextList = list.map(it => {
@@ -5727,6 +6161,26 @@
         }
         return true;
       }
+
+      if (
+        path.startsWith('/api/v1/token_stat/')
+        || path.startsWith('/api/v1/token_info')
+        || path.startsWith('/api/v1/mutil_window_token_info')
+        || path.startsWith('/defi/quotation/v1/tokens/')
+        || path.startsWith('/defi/quotation/v1/rank/')
+      ) {
+        const mCh = path.match(/^\/(?:api\/v1\/(?:token_stat|token_info)|defi\/quotation\/v1\/(?:tokens|rank))\/([^/?#]+)/i);
+        const pathChain = normChainSlug(mCh?.[1] || sp?.get('chain') || '');
+        const hintChain = (pathChain && pathChain !== 'all') ? pathChain : (frameChain || normChainSlug(activeChain) || 'sol');
+        const cnt = ingestGmgnTokenMetricsPayload(data.body, hintChain);
+        if (cnt > 0) {
+          syncTrackCacheWith24hMetrics();
+          pendingMetricsEmitKeys.add(hintChain + ':*');
+          dispatchMetricsUpdatedEvent();
+          return true;
+        }
+        return false;
+      }
     } catch {}
     return false;
   }
@@ -5951,6 +6405,7 @@
     unfavoriteFavItem,
     isFavTombstoned,
     clearFavTombstones,
+    getToken24hPct,
     stripGluedAddr,
     extractTokenSymbol,
     unwrapImgUrl,
@@ -6461,6 +6916,35 @@
     else prefs?.opt?.('tokenPriceTop', priceTop);
   }
 
+  function applyTrackToken24hChoice(next) {
+    const val = Boolean(next);
+    currentOpts = { ...currentOpts, trackToken24h: val };
+    const cols = getCols();
+    for (const v of colViews.values()) {
+      if (v.cfg24hRefs?.track24hBtn) v.cfg24hRefs.track24hBtn.setAttribute('aria-pressed', String(val));
+      const c = cols.find(col => col.id === v.id);
+      if (c && !c.collapsed && c.active === 'track') {
+        v.lastSig = '';
+        paintColumnView(v, c, cols.length);
+      }
+    }
+    const prefs = globalThis.xxPrefs;
+    if (typeof prefs?.setTrackToken24h === 'function') prefs.setTrackToken24h(val);
+    else prefs?.opt?.('trackToken24h', val);
+  }
+
+  function applyHeaderToken24hChoice(next) {
+    const val = Boolean(next);
+    currentOpts = { ...currentOpts, headerToken24h: val };
+    for (const v of colViews.values()) {
+      if (v.cfg24hRefs?.header24hBtn) v.cfg24hRefs.header24hBtn.setAttribute('aria-pressed', String(val));
+    }
+    try { globalThis.xxUiHelpers?.syncHeaderToken24h?.(document, val); } catch {}
+    const prefs = globalThis.xxPrefs;
+    if (typeof prefs?.setHeaderToken24h === 'function') prefs.setHeaderToken24h(val);
+    else prefs?.opt?.('headerToken24h', val);
+  }
+
   function applyColFontPreference(colId, feed, field, rawPx) {
     if (!Object.hasOwn(FONT_FIELDS, feed)) return;
     const resetFeed = field === null;
@@ -6968,6 +7452,35 @@
     return svg;
   }
 
+  function syncTrack24hBadge(r3, item) {
+    if (!r3 || typeof r3.querySelector !== 'function') return;
+    const existing = r3.querySelector('[data-track-24h="true"]');
+    const show = currentOpts?.trackToken24h !== false;
+    const info = show ? resolveTrackItem24h(item) : null;
+    if (!info) {
+      if (existing) existing.remove();
+      return;
+    }
+    let badge = existing;
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'sb-tr-24h';
+      badge.dataset.track24h = 'true';
+      badge.setAttribute('data-track-24h', 'true');
+      const pill = r3.querySelector('.sb-tok-pill');
+      if (pill) {
+        const nextSib = pill.nextElementSibling || null;
+        if (nextSib) r3.insertBefore(badge, nextSib);
+        else r3.append(badge);
+      } else {
+        r3.append(badge);
+      }
+    }
+    if (badge.textContent !== info.text) badge.textContent = info.text;
+    if (badge.dataset.tone !== info.tone) badge.dataset.tone = info.tone;
+    badge.dataset.down = String(info.tone === 'down');
+  }
+
   function syncFavRowActions(row, item, feedName, zh, isAtTop = false) {
     if (!row || typeof row.querySelector !== 'function') return;
     const existing = row.querySelector('[data-fav-actions="true"]');
@@ -7096,6 +7609,7 @@
       sym.title = item.symbol;
       pill.append(avT, sym);
       r3.append(dot, side, amt, pill);
+      syncTrack24hBadge(r3, item);
 
       const r4 = document.createElement('div');
       r4.className = 'sb-tr-foot';
@@ -7587,6 +8101,7 @@
           if (symEl.title !== item.symbol) symEl.title = item.symbol;
         }
       }
+      syncTrack24hBadge(node.querySelector('.sb-tr-trade'), item);
       const footEl = node.querySelector('.sb-tr-foot');
       const nextFoot = (zh ? '市值: ' : 'MC: ') + (item.mc || '—');
       if (footEl && footEl.textContent !== nextFoot) footEl.textContent = nextFoot;
@@ -7765,7 +8280,11 @@
     const activePeriod = tokSort ? tokSort.period : '24h';
     const isFavFeed = col.active === 'fav';
     const isManualOrder = !tokSort || tokSort.dir === 'none';
-    const sig = JSON.stringify([scope, activePeriod, tokSort?.dir || 'none', items, newTab, currentLang, emptyOverride]);
+    const track24hOn = currentOpts?.trackToken24h !== false;
+    const track24hSig = (fk === 'track' && track24hOn && items.length)
+      ? items.map(it => resolveTrackItem24h(it)?.text || '')
+      : null;
+    const sig = JSON.stringify([scope, activePeriod, tokSort?.dir || 'none', items, newTab, currentLang, emptyOverride, track24hOn, track24hSig]);
 
     if (sig === view.lastSig && view.streamScope === scope) {
       syncCurrentMarkers(view.list, curPath);
@@ -8053,6 +8572,7 @@
         renderItemsIntoView(view, col, [], msg, [], true);
         return;
       }
+      if (currentOpts?.trackToken24h !== false) scheduleTrackMetricsEnrichment(filtered);
       renderItemsIntoView(view, col, filtered, '', filterChanged ? [] : newKeys, filterChanged);
       return;
     }
@@ -9417,7 +9937,41 @@
         orderRow.append(orderLbl, orderSeg);
         view.cfgOrderRefs = { pctTopBtn, priceTopBtn };
 
-        view.configBox.append(titleRow, checks, bgRow, fontBox, orderRow, widthRow);
+        const togglesRow = document.createElement('div');
+        togglesRow.className = 'sb-cfg-toggles';
+        togglesRow.setAttribute('data-xxsb-part', 'cfg-24h-toggles');
+        togglesRow.dataset.xxsbPart = 'cfg-24h-toggles';
+        const mkCfg24hBtn = (optKey, text, getter, onClick) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'sb-cfg-toggle-btn';
+          b.setAttribute('data-opt', optKey);
+          b.dataset.opt = optKey;
+          b.textContent = text;
+          b.setAttribute('aria-pressed', String(Boolean(getter())));
+          b.addEventListener('click', e => {
+            if (e?.isTrusted === false) return;
+            e?.stopPropagation?.();
+            onClick(!getter());
+          });
+          return b;
+        };
+        const track24hBtn = mkCfg24hBtn(
+          'trackToken24h',
+          zh ? '追踪 24h 涨跌' : 'Track 24h %',
+          () => currentOpts?.trackToken24h !== false,
+          applyTrackToken24hChoice
+        );
+        const header24hBtn = mkCfg24hBtn(
+          'headerToken24h',
+          zh ? '代币栏 24h 涨跌' : 'Header 24h %',
+          () => currentOpts?.headerToken24h !== false,
+          applyHeaderToken24hChoice
+        );
+        togglesRow.append(track24hBtn, header24hBtn);
+        view.cfg24hRefs = { track24hBtn, header24hBtn };
+
+        view.configBox.append(titleRow, checks, bgRow, fontBox, orderRow, togglesRow, widthRow);
       }
       if (view.cfgBgRefs) {
         for (const sb of view.cfgBgRefs.swatchBtns) {
@@ -9435,6 +9989,14 @@
       if (view.cfgOrderRefs) {
         view.cfgOrderRefs.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
         view.cfgOrderRefs.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
+      }
+      if (view.cfg24hRefs) {
+        const nextTrLbl = zh ? '追踪 24h 涨跌' : 'Track 24h %';
+        const nextHdLbl = zh ? '代币栏 24h 涨跌' : 'Header 24h %';
+        if (view.cfg24hRefs.track24hBtn.textContent !== nextTrLbl) view.cfg24hRefs.track24hBtn.textContent = nextTrLbl;
+        if (view.cfg24hRefs.header24hBtn.textContent !== nextHdLbl) view.cfg24hRefs.header24hBtn.textContent = nextHdLbl;
+        view.cfg24hRefs.track24hBtn.setAttribute('aria-pressed', String(currentOpts?.trackToken24h !== false));
+        view.cfg24hRefs.header24hBtn.setAttribute('aria-pressed', String(currentOpts?.headerToken24h !== false));
       }
       syncCfgFontSection(view, col, zh);
     }
@@ -9990,7 +10552,7 @@
     return true;
   }
 
-  const MAIN_OWN_MUT_SEL = '[data-xxsb-dock], [data-xxsb], [data-xxsb-frame], [data-xxw-view], [data-xx-part]';
+  const MAIN_OWN_MUT_SEL = '[data-xxsb-dock], [data-xxsb], [data-xxsb-frame], [data-xxw-view], [data-xx-part], [data-xx-header-24h]';
   let mainDocObserver = null;
   let mainDocSyncTimer = 0;
 
@@ -11551,6 +12113,12 @@
         handleGmgnTapMessage(e.data, e.source, e.origin);
       } catch {}
     });
+    window.addEventListener('xxsb:tok-metrics-updated', () => {
+      cachedSessionMetricsRaw = '';
+      if (dock && dock.isConnected && !document?.hidden) {
+        syncTrackCacheWith24hMetrics();
+      }
+    });
     window.addEventListener('storage', ev => {
       const k = ev?.key ?? null;
       if (k === null || k === WARM_CACHE_KEY) {
@@ -11559,7 +12127,10 @@
       }
       if (k === null || k === 'KEY_RECENT_VIEW_TOKENS') cachedRecentRaw = '';
       if (k === null || k === 'search_cache_atom') cachedAtomRaw = '';
-      if (k === null || k === TOK_METRICS_KEY) cachedSessionMetricsRaw = '';
+      if (k === null || k === TOK_METRICS_KEY) {
+        cachedSessionMetricsRaw = '';
+        if (dock && dock.isConnected && !document?.hidden) syncTrackCacheWith24hMetrics();
+      }
     });
     window.addEventListener('pagehide', unmount);
   }

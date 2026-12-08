@@ -470,7 +470,253 @@
     }
   }
 
-  function sync() {
+  const BB_METRICS_LS_KEY = 'xxyy_basedbot_metrics';
+  const BB_CHAIN_ID_TO_SLUG = Object.freeze({
+    '-1': 'solana', '501': 'solana', '1': 'eth', '56': 'bsc', '130': 'unichain',
+    '143': 'monad', '196': 'xlayer', '988': 'stable', '1514': 'story', '2741': 'abstract',
+    '4217': 'tempo', '4326': 'megaeth', '4663': 'robinhood', '5042': 'arc', '8453': 'base',
+    '9745': 'plasma', '42161': 'arbitrum', '43114': 'avalanche', '57073': 'ink',
+    '99901': 'elysium', '645749': 'hyperevm', '999': 'hyperevm'
+  });
+  let lastFiberMetricsAt = 0;
+
+  function normBbFiberChain(raw = '') {
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (!s) return '';
+    if (BB_CHAIN_ID_TO_SLUG[s]) return BB_CHAIN_ID_TO_SLUG[s];
+    if (s === 'sol') return 'solana';
+    if (s === 'ethereum') return 'eth';
+    if (s === 'bnb') return 'bsc';
+    if (s === 'arb') return 'arbitrum';
+    if (s === 'avax') return 'avalanche';
+    if (s === 'hype') return 'hyperevm';
+    return s;
+  }
+
+  function parseBbFiberNum(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return NaN;
+    if (typeof raw === 'object') {
+      const inner = raw.percent ?? raw.pct ?? raw.value ?? raw.change ?? raw['24h'];
+      return (inner !== undefined && inner !== null && typeof inner !== 'object') ? parseBbFiberNum(inner) : NaN;
+    }
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+    const s = String(raw).replace(/,/g, '').trim();
+    if (!s || /^(?:--|—|-|null|undefined|nan|infinity)$/i.test(s)) return NaN;
+    const n = Number(s.endsWith('%') ? s.slice(0, -1).trim() : s);
+    return Number.isFinite(n) ? n : NaN;
+  }
+
+  function formatBbFiberPct(num) {
+    if (!Number.isFinite(num)) return '';
+    if (num === 0) return '0.00%';
+    const sign = num > 0 ? '+' : '-';
+    const abs = Math.abs(num);
+    if (abs >= 1000) return sign + Math.round(abs) + '%';
+    if (abs >= 100) return sign + abs.toFixed(1) + '%';
+    return sign + abs.toFixed(2) + '%';
+  }
+
+  function extractBb24hNum(obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return NaN;
+    const cands = [
+      obj, obj.token, obj.baseToken, obj.base_token, obj.tokenInfo, obj.token_info,
+      obj.pair, obj.stats, obj.metrics, obj.market, obj.marketData, obj.summary,
+      Array.isArray(obj.pools) ? obj.pools[0] : null,
+      Array.isArray(obj.pools) ? obj.pools[0]?.stats : null
+    ];
+    for (const s of cands) {
+      if (!s || typeof s !== 'object') continue;
+      for (const k of [
+        'price_change_24h', 'priceChange24h', 'priceChange24H', 'price_change_percent_24h', 'priceChangePercent24h',
+        'price_change_percentage_24h', 'percent_24h', 'pct_24h', 'pct24h', 'change_24h', 'change24h', 'change24H',
+        'h24', 'chg24h', 'change_pct_24h', 'price_24h_change', 'changePercent24h', 'pctChange24h',
+        'dailyChange', '24h', 'price_change', 'priceChange'
+      ]) {
+        const n = parseBbFiberNum(s[k]);
+        if (Number.isFinite(n)) return n;
+      }
+      const p24 = parseBbFiberNum(s.price_24h ?? s.price24h);
+      const curP = parseBbFiberNum(s.price_usd ?? s.priceUsd ?? s.uprice ?? s.price ?? s.current_price_usd);
+      if (Number.isFinite(p24) && p24 > 0 && Number.isFinite(curP) && curP > 0) {
+        return ((curP - p24) / p24) * 100;
+      }
+    }
+    return NaN;
+  }
+
+  let lastFiberMetricsReq = '';
+
+  function findReactPropsOnEl(el) {
+    if (!el || typeof el !== 'object') return null;
+    try {
+      for (const k of Object.keys(el)) {
+        if (k.startsWith('__reactProps$')) {
+          const p = el[k];
+          if (p && typeof p === 'object') return p;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function syncBasedbotFiberMetrics(force = false) {
+    const now = Date.now();
+    const req = root.dataset?.xxyyBbSyncMetrics || '';
+    const reqChanged = Boolean(req && req !== lastFiberMetricsReq);
+    if (reqChanged) lastFiberMetricsReq = req;
+    if (!force && !reqChanged && lastFiberMetricsAt > 0 && now - lastFiberMetricsAt < 450) return 0;
+    lastFiberMetricsAt = now;
+    if (typeof localStorage === 'undefined' || typeof document === 'undefined') return 0;
+
+    const extracted = new Map();
+    const record = (chRaw, addrRaw, num) => {
+      const addr = String(addrRaw || '').trim();
+      if (!addr || !Number.isFinite(num)) return;
+      const ch = normBbFiberChain(chRaw);
+      const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+      const key = (ch || '*') + ':' + normAddr;
+      extracted.set(key, num);
+    };
+
+    const mPath = String(location?.pathname || '').match(/\/token\/([^/]+)\/([^/?#]+)/i);
+    const routeChain = mPath ? normBbFiberChain(decodeURIComponent(mPath[1])) : '';
+    const routeAddr = mPath ? decodeURIComponent(mPath[2]).trim() : '';
+    const routeNormAddr = routeAddr ? (/^0x/i.test(routeAddr) ? routeAddr.toLowerCase() : routeAddr) : '';
+
+    const seenClients = new WeakSet();
+    const harvestArr = (arr, defCh) => {
+      if (!Array.isArray(arr)) return;
+      for (let i = 0; i < arr.length && i < 120; i++) {
+        const raw = arr[i];
+        if (!raw || typeof raw !== 'object') continue;
+        const tok = (raw.token && typeof raw.token === 'object') ? raw.token : raw;
+        const addr = String(tok.address || tok.tokenAddress || tok.token_address || tok.mint || tok.ca || raw.address || '').trim();
+        if (!addr) continue;
+        const n = extractBb24hNum(raw);
+        if (Number.isFinite(n)) record(tok.chain || tok.chainId || raw.chain || raw.chainId || defCh, addr, n);
+      }
+    };
+    const harvestClient = (client, defCh) => {
+      if (!client || seenClients.has(client) || typeof client.getQueryCache !== 'function') return;
+      seenClients.add(client);
+      try {
+        for (const q of client.getQueryCache()?.getAll?.() || []) {
+          const d = q?.state?.data;
+          if (!d || typeof d !== 'object') continue;
+          for (const a of [d, d.data, d.tokens, d.items, d.list]) if (Array.isArray(a)) harvestArr(a, defCh);
+          if (!Array.isArray(d)) {
+            const s = d.token || d.data?.token || d.data || d;
+            const addr = String(s?.address || s?.tokenAddress || s?.token_address || s?.mint || routeAddr || '').trim();
+            const n = extractBb24hNum(s);
+            if (addr && Number.isFinite(n)) record(s?.chain || s?.chainId || defCh, addr, n);
+          }
+        }
+      } catch {}
+    };
+    const inspectBag = (bag, hop) => {
+      if (!bag || typeof bag !== 'object') return;
+      if (typeof bag.value?.getQueryCache === 'function') harvestClient(bag.value, routeChain);
+      if (typeof bag.getQueryCache === 'function') harvestClient(bag, routeChain);
+      for (const a of [bag.data, bag.tokens, bag.items]) if (Array.isArray(a)) harvestArr(a, routeChain);
+      for (const cand of [
+        bag, bag.token, bag.data, bag.tokenData, bag.tokenInfo, bag.baseToken,
+        bag.initialToken, bag.initialData, bag.detail, bag.pageProps?.token, bag.pageProps?.data
+      ]) {
+        if (!cand || typeof cand !== 'object' || Array.isArray(cand)) continue;
+        const addr = String(cand.address || cand.tokenAddress || cand.token_address || cand.mint || cand.ca || '').trim();
+        const effAddr = addr || (hop < 10 ? routeAddr : '');
+        if (!effAddr) continue;
+        const n = extractBb24hNum(cand);
+        if (Number.isFinite(n)) {
+          const normA = /^0x/i.test(effAddr) ? effAddr.toLowerCase() : effAddr;
+          if (!routeNormAddr || normA === routeNormAddr || addr) {
+            record(cand.chain || cand.chainId || routeChain, effAddr, n);
+          }
+        }
+      }
+    };
+
+    try {
+      const nextPp = window.__NEXT_DATA__?.props?.pageProps;
+      if (nextPp && typeof nextPp === 'object') inspectBag(nextPp, 0);
+    } catch {}
+
+    const seeds = [
+      document.querySelector?.('[data-xxbb-header-24h-host="true"]'),
+      document.querySelector?.('h1'),
+      document.querySelector?.('iframe[id^="tradingview_"], iframe[title="Financial Chart"]'),
+      document.querySelector?.('table.w-full.table-fixed'),
+      document.querySelector?.('main > div'),
+      document.querySelector?.('main'),
+      document.getElementById?.('__next'),
+      document.body?.firstElementChild,
+      ...(document.querySelectorAll?.('main a[href*="/token/"]') || [])
+    ].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 20);
+
+    for (const seed of seeds) {
+      inspectBag(findReactPropsOnEl(seed), 0);
+      let f = findFiberOnEl(seed);
+      for (let hop = 0; f && hop < 40; hop++, f = f.return) {
+        inspectBag(f.memoizedProps, hop);
+        if (f.pendingProps && f.pendingProps !== f.memoizedProps) inspectBag(f.pendingProps, hop);
+        let ctxItem = f.dependencies?.firstContext;
+        let ctxSteps = 0;
+        while (ctxItem && ctxSteps++ < 12) {
+          inspectBag(ctxItem.memoizedValue, hop);
+          ctxItem = ctxItem.next;
+        }
+        let hook = f.memoizedState;
+        let hookSteps = 0;
+        while (hook && typeof hook === 'object' && hookSteps++ < 16) {
+          if (hook.memoizedState && typeof hook.memoizedState === 'object') {
+            inspectBag(hook.memoizedState, hop);
+          }
+          hook = hook.next;
+        }
+      }
+    }
+
+    if (!extracted.size) return 0;
+    let changed = 0;
+    try {
+      let map = JSON.parse(localStorage.getItem(BB_METRICS_LS_KEY) || '{}');
+      if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
+      const touched = [];
+      for (const [key, num] of extracted.entries()) {
+        const text = formatBbFiberPct(num);
+        if (!text) continue;
+        const prev = map[key];
+        if (!prev || prev.pct24h !== text || prev.pct24hNum !== num) {
+          map[key] = { pct24h: text, pct24hNum: num, ts: now };
+          touched.push(key);
+          changed++;
+        }
+      }
+      if (changed > 0) {
+        const entries = Object.entries(map);
+        if (entries.length > 200) {
+          entries.sort((a, b) => (Number(b[1]?.ts) || 0) - (Number(a[1]?.ts) || 0));
+          map = Object.fromEntries(entries.slice(0, 200));
+        }
+        localStorage.setItem(BB_METRICS_LS_KEY, JSON.stringify(map));
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          try {
+            window.dispatchEvent(typeof CustomEvent === 'function'
+              ? new CustomEvent('xxbb:tok-metrics-updated', { detail: { keys: touched } })
+              : Object.assign(new Event('xxbb:tok-metrics-updated'), { detail: { keys: touched } }));
+          } catch {}
+        }
+      }
+    } catch {}
+    return changed;
+  }
+
+  function sync(arg) {
+    const reqNow = root.dataset?.xxyyBbSyncMetrics || '';
+    const forceFiber = arg === true || Boolean(reqNow && reqNow !== lastFiberMetricsReq);
+    if (!isHidden() && root.getAttribute?.('data-xxyy-basedbot-mode') === 'xxyy') {
+      try { syncBasedbotFiberMetrics(forceFiber); } catch {}
+    }
     if (!isEnabled()) {
       for (const f of [...sessions.keys()]) drop(f);
       stopTimer();
@@ -840,7 +1086,8 @@
     }
 
     root.setAttribute?.('data-xxbb-spa-nav-ack', targetPath);
-    setTimeout(sync, 40);
+    setTimeout(() => sync(true), 40);
+    setTimeout(() => sync(true), 350);
     return true;
   }
 
@@ -864,7 +1111,7 @@
     sync();
   }
 
-  globalThis.xxBasedbotChartHelpers = { findBasedbotSpaRouter, spaNavigateBasedbot };
+  globalThis.xxBasedbotChartHelpers = { findBasedbotSpaRouter, spaNavigateBasedbot, syncBasedbotFiberMetrics };
 
   root.addEventListener?.('xxbb:spa-nav', onSpaNavEvent);
   window.addEventListener('xxbb:spa-nav', onSpaNavEvent);
@@ -876,9 +1123,16 @@
       'data-xxyy-basedbot-view-zoom-chart',
       'data-xxyy-basedbot-chart-density',
       'data-xxyy-basedbot-trigger-preset',
+      'data-xxyy-bb-sync-metrics',
       'data-xxbb-spa-nav',
       'class'
     ]
+  });
+  window.addEventListener?.('popstate', () => {
+    setTimeout(() => { if (!isHidden()) sync(true); }, 180);
+  });
+  window.addEventListener?.('hashchange', () => {
+    setTimeout(() => { if (!isHidden()) sync(true); }, 180);
   });
   document.addEventListener?.('visibilitychange', () => {
     if (isHidden()) stopTimer();

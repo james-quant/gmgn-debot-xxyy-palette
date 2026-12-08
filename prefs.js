@@ -10,7 +10,9 @@ globalThis.xxPrefs = (() => {
     walletCompact: false,
     sidebarCollapsed: false,
     sidebarNewTab: false,
-    tokenPriceTop: false
+    tokenPriceTop: false,
+    trackToken24h: true,
+    headerToken24h: true
   };
   const optKeys = Object.keys(defaults);
   const ZOOM_KEY = 'viewZoom';
@@ -963,6 +965,14 @@ globalThis.xxPrefs = (() => {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
 
+  function setTrackToken24h(enabled) {
+    return setOpt('trackToken24h', Boolean(enabled));
+  }
+
+  function setHeaderToken24h(enabled) {
+    return setOpt('headerToken24h', Boolean(enabled));
+  }
+
   function applyColFontPreset(colIdOrIndex, presetKey, feed) {
     const key = String(presetKey || '').trim().toLowerCase();
     if (key !== 'a' && key !== 'b') return Promise.resolve();
@@ -1025,6 +1035,8 @@ globalThis.xxPrefs = (() => {
     setViewZoomScope,
     setViewZoomScopes,
     setTokenPriceTop,
+    setTrackToken24h,
+    setHeaderToken24h,
     part: (k, v) => {
       if (!parts.includes(k)) return false;
       return storageSet({ [k]: cleanMode(v) });

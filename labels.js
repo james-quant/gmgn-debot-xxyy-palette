@@ -4,7 +4,7 @@
   const W = '[data-sentry-component="WalletTrack"]';
   const R = 'a[data-sentry-component="TrackerListItem"], a:has([data-testid="follow-tracking-row-maker"])';
   const owned = ['data-xxyy-title', 'data-xxyy-time', 'data-xxyy-prefix', 'data-xxyy-suffix', 'data-xxyy-direction'];
-  const OWN_MUT_SEL = '[data-xxyy-trigger],[data-xxyy-switch],[data-xxyy-popover-host],[data-xxyy-chart-bar],[data-xxsb-dock],[data-xxsb],[data-xxsb-frame],[data-xx-part],[data-xx-risk-badge],[data-xxw-view],[data-xxw-tools]';
+  const OWN_MUT_SEL = '[data-xxyy-trigger],[data-xxyy-switch],[data-xxyy-popover-host],[data-xxyy-chart-bar],[data-xxsb-dock],[data-xxsb],[data-xxsb-frame],[data-xx-part],[data-xx-risk-badge],[data-xx-header-24h],[data-xxw-view],[data-xxw-tools]';
   const WALLET_MUT_SEL = '[data-xxw-view],[data-xxw-tools]';
   const fmt = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const forced = matchMedia('(forced-colors: active)'), panels = new Map();

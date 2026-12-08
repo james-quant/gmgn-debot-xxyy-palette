@@ -243,6 +243,7 @@
 
   function stickyTapKey(msg) {
     const p = String(msg?.path || '');
+    if (p.startsWith('/api/registry/factories')) return 'http:' + p;
     if (p.startsWith('/api/v1/social-copytrading/')) return 'http:' + p;
     if (p.startsWith('/api/x-tracker/')) {
       const reqPart = Array.isArray(msg?.reqUsernames) && msg.reqUsernames.length

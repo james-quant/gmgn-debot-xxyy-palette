@@ -16,6 +16,7 @@
     '/api/self-select/token/group/rank',
     '/api/token/group/rank',
     '/api/dashboard/chain/recommend/hot_token',
+    '/api/dashboard/token/',
     '/api/wallet/remark/list',
     '/api/wallet/group/list',
     '/api/self-select/token/group/list',

@@ -13,7 +13,12 @@
     '/vas/api/v1/follow/follow_wallet_trade_list',
     '/vas/api/v1/follow_cards/cards/',
     '/api/v1/follow_token/following_group_tokens/',
-    '/vas/api/v1/twitter/messages'
+    '/vas/api/v1/twitter/messages',
+    '/api/v1/token_stat/',
+    '/api/v1/token_info',
+    '/api/v1/mutil_window_token_info',
+    '/defi/quotation/v1/tokens/',
+    '/defi/quotation/v1/rank/'
   ];
   const MUTATION_PREFIXES = [
     '/api/v1/follow_wallet',

@@ -10,7 +10,9 @@ globalThis.xxDebotPrefs = (() => {
     quickNav: false,
     sidebarCollapsed: false,
     sidebarNewTab: false,
-    tokenPriceTop: false
+    tokenPriceTop: false,
+    trackToken24h: true,
+    headerToken24h: true
   };
   const optKeys = Object.keys(defaults);
   const storageKeyFor = k => (k === 'language' ? 'language' : 'debot_' + k);
@@ -1019,6 +1021,14 @@ globalThis.xxDebotPrefs = (() => {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
 
+  function setTrackToken24h(enabled) {
+    return setOpt('trackToken24h', Boolean(enabled));
+  }
+
+  function setHeaderToken24h(enabled) {
+    return setOpt('headerToken24h', Boolean(enabled));
+  }
+
   function setFavOrder(nextOrder) {
     const next = cleanFavOrder(nextOrder);
     latestFavOrderSnapshot = next;
@@ -1092,6 +1102,8 @@ globalThis.xxDebotPrefs = (() => {
     setViewZoomScopes,
     setFavOrder,
     setTokenPriceTop,
+    setTrackToken24h,
+    setHeaderToken24h,
     part: (k, v) => parts.includes(k) && storageSet({ ['debot_' + k]: cleanMode(v) }),
     mode: v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['debot_' + k, cleanMode(v)]))),
     opt: setOpt,

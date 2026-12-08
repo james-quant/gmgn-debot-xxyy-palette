@@ -150,10 +150,584 @@
     return lastConfirmedDark;
   }
 
+  const AVE_HEADER_CHAIN_ALIASES = {
+    sol: 'solana',
+    solana: 'solana',
+    bsc: 'bsc',
+    bnb: 'bsc',
+    eth: 'eth',
+    ethereum: 'eth',
+    erc20: 'eth',
+    base: 'base',
+    arb: 'arbitrum',
+    arbitrum: 'arbitrum',
+    op: 'optimism',
+    optimism: 'optimism',
+    matic: 'polygon',
+    polygon: 'polygon',
+    avax: 'avalanche',
+    avalanche: 'avalanche',
+    ton: 'ton',
+    sui: 'sui',
+    trx: 'tron',
+    tron: 'tron',
+    hyperliquid: 'hyperliquid',
+    hyperevm: 'hyperliquid',
+    monad: 'monad',
+    xlayer: 'xlayer',
+    okb: 'xlayer'
+  };
+
+  function normHeaderChain(raw) {
+    const k = String(raw || '').trim().toLowerCase();
+    return AVE_HEADER_CHAIN_ALIASES[k] || k;
+  }
+
+  function parseAveTokenDetailRoute(pathname = '', search = '') {
+    const p = String(pathname || '');
+    const m = p.match(/^\/token\/([^/?#]+)/i);
+    if (!m) return null;
+    const rawSeg = decodeURIComponent(m[1] || '').trim();
+    if (!rawSeg) return null;
+    let addr = rawSeg;
+    let chain = '';
+    const dash = rawSeg.lastIndexOf('-');
+    if (dash > 0 && dash < rawSeg.length - 1) {
+      const tail = normHeaderChain(rawSeg.slice(dash + 1));
+      if (AVE_HEADER_CHAIN_ALIASES[tail] || /^[a-z0-9_]{2,16}$/i.test(tail)) {
+        addr = rawSeg.slice(0, dash);
+        chain = tail;
+      }
+    }
+    if (!chain && search) {
+      try {
+        const sp = new URLSearchParams(String(search).startsWith('?') ? search : ('?' + search));
+        chain = normHeaderChain(sp.get('chain') || sp.get('chain_id') || '');
+      } catch {}
+    }
+    if (!chain && addr && typeof localStorage !== 'undefined') {
+      const cleanA = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+      try {
+        const rec = JSON.parse(localStorage.getItem('xxyy_ave_recent_v1') || '[]');
+        const arr = Array.isArray(rec) ? rec : (Array.isArray(rec?.items) ? rec.items : []);
+        const hit = arr.find(it => it && String(it.address || '').toLowerCase() === cleanA.toLowerCase() && it.chain);
+        if (hit?.chain) chain = normHeaderChain(hit.chain);
+      } catch {}
+      if (!chain) {
+        try {
+          const met = JSON.parse(localStorage.getItem('xxyy_ave_tok_metrics_v1') || '{}');
+          for (const [k, v] of Object.entries(met || {})) {
+            const addrPart = String(v?.address || (k.includes(':') ? k.slice(k.indexOf(':') + 1) : '')).trim();
+            if (addrPart.toLowerCase() === cleanA.toLowerCase()) {
+              const vc = normHeaderChain(v?.chain || (k.includes(':') ? k.slice(0, k.indexOf(':')) : ''));
+              if (vc && vc !== '*') { chain = vc; break; }
+            }
+          }
+        } catch {}
+      }
+      if (!chain) {
+        try {
+          const warm = JSON.parse(localStorage.getItem('xxyy_ave_warm_v1') || '{}');
+          for (const entry of Object.values(warm || {})) {
+            const hit = (Array.isArray(entry?.items) ? entry.items : []).find(it => it && String(it.address || '').toLowerCase() === cleanA.toLowerCase() && it.chain);
+            if (hit?.chain) { chain = normHeaderChain(hit.chain); break; }
+          }
+        } catch {}
+      }
+    }
+    const cleanAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+    return cleanAddr ? { chain: chain || '', address: cleanAddr } : null;
+  }
+
+  function formatHeader24hBadge(rawVal) {
+    if (rawVal === undefined || rawVal === null) return null;
+    const str = String(rawVal).trim();
+    if (!str) return null;
+    const cleaned = str.replace(/%/g, '').replace(/,/g, '').trim();
+    if (!/^[+-]?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+    const num = Number(cleaned);
+    if (!Number.isFinite(num)) return null;
+    const rounded = Math.round(num * 100) / 100;
+    const flat = Math.abs(rounded) < 0.005;
+    const down = !flat && rounded < 0;
+    const text = flat ? '0.00%' : ((down ? '-' : '+') + Math.abs(rounded).toFixed(2) + '%');
+    return { num, text, down, flat };
+  }
+
+  const aveHeader24hMemMap = new Map();
+  const aveHeader24hFetchCooldown = new Map();
+  const aveHeader24hFetchInFlight = new Set();
+
+  function getAveHeaderApiOrigins() {
+    const origins = [];
+    const seen = new Set();
+    const add = raw => {
+      if (typeof raw !== 'string') return;
+      const t = raw.trim();
+      if (!/^https:\/\//i.test(t)) return;
+      try {
+        const o = new URL(t).origin;
+        if (o && !seen.has(o)) { seen.add(o); origins.push(o); }
+      } catch {}
+    };
+    try {
+      if (typeof document !== 'undefined') {
+        for (const o of String(document.documentElement?.dataset?.xxavApiOrigins || '').split(',')) add(o);
+      }
+      if (typeof localStorage !== 'undefined') {
+        const d1 = String(localStorage.getItem('apiDomain1') || '').trim();
+        if (/^https:\/\//i.test(d1)) add(d1);
+        else if (d1) {
+          try { const obj = JSON.parse(d1); add(String(obj?.domain || obj?.url || obj?.host || '')); } catch {}
+        }
+        const rawList = localStorage.getItem('apiList1');
+        if (rawList) {
+          const parsed = JSON.parse(rawList);
+          const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.list) ? parsed.list : []);
+          for (const e of arr) add(typeof e === 'string' ? e : (e?.url || e?.domain || e?.host || ''));
+        }
+      }
+    } catch {}
+    for (const fb of ['https://ft367.com', 'https://hbhuixinkx.com', 'https://primpom.com', 'https://ccwlsc.com']) add(fb);
+    return origins;
+  }
+
+  function rememberAveHeader24h(chain, addr, rawVal, persistLs = true) {
+    const badge = formatHeader24hBadge(rawVal);
+    if (!badge || !addr) return null;
+    const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : String(addr).trim();
+    const normCh = normHeaderChain(chain);
+    const key = (normCh || '*') + ':' + normAddr;
+    const now = Date.now();
+    aveHeader24hMemMap.set(key, { ...badge, ts: now });
+    aveHeader24hMemMap.set('*:' + normAddr, { ...badge, ts: now });
+    if (persistLs && typeof localStorage !== 'undefined') {
+      try {
+        let map = JSON.parse(localStorage.getItem('xxyy_ave_tok_metrics_v1') || '{}');
+        if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
+        const prev = map[key];
+        if (!prev || prev.pct24h !== badge.text) {
+          map[key] = { ...(prev || {}), chain: normCh, address: normAddr, pct24h: badge.text, pctAt: now };
+          localStorage.setItem('xxyy_ave_tok_metrics_v1', JSON.stringify(map));
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            try {
+              const ev = typeof CustomEvent === 'function'
+                ? new CustomEvent('xxav:tok-metrics-updated', { detail: { keys: [key], source: 'ave-header' } })
+                : { type: 'xxav:tok-metrics-updated', detail: { keys: [key], source: 'ave-header' } };
+              window.dispatchEvent(ev);
+            } catch {}
+          }
+        }
+      } catch {}
+    }
+    return badge;
+  }
+
+  function extractAveTapPct24h(node, pairsArr = null) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(pairsArr) && pairsArr.length) {
+      const topPair = pairsArr.slice().sort((a, b) => (Number(b?.volume_u_24h) || 0) - (Number(a?.volume_u_24h) || 0))[0];
+      if (topPair && typeof topPair === 'object') {
+        for (const k of ['price_change_24h', 'price_change', 'price_change_percent_24h', 'priceChange24h', 'pct24h']) {
+          const b = formatHeader24hBadge(topPair[k]);
+          if (b) return b;
+        }
+      }
+    }
+    for (const k of ['price_change_24h', 'price_change', 'price_change_percent_24h', 'priceChange24h', 'pct24h', 'pct_24h', 'change_24h', 'h24']) {
+      const b = formatHeader24hBadge(node[k]);
+      if (b) return b;
+    }
+    return null;
+  }
+
+  function ingestAveHeaderTapPayload(body, chainHint = '', targetAddr = '') {
+    if (!body || typeof body !== 'object') return false;
+    const normHint = normHeaderChain(chainHint);
+    const normTarget = targetAddr ? (/^0x/i.test(targetAddr) ? targetAddr.toLowerCase() : targetAddr) : '';
+    let matched = false;
+    const seen = new Set();
+    const stack = [body];
+    let steps = 0;
+    while (stack.length && steps++ < 500) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (let i = node.length - 1; i >= 0 && i >= node.length - 120; i--) stack.push(node[i]);
+        continue;
+      }
+      if (node.token && typeof node.token === 'object') {
+        const t = node.token;
+        const addr = String(t.token || t.token_address || t.address || targetAddr || '').trim();
+        if (addr) {
+          const b = extractAveTapPct24h(t, Array.isArray(node.pairs) ? node.pairs : null);
+          if (b) {
+            const ch = normHeaderChain(t.chain || normHint);
+            const normA = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+            rememberAveHeader24h(ch, addr, b.num, !normTarget || normA === normTarget);
+            if (!normTarget || normA === normTarget) matched = true;
+          }
+        }
+      }
+      const rawAddr = String(node.token_address || node.address || (typeof node.token === 'string' ? node.token : '') || node.base_address || '').trim();
+      const addr = rawAddr || ((node === body || node === body.data) && targetAddr ? targetAddr : '');
+      if (rawAddr) {
+        const b = extractAveTapPct24h(node);
+        if (b) {
+          const ch = normHeaderChain(node.chain || node.chain_id || normHint);
+          const normA = /^0x/i.test(rawAddr) ? rawAddr.toLowerCase() : rawAddr;
+          rememberAveHeader24h(ch, rawAddr, b.num, !normTarget || normA === normTarget);
+          if (!normTarget || normA === normTarget) matched = true;
+        }
+      }
+      for (const k of ['data', 'payload', 'list', 'items', 'tokens', 'prices', 'pairs', 'result']) {
+        if (node[k] && typeof node[k] === 'object') stack.push(node[k]);
+      }
+    }
+    return matched;
+  }
+
+  function readToken24hPctForHeader(chain, addr) {
+    if (!addr) return null;
+    const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+    const normChain = normHeaderChain(chain);
+    try {
+      const helperBadge = globalThis.xxAveSidebarHelpers?.getToken24hPct?.(normChain, normAddr);
+      if (helperBadge) {
+        const formatted = formatHeader24hBadge(helperBadge.text ?? helperBadge.num);
+        if (formatted) return formatted;
+      }
+    } catch {}
+    const memHit = (normChain ? aveHeader24hMemMap.get(normChain + ':' + normAddr) : null) || aveHeader24hMemMap.get('*:' + normAddr);
+    if (memHit) return { num: memHit.num, text: memHit.text, down: memHit.down, flat: memHit.flat };
+    if (typeof localStorage === 'undefined') return null;
+    try {
+      const rawMetrics = localStorage.getItem('xxyy_ave_tok_metrics_v1');
+      if (rawMetrics) {
+        const map = JSON.parse(rawMetrics);
+        if (map && typeof map === 'object') {
+          const direct = normChain ? map[normChain + ':' + normAddr] : null;
+          if (direct?.pct24h) {
+            const b = formatHeader24hBadge(direct.pct24h);
+            if (b) return b;
+          }
+          for (const [k, v] of Object.entries(map)) {
+            if (!v || typeof v !== 'object' || !v.pct24h) continue;
+            const vc = normHeaderChain(v.chain || (k.includes(':') ? k.split(':')[0] : ''));
+            const vaRaw = String(v.address || (k.includes(':') ? k.slice(k.indexOf(':') + 1) : '')).trim();
+            const va = /^0x/i.test(vaRaw) ? vaRaw.toLowerCase() : vaRaw;
+            if (!va || (va !== normAddr && va.toLowerCase() !== normAddr.toLowerCase())) continue;
+            if (normChain && vc && vc !== normChain) continue;
+            const b = formatHeader24hBadge(v.pct24h);
+            if (b) return b;
+          }
+        }
+      }
+    } catch {}
+    const scanItemList = list => {
+      if (!Array.isArray(list)) return null;
+      for (const it of list) {
+        if (!it || typeof it !== 'object') continue;
+        const iaRaw = String(it.address || '').trim();
+        if (!iaRaw) continue;
+        const ia = /^0x/i.test(iaRaw) ? iaRaw.toLowerCase() : iaRaw;
+        if (ia !== normAddr && ia.toLowerCase() !== normAddr.toLowerCase()) continue;
+        const ic = normHeaderChain(it.chain || '');
+        if (normChain && ic && ic !== normChain) continue;
+        const rawPct = it.pct24h ?? it.pcts?.['24h'];
+        const b = formatHeader24hBadge(rawPct);
+        if (b) return b;
+      }
+      return null;
+    };
+    try {
+      const warm = JSON.parse(localStorage.getItem('xxyy_ave_warm_v1') || '{}');
+      for (const entry of Object.values(warm || {})) {
+        const hit = scanItemList(entry?.items);
+        if (hit) return hit;
+      }
+    } catch {}
+    try {
+      const rec = JSON.parse(localStorage.getItem('xxyy_ave_recent_v1') || '[]');
+      const items = Array.isArray(rec) ? rec : (Array.isArray(rec?.items) ? rec.items : []);
+      const hit = scanItemList(items);
+      if (hit) return hit;
+    } catch {}
+    return null;
+  }
+
+  function scheduleAveHeader24hFetch(chain, addr) {
+    if (typeof fetch !== 'function' || !chain || !addr || isHidden()) return;
+    const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : String(addr).trim();
+    const normChain = normHeaderChain(chain);
+    const key = normChain + ':' + normAddr;
+    if (aveHeader24hFetchInFlight.has(key)) return;
+    const now = Date.now();
+    if (now - (aveHeader24hFetchCooldown.get(key) || 0) < 15000) return;
+    aveHeader24hFetchCooldown.set(key, now);
+    aveHeader24hFetchInFlight.add(key);
+
+    const origins = getAveHeaderApiOrigins();
+    const headers = { 'Ave-Platform': 'web', 'Ave-Storage': 'unified' };
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const aveToken = String(localStorage.getItem('ave_token') || '').trim();
+        if (aveToken) headers['X-Auth'] = aveToken;
+        const botToken = String(localStorage.getItem('bot_accessToken') || '').trim();
+        if (botToken) headers['Authorization'] = botToken.startsWith('Bearer ') ? botToken : ('Bearer ' + botToken);
+        const deviceId = String(localStorage.getItem('device_id') || '').trim();
+        if (deviceId) headers['Ave-Udid'] = deviceId;
+      }
+    } catch {}
+
+    const chainParams = normChain === 'eth'
+      ? ['eth', 'ethereum']
+      : (normChain === 'hyperliquid' ? ['hyperliquid', 'hyperevm'] : [normChain]);
+    Promise.resolve().then(async () => {
+      for (const chParam of chainParams) {
+        const ep = `/v2api/token_info/v1/token/detail?token_id=${encodeURIComponent(addr + '-' + chParam)}`;
+        for (const origin of origins) {
+          try {
+            const res = await fetch(origin + ep, { method: 'GET', headers });
+            if (!res || !res.ok || res.status !== 200) continue;
+            const body = await res.json();
+            const t = body?.data?.token;
+            if (!t || typeof t !== 'object') continue;
+            const pairs = Array.isArray(body.data.pairs) ? body.data.pairs : [];
+            const pair = pairs.slice().sort((a, b) => (Number(b?.volume_u_24h) || 0) - (Number(a?.volume_u_24h) || 0))[0] || null;
+            const rawPct = [pair?.price_change_24h, t.price_change_24h, t.price_change]
+              .find(v => v !== undefined && v !== null && String(v).trim() !== '');
+            if (rawPct !== undefined && rememberAveHeader24h(normChain, addr, rawPct)) {
+              if (!isHidden()) syncHeaderToken24h();
+              return;
+            }
+          } catch {}
+        }
+      }
+    }).finally(() => {
+      aveHeader24hFetchInFlight.delete(key);
+    });
+  }
+
+  function isExcludedHeaderBarEl(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (el.tagName === 'HEADER' || el.tagName === 'MAIN' || el.tagName === 'BODY' || el.tagName === 'HTML') return true;
+    if (el.closest?.('header, [data-xxav-sb-dock], [data-xxav-sb], [data-xxav-footer], [data-xxav-history-bar], [style*="--token-history-height"], .el-popper, .el-dialog, .el-drawer, .ave-table-on-page, iframe')) return true;
+    if (el.querySelector?.('.ave-table-on-page, .el-table-v2, table, iframe[id^="tradingview_"], iframe[data-xxav-chart]')) return true;
+    return false;
+  }
+
+  function isHeaderBarVisible(el) {
+    if (!el || el.hidden) return false;
+    if (typeof getComputedStyle === 'function') {
+      try {
+        const cs = getComputedStyle(el);
+        if (cs?.display === 'none' || cs?.visibility === 'hidden') return false;
+        if (cs?.flexDirection && cs.flexDirection.startsWith('column')) return false;
+      } catch {}
+    }
+    return true;
+  }
+
+  function findTokenInfoHeaderBar() {
+    if (typeof document === 'undefined') return null;
+    const mainRoot = findMainRoot();
+    if (!mainRoot) return null;
+    const candidates = [];
+    const csFn = typeof getComputedStyle === 'function' ? getComputedStyle : null;
+    const CHART_TOOLBAR_RE = /(?:\bIndicators\b|气泡|线条|\bBubbles\b|\bLines\b)/i;
+    const MULTI_TF_RE = /\b(?:1s|5s|15s|30s)\b[\s\S]{0,40}\b(?:1m|5m|15m|1h)\b/i;
+    const STRONG_METRICS_RE = /(?:\$[\d.,]|MC|Mkt\s*Cap|Market\s*Cap|Liq|Liquidity|Vol|Price|市值|价格|流动性)/i;
+    const isChartToolbarEl = el => {
+      const txt = String(el?.textContent || '').trim();
+      return Boolean(txt && (CHART_TOOLBAR_RE.test(txt) || MULTI_TF_RE.test(txt)));
+    };
+    const isHorizontalFlex = el => {
+      const cls = String(el?.className || '');
+      if (csFn) {
+        try {
+          const cs = csFn(el);
+          if (cs?.display === 'none' || cs?.visibility === 'hidden') return false;
+          if (cs?.display && cs.display.includes('flex')) {
+            return !cs.flexDirection || !cs.flexDirection.startsWith('column');
+          }
+          if (cs?.display && cs.display !== 'flex' && cs.display !== 'inline-flex') {
+            if (!/\bflex\b/.test(cls)) return false;
+          }
+        } catch {}
+      }
+      if (/\bflex-col\b/.test(cls) && !/\b(?:md:|lg:)?flex-row\b/.test(cls)) return false;
+      return /\bflex\b/.test(cls) || /\bflex-row\b/.test(cls);
+    };
+    const pushCand = (el, boost = 0) => {
+      if (!el || isExcludedHeaderBarEl(el) || !isHeaderBarVisible(el)) return;
+      if (isChartToolbarEl(el)) return;
+      if (el.querySelector?.('[role="tablist"]')) return;
+      if (candidates.some(c => c.el === el)) return;
+      const r = el.getBoundingClientRect?.();
+      if (r && r.width > 0 && (r.height === 0 || r.width < 160)) return;
+      if (r && r.height > 160) return;
+      const txt = String(el.textContent || '').trim();
+      if (!txt || txt.length > 720) return;
+      const flexBonus = isHorizontalFlex(el) ? 45 : 0;
+      const hasStrong = STRONG_METRICS_RE.test(txt);
+      const hasH1 = Boolean(el.querySelector?.('h1, .token-name, [class*="token-symbol"]'));
+      if (!hasStrong && !hasH1 && !el.matches?.('[data-xxav-token-header], [class*="token-info"], [class*="token-header"], [class*="coin-info"]')) return;
+      let sc = boost + flexBonus;
+      if (hasStrong) sc += 45;
+      if (hasH1) sc += 35;
+      if (hasH1 && hasStrong) sc += 30;
+      if ((el.children?.length || 0) >= 2) sc += 20;
+      if (r && r.width >= 360) sc += 35;
+      if (r && r.width >= 600) sc += 30;
+      if (r && r.height >= 24 && r.height <= 120) sc += 25;
+      candidates.push({ el, score: sc, width: r?.width || 0 });
+    };
+
+    const chartFrame = findChartFrame();
+    const chartWrap = mainRoot.querySelector?.('[data-xxav-chart-wrap]') || chartFrame;
+    if (chartWrap) {
+      let cur = chartWrap;
+      for (let i = 0; i < 4 && cur && cur !== mainRoot; i++) {
+        let prev = cur.previousElementSibling;
+        while (prev) {
+          const matchSel = prev.matches?.('[data-xxav-token-header], [class*="token-info"], [class*="token-header"], [class*="coin-info"]')
+            || prev.querySelector?.('h1, .token-name, [class*="token-symbol"], [class*="price"]');
+          if (matchSel && !isExcludedHeaderBarEl(prev)) {
+            if (isHeaderBarVisible(prev)) {
+              pushCand(prev, 100 - i * 10);
+            }
+            const prevW = prev.getBoundingClientRect?.()?.width || 0;
+            let inspected = 0;
+            for (const inner of prev.querySelectorAll?.('div') || []) {
+              if (++inspected > 60) break;
+              if (!isExcludedHeaderBarEl(inner) && isHeaderBarVisible(inner)
+                && inner.querySelector?.('h1, .token-name, [class*="token-symbol"], [class*="price"]')) {
+                const innerW = inner.getBoundingClientRect?.()?.width || 0;
+                const spansFull = !prevW || !innerW || innerW >= prevW * 0.82;
+                pushCand(inner, (!isHeaderBarVisible(prev) || spansFull) ? (98 - i * 10) : (65 - i * 10));
+              }
+            }
+          }
+          prev = prev.previousElementSibling;
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    for (const sel of ['[data-xxav-token-header]', '[class*="token-info"]', '[class*="token-header"]', '[class*="coin-info"]']) {
+      for (const el of mainRoot.querySelectorAll?.(sel) || []) {
+        if (el.closest?.('[class*="history"], [class*="token-history"]')) continue;
+        pushCand(el, 70);
+      }
+    }
+
+    for (const anchor of mainRoot.querySelectorAll?.('h1, .token-name, [class*="token-symbol"]') || []) {
+      if (isExcludedHeaderBarEl(anchor) || !isHeaderBarVisible(anchor)) continue;
+      let bar = anchor.parentElement;
+      for (let depth = 0; depth < 4 && bar && bar !== mainRoot; depth++) {
+        if (!isExcludedHeaderBarEl(bar) && isHeaderBarVisible(bar)) {
+          const r = bar.getBoundingClientRect?.();
+          if (!r || !r.height || r.height <= 140) {
+            pushCand(bar, 50 + depth * 2);
+          }
+        }
+        bar = bar.parentElement;
+      }
+    }
+
+    if (!candidates.length) return null;
+    for (const cand of candidates) {
+      let anc = cand.el.parentElement;
+      for (let up = 0; up < 3 && anc && anc !== mainRoot && anc !== document.body && anc !== root; up++, anc = anc.parentElement) {
+        const ancEntry = candidates.find(c => c.el === anc);
+        if (ancEntry && isHorizontalFlex(anc)) {
+          if (ancEntry.width && cand.width && ancEntry.width > cand.width * 1.15) {
+            cand.score -= 60;
+            break;
+          }
+        }
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates[0].el;
+  }
+
+  function removeHeaderToken24h(keepEl = null, keepHost = null) {
+    if (typeof document === 'undefined') return;
+    for (const el of document.querySelectorAll?.('[data-xxav-header-24h]') || []) {
+      if (el !== keepEl) el.remove?.();
+    }
+    for (const hostEl of document.querySelectorAll?.('[data-xxav-header-24h-host]') || []) {
+      if (hostEl !== keepHost) hostEl.removeAttribute?.('data-xxav-header-24h-host');
+    }
+  }
+
+  function syncHeaderToken24h() {
+    if (typeof document === 'undefined' || typeof location === 'undefined') return null;
+    const tok = parseAveTokenDetailRoute(location.pathname || '', location.search || '');
+    if (!tok || !state.allowed || state.mode === 'native' || state.opts?.headerToken24h === false) {
+      removeHeaderToken24h();
+      return null;
+    }
+    const badge = readToken24hPctForHeader(tok.chain, tok.address);
+    if (!badge) {
+      removeHeaderToken24h();
+      scheduleAveHeader24hFetch(tok.chain, tok.address);
+      return null;
+    }
+    const bar = findTokenInfoHeaderBar();
+    if (!bar) {
+      removeHeaderToken24h();
+      return null;
+    }
+    const existing = [...(document.querySelectorAll?.('[data-xxav-header-24h]') || [])];
+    let el = existing.find(node => node.parentElement === bar) || null;
+    removeHeaderToken24h(el, bar);
+    if (bar.getAttribute?.('data-xxav-header-24h-host') !== 'true') {
+      bar.setAttribute?.('data-xxav-header-24h-host', 'true');
+    }
+    if (!el) {
+      el = document.createElement('span');
+      el.className = 'xxav-hdr-24h';
+      el.dataset.xxavHeader24h = 'true';
+      el.setAttribute('data-xxav-header-24h', 'true');
+      const lbl = document.createElement('span');
+      lbl.className = 'xxav-hdr-24h-lbl';
+      lbl.textContent = '24h';
+      const val = document.createElement('span');
+      val.className = 'xxav-hdr-24h-val';
+      el.append(lbl, val);
+    }
+    let valEl = el.querySelector?.('.xxav-hdr-24h-val');
+    if (!valEl) {
+      valEl = document.createElement('span');
+      valEl.className = 'xxav-hdr-24h-val';
+      el.append(valEl);
+    }
+    if (valEl.textContent !== badge.text) valEl.textContent = badge.text;
+    el.dataset.pctDown = String(Boolean(badge.down));
+    el.setAttribute('data-pct-down', String(Boolean(badge.down)));
+    if (badge.flat) {
+      el.dataset.pctFlat = 'true';
+      el.setAttribute('data-pct-flat', 'true');
+    } else {
+      if (el.dataset) delete el.dataset.pctFlat;
+      el.removeAttribute?.('data-pct-flat');
+    }
+    el.title = `24h: ${badge.text}`;
+    if (el.parentElement !== bar || el !== bar.lastElementChild) {
+      bar.append(el);
+    }
+    return el;
+  }
+
   globalThis.xxAveHelpers = {
     classifyActivityRow,
     isAveDarkPage,
-    parseRgbColor
+    parseRgbColor,
+    syncHeaderToken24h
   };
 
   const isTop = typeof window === 'undefined' || typeof top === 'undefined' || top === window;
@@ -167,7 +741,7 @@
   const XX_UI_FONT = '"XXYY Inter","Segoe UI Variable Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif';
 
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.1';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.2';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };
@@ -193,6 +767,8 @@
         chartDensity: '自动宽距',
         sidebarCollapsed: '收起边栏',
         sidebarNewTab: '新标签打开',
+        trackToken24h: '追踪 24h 涨跌',
+        headerToken24h: '代币栏 24h 涨跌',
         quickNav: '快捷导航'
       },
       navTitle: '顶栏快捷导航',
@@ -239,6 +815,8 @@
         chartDensity: 'Auto spacing',
         sidebarCollapsed: 'Collapsed',
         sidebarNewTab: 'New tab',
+        trackToken24h: 'Track 24h %',
+        headerToken24h: 'Header 24h %',
         quickNav: 'Quick nav'
       },
       navTitle: 'Top quick nav',
@@ -271,7 +849,7 @@
     mode: 'xxyy',
     language: 'zh',
     parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, quickNav: false, navItems: ['recent', 'hold', 'fav', 'hot', 'track', 'social'] }) },
+    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, sidebarCollapsed: false, sidebarNewTab: false, trackToken24h: true, headerToken24h: true, quickNav: false, navItems: ['recent', 'hold', 'fav', 'hot', 'track', 'social'] }) },
     allowed: true
   };
   let ready = false;
@@ -398,6 +976,25 @@
     if (typeof p.opt === 'function') return p.opt('tokenPriceTop', val);
     if (typeof p.setOpt === 'function') return p.setOpt('tokenPriceTop', val);
   }
+  function commitTrackToken24h(rawVal) {
+    const val = rawVal !== false;
+    const p = globalThis.xxAvePrefs;
+    state.opts = { ...(state.opts || {}), trackToken24h: val };
+    if (!p) return;
+    if (typeof p.setTrackToken24h === 'function') return p.setTrackToken24h(val);
+    if (typeof p.opt === 'function') return p.opt('trackToken24h', val);
+    if (typeof p.setOpt === 'function') return p.setOpt('trackToken24h', val);
+  }
+  function commitHeaderToken24h(rawVal) {
+    const val = rawVal !== false;
+    const p = globalThis.xxAvePrefs;
+    state.opts = { ...(state.opts || {}), headerToken24h: val };
+    if (typeof syncHeaderToken24h === 'function') syncHeaderToken24h();
+    if (!p) return;
+    if (typeof p.setHeaderToken24h === 'function') return p.setHeaderToken24h(val);
+    if (typeof p.opt === 'function') return p.opt('headerToken24h', val);
+    if (typeof p.setOpt === 'function') return p.setOpt('headerToken24h', val);
+  }
   function cleanColBg(raw) {
     if (typeof raw !== 'string') return '';
     const v = raw.trim();
@@ -509,7 +1106,7 @@
     if (typeof p.setCols === 'function') return p.setCols(nextCols);
   }
 
-  const OWN_MUT_SEL = '[data-xxav-sb-dock],[data-xxav-sb],[data-xxav-sb-frame],[data-xxav-frame],[data-xxyy-ave-trigger],[data-xxyy-ave-ui],[data-xxyy-ave-popover-host],[data-xxyy-ave-chart-bar],[data-xxav-spa-temp],[data-xxav-footer-switch],[data-xxav-quicknav],[data-xxav-quicknav-pop]';
+  const OWN_MUT_SEL = '[data-xxav-sb-dock],[data-xxav-sb],[data-xxav-sb-frame],[data-xxav-frame],[data-xxyy-ave-trigger],[data-xxyy-ave-ui],[data-xxyy-ave-popover-host],[data-xxyy-ave-chart-bar],[data-xxav-spa-temp],[data-xxav-footer-switch],[data-xxav-quicknav],[data-xxav-quicknav-pop],[data-xxav-header-24h]';
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
   const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
 
@@ -1395,7 +1992,21 @@
       else if (action === 'lang') callPrefs('lang', state.language === 'zh' ? 'en' : 'zh');
       else if (action === 'mode') callPrefs('mode', val);
       else if (action === 'part') callPrefs('part', part, val);
-      else if (action === 'opt') callPrefs('opt', opt, !state.opts[opt]);
+      else if (action === 'opt') {
+        if (e?.isTrusted === false) return;
+        if (opt === 'trackToken24h') {
+          const next = state.opts?.trackToken24h === false;
+          commitTrackToken24h(next);
+          syncPopoverMetricOrderControlsInPlace(state.parts.sidebar === 'xxyy');
+        } else if (opt === 'headerToken24h') {
+          const next = state.opts?.headerToken24h === false;
+          commitHeaderToken24h(next);
+          syncPopoverMetricOrderControlsInPlace(state.parts.sidebar === 'xxyy');
+        } else {
+          const curVal = opt === 'chartDensity' ? state.opts[opt] !== false : Boolean(state.opts[opt]);
+          callPrefs('opt', opt, !curVal);
+        }
+      }
       else if (action === 'navItem') toggleNavItem(btn.dataset.nav);
       else if (action === 'addCol') callPrefs('addCol');
       else if (action === 'colWidthReset') {
@@ -1728,6 +2339,16 @@
       el.disabled = !sidebarOn;
       el.setAttribute?.('aria-pressed', String(priceTop === btnVal));
     }
+    const track24El = popoverBox.querySelector?.('[data-action="opt"][data-opt="trackToken24h"]');
+    if (track24El) {
+      track24El.disabled = !sidebarOn;
+      track24El.setAttribute?.('aria-pressed', String(state.opts?.trackToken24h !== false));
+    }
+    const header24El = popoverBox.querySelector?.('[data-action="opt"][data-opt="headerToken24h"]');
+    if (header24El) {
+      header24El.disabled = state.mode === 'native';
+      header24El.setAttribute?.('aria-pressed', String(state.opts?.headerToken24h !== false));
+    }
   }
 
   function commitPopoverNumberInput(numEl) {
@@ -1838,8 +2459,12 @@
         <button type="button" data-action="part" data-part="${k}" data-val="native" aria-pressed="${cur === 'native'}">Ave</button>
       </div>`;
 
-    const chipHtml = (opt, active = true) =>
-      `<button type="button" class="chip" data-action="opt" data-opt="${opt}" aria-pressed="${Boolean(state.opts[opt])}" ${active ? '' : 'disabled'}>${c.opts[opt]}</button>`;
+    const chipHtml = (opt, active = true) => {
+      const pressed = (opt === 'trackToken24h' || opt === 'headerToken24h' || opt === 'chartDensity')
+        ? state.opts[opt] !== false
+        : Boolean(state.opts[opt]);
+      return `<button type="button" class="chip" data-action="opt" data-opt="${opt}" aria-pressed="${pressed}" ${active ? '' : 'disabled'}>${c.opts[opt]}</button>`;
+    };
 
     const nextHtml = `
       <div class="head">
@@ -1873,6 +2498,8 @@
           <div class="chips">
             ${chipHtml('sidebarCollapsed', sidebarOn)}
             ${chipHtml('sidebarNewTab', sidebarOn)}
+            ${chipHtml('trackToken24h', sidebarOn)}
+            ${chipHtml('headerToken24h', state.mode !== 'native')}
             <button type="button" class="chip" data-action="addCol" ${sidebarOn && colCount < 3 ? '' : 'disabled'}>${c.addCol} (${colCount}/3)</button>
           </div>
           ${colWidthsHtml}
@@ -1987,6 +2614,7 @@
     ensureFooter();
     ensureQuickNav();
     ensureChartBar();
+    syncHeaderToken24h();
     if (popoverOpen && renderPopover()) {
       positionPopover(lastAnchor);
     }
@@ -2076,6 +2704,32 @@
     }
   }).observe(root, { subtree: true, childList: true });
   root.addEventListener?.('xxav:spa-nav', () => { if (!isHidden()) scheduleScan(16, true); });
+  window.addEventListener?.('xxav:tok-metrics-updated', () => { if (ready && !isHidden()) syncHeaderToken24h(); });
+  window.addEventListener?.('storage', ev => {
+    if (!ev || !ev.key || ev.key === 'xxyy_ave_tok_metrics_v1') {
+      if (ready && !isHidden()) syncHeaderToken24h();
+    }
+  });
+  window.addEventListener?.('message', ev => {
+    try {
+      const expectedOrigin = typeof location !== 'undefined' ? location.origin : '';
+      if (!expectedOrigin || expectedOrigin === 'null' || ev?.origin !== expectedOrigin) return;
+      const d = ev?.data;
+      if (!d || typeof d !== 'object' || d.__xxavTap !== 1 || d.v !== 1 || d.status !== 200 || !d.body) return;
+      const p = String(d.path || '');
+      if (
+        d.transport !== 'ws' && d.transport !== 'sse'
+        && !p.startsWith('/v2api/token_info/')
+        && !p.startsWith('/v2api/token/v1/')
+        && !p.startsWith('/v1api/v4/tokens/')
+        && !p.startsWith('/v2api/uniform_monitor/v1/tokens/')
+      ) return;
+      const tok = parseAveTokenDetailRoute(location?.pathname || '', location?.search || '');
+      if (ingestAveHeaderTapPayload(d.body, tok?.chain || '', tok?.address || '') && tok && ready && !isHidden()) {
+        syncHeaderToken24h();
+      }
+    } catch {}
+  });
 
   document.addEventListener?.('pointerdown', e => {
     const path = e.composedPath?.() || [];
@@ -2159,7 +2813,7 @@
     state.mode = m;
     state.language = l;
     state.parts = choices;
-    state.opts = options || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxAvePrefs?.defaults || {}) };
+    state.opts = options || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxAvePrefs?.defaults || {}) };
     ready = true;
     apply();
   });

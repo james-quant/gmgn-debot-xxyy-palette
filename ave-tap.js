@@ -16,7 +16,8 @@
     'https://ft367.com'
   ]);
   const WHITELIST_PREFIXES = [
-    '/v2api/token/v1/hot',
+    '/v2api/token/v1/',
+    '/v2api/token_info/',
     '/v1api/v4/tokens/treasure/list',
     '/v2api/fav_users/v1/user/historyMonitorv2',
     '/v2api/signals/v2/timeline',

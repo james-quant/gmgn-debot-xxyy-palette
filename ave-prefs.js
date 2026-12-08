@@ -10,7 +10,9 @@ globalThis.xxAvePrefs = (() => {
     quickNav: false,
     sidebarCollapsed: false,
     sidebarNewTab: false,
-    tokenPriceTop: false
+    tokenPriceTop: false,
+    trackToken24h: true,
+    headerToken24h: true
   };
   const optKeys = Object.keys(defaults);
   const storageKeyFor = k => (k === 'language' ? 'language' : 'ave_' + k);
@@ -1012,6 +1014,14 @@ globalThis.xxAvePrefs = (() => {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
 
+  function setTrackToken24h(enabled) {
+    return setOpt('trackToken24h', Boolean(enabled));
+  }
+
+  function setHeaderToken24h(enabled) {
+    return setOpt('headerToken24h', Boolean(enabled));
+  }
+
   function setFavOrder(nextOrder) {
     const next = cleanFavOrder(nextOrder);
     latestFavOrderSnapshot = next;
@@ -1090,6 +1100,8 @@ globalThis.xxAvePrefs = (() => {
     setViewZoomScope,
     setViewZoomScopes,
     setTokenPriceTop,
+    setTrackToken24h,
+    setHeaderToken24h,
     setFavOrder,
     part: setPart,
     setPart,

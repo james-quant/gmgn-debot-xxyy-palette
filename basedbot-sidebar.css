@@ -931,6 +931,40 @@ aside[data-xxbb-sb] {
     color: #FFFFFF;
   }
 
+  aside[data-xxbb-sb] .xxbb-sb-cfg-24h {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-24h-btn {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 6px;
+    padding: 3px 6px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--xxbb-muted);
+    font: 600 10.5px/15px var(--xxbb-font);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-24h-btn:hover {
+    color: var(--xxbb-ink);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-cfg-24h-btn[aria-pressed="true"] {
+    border-color: rgba(86, 138, 250, 0.45);
+    background: rgba(86, 138, 250, 0.14);
+    color: #DCE6FF;
+  }
+
   aside[data-xxbb-sb] .xxbb-sb-cfg-font-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(114px, 1fr));
@@ -2298,6 +2332,41 @@ aside[data-xxbb-sb] {
     white-space: normal;
     overflow-wrap: anywhere;
     word-break: break-word;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-tr-trade:has([data-track-24h="true"]) .xxbb-sb-tok-pill {
+    max-width: calc(100% - 62px);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-tr-24h,
+  aside[data-xxbb-sb] [data-track-24h="true"] {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-family: var(--xxbb-mono);
+    font-size: calc(var(--xxbb-fs-mc, 11px) * var(--xxbb-fs-scale, 1) * 0.92);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+    color: var(--xxbb-muted);
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-tr-24h[data-dir="up"] {
+    color: var(--xxbb-up);
+    background: rgba(37, 173, 117, 0.12);
+    border-color: rgba(37, 173, 117, 0.28);
+  }
+
+  aside[data-xxbb-sb] .xxbb-sb-tr-24h[data-dir="down"] {
+    color: var(--xxbb-down);
+    background: rgba(240, 97, 109, 0.12);
+    border-color: rgba(240, 97, 109, 0.28);
   }
 
   aside[data-xxbb-sb] .xxbb-sb-tr-foot {

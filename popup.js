@@ -13,25 +13,25 @@
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', wallet: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxPrefs.defaults }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxPrefs.defaults }
     },
     debot: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxDebotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxDebotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     },
     basedbot: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     },
     ave: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxAvePrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxAvePrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     }
   };
 
@@ -44,7 +44,7 @@
         surface: ['forceDark'],
         chart: ['chartMarks', 'chartDensity', 'chartWatermark'],
         wallet: ['walletCompact'],
-        sidebar: ['sidebarCollapsed', 'sidebarNewTab']
+        sidebar: ['sidebarCollapsed', 'sidebarNewTab', 'trackToken24h', 'headerToken24h']
       },
       copy: {
         zh: {
@@ -58,7 +58,9 @@
             chartWatermark: '去水印',
             walletCompact: '精简头部',
             sidebarCollapsed: '收起边栏',
-            sidebarNewTab: '新标签打开'
+            sidebarNewTab: '新标签打开',
+            trackToken24h: '追踪 24h 涨跌',
+            headerToken24h: '代币栏 24h 涨跌'
           },
           detailMixed: '已按板块分别设置。',
           detailNative: '当前使用 GMGN 原生界面。',
@@ -76,7 +78,9 @@
             chartWatermark: 'No watermark',
             walletCompact: 'Compact header',
             sidebarCollapsed: 'Collapsed',
-            sidebarNewTab: 'New tab'
+            sidebarNewTab: 'New tab',
+            trackToken24h: 'Track 24h %',
+            headerToken24h: 'Header 24h %'
           },
           detailMixed: 'Custom appearance by panel.',
           detailNative: 'GMGN’s native interface is active.',
@@ -92,7 +96,7 @@
       partChips: {
         surface: ['forceDark'],
         chart: ['chartDensity'],
-        sidebar: ['sidebarCollapsed', 'sidebarNewTab']
+        sidebar: ['sidebarCollapsed', 'sidebarNewTab', 'trackToken24h', 'headerToken24h']
       },
       copy: {
         zh: {
@@ -104,7 +108,9 @@
             chartDensity: '自动宽距',
             quickNav: '快捷导航',
             sidebarCollapsed: '收起边栏',
-            sidebarNewTab: '新标签打开'
+            sidebarNewTab: '新标签打开',
+            trackToken24h: '追踪 24h 涨跌',
+            headerToken24h: '代币栏 24h 涨跌'
           },
           navTitle: '快捷导航栏',
           navItems: { recent: '最近', hold: '持有', fav: '自选', hot: '热门', track: '追踪', social: '社媒', ai: 'AI' },
@@ -122,7 +128,9 @@
             chartDensity: 'Auto spacing',
             quickNav: 'Quick nav',
             sidebarCollapsed: 'Collapsed',
-            sidebarNewTab: 'New tab'
+            sidebarNewTab: 'New tab',
+            trackToken24h: 'Track 24h %',
+            headerToken24h: 'Header 24h %'
           },
           navTitle: 'Quick navigation',
           navItems: { recent: 'Recent', hold: 'Hold', fav: 'Watch', hot: 'Hot', track: 'Track', social: 'Social', ai: 'AI' },
@@ -140,7 +148,7 @@
       partChips: {
         surface: ['forceDark'],
         chart: ['chartDensity'],
-        sidebar: ['sidebarCollapsed', 'sidebarNewTab']
+        sidebar: ['sidebarCollapsed', 'sidebarNewTab', 'trackToken24h', 'headerToken24h']
       },
       copy: {
         zh: {
@@ -152,7 +160,9 @@
             chartDensity: '自动宽距',
             quickNav: '快捷导航',
             sidebarCollapsed: '收起边栏',
-            sidebarNewTab: '新标签打开'
+            sidebarNewTab: '新标签打开',
+            trackToken24h: '追踪 24h 涨跌',
+            headerToken24h: '代币栏 24h 涨跌'
           },
           navTitle: '快捷导航栏',
           navItems: { recent: '最近', hold: '持有', fav: '自选', hot: '热门', track: '追踪', social: '社媒' },
@@ -170,7 +180,9 @@
             chartDensity: 'Auto spacing',
             quickNav: 'Quick nav',
             sidebarCollapsed: 'Collapsed',
-            sidebarNewTab: 'New tab'
+            sidebarNewTab: 'New tab',
+            trackToken24h: 'Track 24h %',
+            headerToken24h: 'Header 24h %'
           },
           navTitle: 'Quick navigation',
           navItems: { recent: 'Recent', hold: 'Hold', fav: 'Watch', hot: 'Hot', track: 'Track', social: 'Social' },
@@ -188,7 +200,7 @@
       partChips: {
         surface: ['forceDark'],
         chart: ['chartDensity'],
-        sidebar: ['sidebarCollapsed', 'sidebarNewTab']
+        sidebar: ['sidebarCollapsed', 'sidebarNewTab', 'trackToken24h', 'headerToken24h']
       },
       copy: {
         zh: {
@@ -200,7 +212,9 @@
             chartDensity: '自动宽距',
             quickNav: '快捷导航',
             sidebarCollapsed: '收起边栏',
-            sidebarNewTab: '新标签打开'
+            sidebarNewTab: '新标签打开',
+            trackToken24h: '追踪 24h 涨跌',
+            headerToken24h: '代币栏 24h 涨跌'
           },
           navTitle: '快捷导航栏',
           navItems: { recent: '最近', hold: '持有', fav: '自选', hot: '热门', track: '追踪', social: '社媒', ai: 'AI' },
@@ -218,7 +232,9 @@
             chartDensity: 'Auto spacing',
             quickNav: 'Quick nav',
             sidebarCollapsed: 'Collapsed',
-            sidebarNewTab: 'New tab'
+            sidebarNewTab: 'New tab',
+            trackToken24h: 'Track 24h %',
+            headerToken24h: 'Header 24h %'
           },
           navTitle: 'Quick navigation',
           navItems: { recent: 'Recent', hold: 'Hold', fav: 'Watch', hot: 'Hot', track: 'Track', social: 'Social', ai: 'AI' },
@@ -617,7 +633,12 @@
           cb.className = 'chip';
           cb.dataset.opt = optKey;
           cb.setAttribute('aria-pressed', 'false');
-          cb.onclick = () => prefs.opt(optKey, !states[site].opts[optKey]);
+          cb.onclick = () => {
+            const nextVal = !states[site].opts[optKey];
+            states[site].opts = { ...(states[site].opts || {}), [optKey]: nextVal };
+            cb.setAttribute('aria-pressed', String(nextVal));
+            return prefs.opt(optKey, nextVal);
+          };
           chips.append(cb);
           chipBtns[optKey] = { btn: cb, parentPart: key };
         }
@@ -858,7 +879,9 @@
 
     for (const [optKey, { btn, parentPart }] of Object.entries(chipBtns)) {
       btn.textContent = c.opts[optKey];
-      btn.disabled = st.parts[parentPart] !== 'xxyy';
+      btn.disabled = optKey === 'headerToken24h'
+        ? (st.mode === cfg.nativeKey)
+        : (st.parts[parentPart] !== 'xxyy');
       btn.setAttribute('aria-pressed', String(Boolean(st.opts[optKey])));
     }
 
@@ -1356,7 +1379,7 @@
     if (tab) tab.onclick = () => selectSite(s);
   }
 
-  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.5.1');
+  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.5.2');
   $('language').onclick = () => SITE_CONFIG[activeSite].prefs()?.lang(lang === 'zh' ? 'en' : 'zh');
   $('reset').onclick = () => SITE_CONFIG[activeSite].prefs()?.reset();
   $('xxyy').onclick = () => SITE_CONFIG[activeSite].prefs()?.mode('xxyy');
@@ -1381,14 +1404,14 @@
 
   xxPrefs.watch((mode, language, parts, opts) => {
     lang = language;
-    states.gmgn = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxPrefs.defaults } };
+    states.gmgn = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxPrefs.defaults } };
     render();
   });
 
   if (globalThis.xxDebotPrefs) {
     globalThis.xxDebotPrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.debot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxDebotPrefs.defaults } };
+      states.debot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxDebotPrefs.defaults } };
       render();
     });
   }
@@ -1396,7 +1419,7 @@
   if (globalThis.xxBasedbotPrefs) {
     globalThis.xxBasedbotPrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.basedbot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxBasedbotPrefs.defaults } };
+      states.basedbot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxBasedbotPrefs.defaults } };
       render();
     });
   }
@@ -1404,7 +1427,7 @@
   if (globalThis.xxAvePrefs) {
     globalThis.xxAvePrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.ave = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...xxAvePrefs.defaults } };
+      states.ave = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxAvePrefs.defaults } };
       render();
     });
   }

@@ -2,7 +2,7 @@
 (() => {
   if (globalThis.xxUiSync) return;
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.1';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.2';
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
   const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
   const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
@@ -33,7 +33,9 @@
         chartWatermark: '去水印',
         walletCompact: '精简头部',
         sidebarCollapsed: '收起边栏',
-        sidebarNewTab: '新标签打开'
+        sidebarNewTab: '新标签打开',
+        trackToken24h: '追踪 24h 涨跌',
+        headerToken24h: '代币栏 24h 涨跌'
       },
       forceBtn: '强制启用',
       addCol: '+ 新增分栏',
@@ -72,7 +74,9 @@
         chartWatermark: 'No watermark',
         walletCompact: 'Compact header',
         sidebarCollapsed: 'Collapsed',
-        sidebarNewTab: 'New tab'
+        sidebarNewTab: 'New tab',
+        trackToken24h: 'Track 24h %',
+        headerToken24h: 'Header 24h %'
       },
       forceBtn: 'Force enable',
       addCol: '+ Add column',
@@ -94,7 +98,7 @@
     mode: 'xxyy',
     language: 'zh',
     parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', wallet: 'xxyy', sidebar: 'xxyy' },
-    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...globalThis.xxPrefs?.defaults },
+    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...globalThis.xxPrefs?.defaults },
     allowed: true
   };
 
@@ -105,7 +109,7 @@
   let chartWatchMut = null, chartPollTimer = 0;
   let riskWatchMut = null, riskSyncTimer = 0;
 
-  const OWN_MUT_SEL = '[data-xx-risk-badge],[data-xxyy-trigger],[data-xxyy-switch],[data-xxyy-popover-host],[data-xxyy-chart-bar],[data-xxsb-dock],[data-xxsb],[data-xxsb-frame],[data-xx-part],[data-xxw-view],[data-xxw-tools]';
+  const OWN_MUT_SEL = '[data-xx-risk-badge],[data-xx-header-24h],[data-xxyy-trigger],[data-xxyy-switch],[data-xxyy-popover-host],[data-xxyy-chart-bar],[data-xxsb-dock],[data-xxsb],[data-xxsb-frame],[data-xx-part],[data-xxw-view],[data-xxw-tools]';
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
   const setAttr = (el, k, v) => { if (el && el.getAttribute?.(k) !== String(v)) el.setAttribute(k, String(v)); };
   const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
@@ -465,7 +469,13 @@
       });
 
       badge.append(iconEl, textEl, closeEl);
-      host.append(badge);
+      const hdr24 = host.querySelector?.('[data-xx-header-24h="true"]') || null;
+      if (hdr24 && hdr24.parentElement === host) {
+        host.insertBefore(badge, hdr24);
+        if (hdr24.getAttribute?.('data-has-risk') !== 'true') hdr24.setAttribute('data-has-risk', 'true');
+      } else {
+        host.append(badge);
+      }
     }
 
     const textEl = badge.querySelector?.('[data-xx-risk-text]');
@@ -493,6 +503,377 @@
   function ensureRiskBanner() {
     const active = Boolean(state.allowed && state.mode !== 'gmgn');
     const res = syncRiskBanner(document, active);
+    syncInfoBarWatchObserver();
+    return res;
+  }
+
+  function parseTokenDetailRoute(pathnameRaw) {
+    const pathname = String(pathnameRaw || (typeof location !== 'undefined' ? location.pathname : '') || '');
+    const m = pathname.match(/^\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#_]+_)?([A-Za-z0-9]{2,64})/i);
+    if (!m || /^(?:follow|monitor|watchlists|login|settings|trend)$/i.test(m[1])) return null;
+    const chain = m[1].toLowerCase();
+    const addr = m[2];
+    const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+    return { chain, addr, normAddr, key: chain + ':' + normAddr };
+  }
+
+  function parseUiFiniteNum(v) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return NaN;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+    const s = String(v).replace(/,/g, '').trim();
+    if (!s) return NaN;
+    const n = Number(s.endsWith('%') ? s.slice(0, -1).trim() : s);
+    return Number.isFinite(n) ? n : NaN;
+  }
+
+  function extractUi24hPctNum(obj) {
+    if (typeof obj === 'number') return Number.isFinite(obj) ? obj : NaN;
+    if (!obj || typeof obj !== 'object') return NaN;
+    const sources = [obj];
+    for (const sub of ['token', 'base_token', 'baseToken', 'tokenInfo', 'token_info', 'stats', 'metrics', 'price', 'pool', 'market', 'market_info']) {
+      if (obj[sub] && typeof obj[sub] === 'object' && !Array.isArray(obj[sub])) sources.push(obj[sub]);
+    }
+    for (const s of sources) {
+      for (const cand of [
+        s.num, s.pct24hNum, s['24h'], s.price_change_percent24h, s.price_change_24h_percent,
+        s.price_change_percent_24h, s.priceChangePercent24h, s.price_change_24h, s.priceChange24h,
+        s.price_change_percent, s.change24h, s.change_24h, s.pct_24h, s.price_24h_change,
+        s.pct24h, s.pct, s.text, s.pctNums?.['24h'], s.pcts?.['24h'], s.metrics?.['24h']
+      ]) {
+        const n = parseUiFiniteNum(cand);
+        if (Number.isFinite(n)) return n;
+      }
+      const rawCurP = (s.price && typeof s.price === 'object') ? (s.price.price ?? s.price.usd_price ?? s.price.price_usd) : (s.price ?? s.usd_price ?? s.price_usd);
+      const curP = parseUiFiniteNum(rawCurP);
+      const p24 = parseUiFiniteNum(s.price_24h ?? s.price24h);
+      if (Number.isFinite(curP) && curP > 0 && Number.isFinite(p24) && p24 > 0) {
+        const delta = ((curP - p24) / p24) * 100;
+        if (Number.isFinite(delta)) return delta;
+      }
+    }
+    return NaN;
+  }
+
+  function formatUi24hPct(num) {
+    if (!Number.isFinite(num)) return null;
+    const rounded = Math.round(num * 100) / 100;
+    if (Math.abs(rounded) < 0.005) {
+      return { num: 0, text: '0.00%', tone: 'flat' };
+    }
+    return {
+      num: rounded,
+      text: (rounded > 0 ? '+' : '-') + Math.abs(rounded).toFixed(2) + '%',
+      tone: rounded > 0 ? 'up' : 'down'
+    };
+  }
+
+  function lookupStorageMetrics24h(store, route) {
+    if (!store || typeof store.getItem !== 'function') return NaN;
+    try {
+      const raw = store.getItem('xxsb_tok_metrics_v1');
+      if (!raw) return NaN;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return NaN;
+      const direct = parsed[route.key] || parsed['*:' + route.normAddr];
+      if (direct !== undefined) {
+        const n = extractUi24hPctNum(direct);
+        if (Number.isFinite(n)) return n;
+      }
+      const suffix = ':' + route.normAddr;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k === route.normAddr || k.endsWith(suffix)) {
+          const n = extractUi24hPctNum(v);
+          if (Number.isFinite(n)) return n;
+        }
+      }
+    } catch {}
+    return NaN;
+  }
+
+  const headerTap24hMap = new Map();
+  const header24hFetchCooldown = new Map();
+  const header24hFetchInFlight = new Set();
+
+  function rememberHeaderTap24h(chain, addr, pctNum, persistSession = true) {
+    const cleanAddr = String(addr || '').trim();
+    if (!cleanAddr || !Number.isFinite(pctNum)) return false;
+    const normAddr = /^0x/i.test(cleanAddr) ? cleanAddr.toLowerCase() : cleanAddr;
+    const normCh = String(chain || '').trim().toLowerCase();
+    const key = (normCh && normCh !== 'all') ? (normCh + ':' + normAddr) : ('*:' + normAddr);
+    const val = Math.round(pctNum * 10000) / 10000;
+    const prev = headerTap24hMap.get(key);
+    headerTap24hMap.set(key, val);
+    headerTap24hMap.set('*:' + normAddr, val);
+    if (headerTap24hMap.size > 320) {
+      const oldest = headerTap24hMap.keys().next().value;
+      if (oldest) headerTap24hMap.delete(oldest);
+    }
+    if (persistSession && typeof sessionStorage !== 'undefined' && typeof sessionStorage.setItem === 'function') {
+      try {
+        let map = JSON.parse(sessionStorage.getItem('xxsb_tok_metrics_v1') || '{}');
+        if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
+        const prevRec = (map[key] && typeof map[key] === 'object') ? map[key] : {};
+        if (prevRec['24h'] !== val) {
+          map[key] = { ...prevRec, '24h': val };
+          const entries = Object.entries(map);
+          if (entries.length > 260) map = Object.fromEntries(entries.slice(-260));
+          sessionStorage.setItem('xxsb_tok_metrics_v1', JSON.stringify(map));
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            try { window.dispatchEvent(new CustomEvent('xxsb:tok-metrics-updated', { detail: { keys: [key], ts: Date.now() } })); } catch {}
+          }
+        }
+      } catch {}
+    }
+    return prev !== val;
+  }
+
+  function ingestGmgnTapPayload(body, chainHint = '', targetAddr = '') {
+    if (!body || typeof body !== 'object') return false;
+    const normTarget = targetAddr ? (/^0x/i.test(targetAddr) ? targetAddr.toLowerCase() : targetAddr) : '';
+    let matched = false;
+    const seen = new Set();
+    const stack = [body];
+    let steps = 0;
+    while (stack.length && steps++ < 500) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (let i = node.length - 1; i >= 0 && i >= node.length - 120; i--) stack.push(node[i]);
+        continue;
+      }
+      const rawAddr = String(
+        node.address || node.token_address || node.base_address || node.addr || node.mint
+        || node.token?.address || node.base_token?.address || ''
+      ).trim();
+      const addr = rawAddr || ((node === body || node === body.data) && targetAddr ? targetAddr : '');
+      if (addr) {
+        const normA = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+        const pct = extractUi24hPctNum(node);
+        if (Number.isFinite(pct)) {
+          const ch = String(node.chain || node.token?.chain || node.base_token?.chain || chainHint || '').trim().toLowerCase();
+          rememberHeaderTap24h(ch, addr, pct, !normTarget || normA === normTarget);
+          if (!normTarget || normA === normTarget) matched = true;
+        }
+      }
+      for (const k of ['data', 'token', 'base_token', 'rank', 'tokens', 'list', 'items', 'rows', 'cards', 'trades', 'result']) {
+        if (node[k] && typeof node[k] === 'object') stack.push(node[k]);
+      }
+    }
+    return matched;
+  }
+
+  function buildGmgnCommonQueryParams() {
+    try {
+      const entries = typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
+        ? performance.getEntriesByType('resource')
+        : [];
+      for (let i = (entries?.length || 0) - 1; i >= 0; i--) {
+        const name = String(entries[i]?.name || '');
+        if (!name.includes('gmgn.ai/') || !name.includes('device_id=')) continue;
+        const u = new URL(name);
+        const sp = new URLSearchParams();
+        for (const k of ['device_id', 'fp_did', 'client_id', 'from_app', 'app_ver', 'tz_name', 'tz_offset', 'app_lang', 'os']) {
+          const v = u.searchParams.get(k);
+          if (v) sp.set(k, v);
+        }
+        const qs = sp.toString();
+        if (qs) return qs;
+      }
+    } catch {}
+    return '';
+  }
+
+  function scheduleHeaderToken24hFetch(route) {
+    if (!route || typeof fetch !== 'function' || isHidden()) return;
+    if (header24hFetchInFlight.has(route.key)) return;
+    const now = Date.now();
+    if (now - (header24hFetchCooldown.get(route.key) || 0) < 15000) return;
+    header24hFetchCooldown.set(route.key, now);
+    header24hFetchInFlight.add(route.key);
+
+    const commonQs = buildGmgnCommonQueryParams();
+    const qsSuffix = commonQs ? ('?' + commonQs) : '';
+    const chEnc = encodeURIComponent(route.chain);
+    const addrEnc = encodeURIComponent(route.addr);
+
+    const tryGetJson = async url => {
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Accept: 'application/json' }
+        });
+        if (!res || !res.ok) return false;
+        const json = await res.json();
+        if (!json || typeof json !== 'object') return false;
+        if ('code' in json && Number(json.code) !== 0) return false;
+        return ingestGmgnTapPayload(json, route.chain, route.addr);
+      } catch {
+        return false;
+      }
+    };
+
+    Promise.resolve().then(async () => {
+      try {
+        let hit = await tryGetJson(`/api/v1/token_stat/${chEnc}/${addrEnc}${qsSuffix}`);
+        if (!hit) {
+          hit = await tryGetJson(`/defi/quotation/v1/tokens/${chEnc}/${addrEnc}${qsSuffix}`);
+        }
+        if (!hit) {
+          try {
+            const res = await fetch(`/api/v1/mutil_window_token_info${qsSuffix}`, {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ chain: route.chain, addresses: [route.addr] })
+            });
+            if (res && res.ok) {
+              const json = await res.json();
+              if (json && typeof json === 'object' && (!('code' in json) || Number(json.code) === 0)) {
+                hit = ingestGmgnTapPayload(json, route.chain, route.addr);
+              }
+            }
+          } catch {}
+        }
+        if (hit && !isHidden()) ensureHeaderToken24h();
+      } finally {
+        header24hFetchInFlight.delete(route.key);
+      }
+    });
+  }
+
+  function resolveHeaderToken24h(doc, route) {
+    if (!route) return null;
+    try {
+      const helperRes = globalThis.xxSidebarHelpers?.getToken24hPct?.(route.chain, route.addr);
+      const hn = extractUi24hPctNum(helperRes);
+      if (Number.isFinite(hn)) return formatUi24hPct(hn);
+    } catch {}
+
+    const tapHit = headerTap24hMap.get(route.key) ?? headerTap24hMap.get('*:' + route.normAddr);
+    if (Number.isFinite(tapHit)) return formatUi24hPct(tapHit);
+
+    const winView = doc?.defaultView || (typeof window !== 'undefined' ? window : null);
+    for (const store of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      winView?.localStorage,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+      winView?.sessionStorage
+    ]) {
+      const sn = lookupStorageMetrics24h(store, route);
+      if (Number.isFinite(sn)) return formatUi24hPct(sn);
+    }
+
+    if (doc?.querySelectorAll) {
+      for (const el of doc.querySelectorAll('[data-xx-metrics]') || []) {
+        if (el.closest?.('[data-xxsb-dock]')) continue;
+        const link = el.matches?.('a[href*="/token/"]') ? el : el.querySelector?.('a[href*="/token/"]');
+        if (link) {
+          const r = parseTokenDetailRoute(link.getAttribute?.('href') || '');
+          if (r && r.normAddr !== route.normAddr) continue;
+        }
+        const raw = el.getAttribute?.('data-xx-metrics') || el.dataset?.xxMetrics || '';
+        if (!raw) continue;
+        try {
+          const dn = extractUi24hPctNum(JSON.parse(raw));
+          if (Number.isFinite(dn)) return formatUi24hPct(dn);
+        } catch {}
+      }
+    }
+    return null;
+  }
+
+  let lastHeaderMetricsSyncReqAt = 0;
+
+  function syncHeaderToken24h(doc = document, activeOpt) {
+    if (!doc?.querySelectorAll) return { mounted: false, reason: 'no-dom' };
+    const cleanup = (keepHost = null, keepEl = null) => {
+      for (const el of doc.querySelectorAll('[data-xx-24h-host]') || []) {
+        if (el !== keepHost) el.removeAttribute('data-xx-24h-host');
+      }
+      for (const el of doc.querySelectorAll('[data-xx-header-24h]') || []) {
+        if (el !== keepEl) el.remove();
+      }
+    };
+
+    const enabled = activeOpt !== undefined
+      ? Boolean(activeOpt)
+      : Boolean(state.allowed && state.mode !== 'gmgn' && state.opts?.headerToken24h !== false);
+    if (!enabled) {
+      cleanup();
+      return { mounted: false, reason: 'disabled' };
+    }
+
+    const route = parseTokenDetailRoute(doc?.location?.pathname);
+    if (!route) {
+      cleanup();
+      return { mounted: false, reason: 'off-token' };
+    }
+
+    const isHiddenNative = el => {
+      if (!el) return true;
+      if (el.hidden || el.getAttribute?.('hidden') != null) return true;
+      if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return true;
+      return false;
+    };
+    const hosts = [...(doc.querySelectorAll('[data-sentry-component="BaseInfoBar"]') || [])];
+    const host = hosts.find(el => !isHiddenNative(el)) || hosts[0] || null;
+    if (!host) {
+      cleanup();
+      return { mounted: false, reason: 'no-host' };
+    }
+
+    const fmt = resolveHeaderToken24h(doc, route);
+    if (!fmt) {
+      cleanup();
+      const now = Date.now();
+      if (doc === document && now - lastHeaderMetricsSyncReqAt >= 1800 && root?.dataset) {
+        lastHeaderMetricsSyncReqAt = now;
+        root.dataset.xxyySyncMetrics = String(now);
+      }
+      if (doc === document) scheduleHeaderToken24hFetch(route);
+      return { mounted: false, reason: 'no-metric' };
+    }
+
+    let badge = host.querySelector?.('[data-xx-header-24h="true"]') || null;
+    if (!badge) {
+      badge = doc.createElement('div');
+      badge.setAttribute('data-xx-header-24h', 'true');
+      badge.setAttribute('role', 'status');
+      const lbl = doc.createElement('span');
+      lbl.setAttribute('data-xx-24h-lbl', 'true');
+      lbl.textContent = '24h';
+      const val = doc.createElement('span');
+      val.setAttribute('data-xx-24h-val', 'true');
+      badge.append(lbl, val);
+      host.append(badge);
+    }
+
+    const valEl = badge.querySelector?.('[data-xx-24h-val]') || badge;
+    if (valEl && valEl.textContent !== fmt.text) valEl.textContent = fmt.text;
+    if (badge.getAttribute?.('data-tone') !== fmt.tone) badge.setAttribute('data-tone', fmt.tone);
+    const hasRisk = Boolean(host.querySelector?.('[data-xx-risk-badge]') || host.getAttribute?.('data-xx-risk-host') === 'true');
+    if (badge.getAttribute?.('data-has-risk') !== String(hasRisk)) badge.setAttribute('data-has-risk', String(hasRisk));
+    const aria = (state.language === 'zh' ? '24小时涨跌幅 ' : '24h change ') + fmt.text;
+    if (badge.getAttribute?.('aria-label') !== aria) badge.setAttribute('aria-label', aria);
+    if (badge.getAttribute?.('title') !== aria) badge.setAttribute('title', aria);
+    if (host.getAttribute?.('data-xx-24h-host') !== 'true') host.setAttribute('data-xx-24h-host', 'true');
+    const hostKids = host.children;
+    const hostLast = hostKids ? hostKids[hostKids.length - 1] : host.lastElementChild;
+    if (hostLast !== badge) host.append(badge);
+
+    cleanup(host, badge);
+    return { mounted: true, text: fmt.text, tone: fmt.tone, host, badge };
+  }
+
+  function ensureHeaderToken24h() {
+    const active = Boolean(state.allowed && state.mode !== 'gmgn' && state.opts?.headerToken24h !== false);
+    return syncHeaderToken24h(document, active);
+  }
+
+  function syncInfoBarWatchObserver() {
+    const active = Boolean(state.allowed && state.mode !== 'gmgn');
     if (active && typeof MutationObserver !== 'undefined' && root && !riskWatchMut) {
       riskWatchMut = new MutationObserver(records => {
         if (isHidden() || !state.allowed || state.mode === 'gmgn') return;
@@ -500,10 +881,13 @@
         if (!relevant || riskSyncTimer) return;
         riskSyncTimer = setTimeout(() => {
           riskSyncTimer = 0;
-          if (!isHidden() && state.allowed && state.mode !== 'gmgn') syncRiskBanner(document, true);
+          if (!isHidden() && state.allowed && state.mode !== 'gmgn') {
+            syncRiskBanner(document, true);
+            ensureHeaderToken24h();
+          }
         }, 30);
       });
-      riskWatchMut.observe(root, { childList: true, subtree: true, characterData: true });
+      riskWatchMut.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-xx-metrics'] });
     } else if (!active && riskWatchMut) {
       riskWatchMut.disconnect();
       riskWatchMut = null;
@@ -512,13 +896,13 @@
         riskSyncTimer = 0;
       }
     }
-    return res;
   }
 
   globalThis.xxUiHelpers = {
     findRiskCloseButton,
     extractRiskText,
-    syncRiskBanner
+    syncRiskBanner,
+    syncHeaderToken24h
   };
 
   function statusTone() {
@@ -946,7 +1330,18 @@
       else if (action === 'lang') globalThis.xxPrefs?.lang(state.language === 'zh' ? 'en' : 'zh');
       else if (action === 'mode') globalThis.xxPrefs?.mode(val);
       else if (action === 'part') globalThis.xxPrefs?.part(part, val);
-      else if (action === 'opt') globalThis.xxPrefs?.opt(opt, !state.opts[opt]);
+      else if (action === 'opt') {
+        const nextVal = !state.opts?.[opt];
+        state.opts = { ...(state.opts || {}), [opt]: nextVal };
+        if (opt === 'trackToken24h') globalThis.xxPrefs?.setTrackToken24h ? globalThis.xxPrefs.setTrackToken24h(nextVal) : globalThis.xxPrefs?.opt?.(opt, nextVal);
+        else if (opt === 'headerToken24h') {
+          globalThis.xxPrefs?.setHeaderToken24h ? globalThis.xxPrefs.setHeaderToken24h(nextVal) : globalThis.xxPrefs?.opt?.(opt, nextVal);
+          ensureHeaderToken24h();
+        } else {
+          globalThis.xxPrefs?.opt(opt, nextVal);
+        }
+        renderPopover();
+      }
       else if (action === 'forceDark') globalThis.xxPrefs?.opt('forceDark', true);
       else if (action === 'addCol') globalThis.xxPrefs?.addCol('twitter');
       else if (action === 'colWidthReset') {
@@ -1427,7 +1822,7 @@
         </div>
         <div class="mod">
           <div class="mod-main"><span class="mod-name">${c.parts.sidebar}</span>${segHtml('sidebar', state.parts.sidebar)}</div>
-          <div class="chips">${chipHtml('sidebarCollapsed', sidebarOn)}${chipHtml('sidebarNewTab', sidebarOn)}<button type="button" class="chip" data-action="addCol" ${(!sidebarOn || colCount >= 3) ? 'disabled' : ''}>${c.addCol} (${colCount}/3)</button></div>
+          <div class="chips">${chipHtml('sidebarCollapsed', sidebarOn)}${chipHtml('sidebarNewTab', sidebarOn)}${chipHtml('trackToken24h', sidebarOn)}${chipHtml('headerToken24h', state.allowed && state.mode !== 'gmgn')}<button type="button" class="chip" data-action="addCol" ${(!sidebarOn || colCount >= 3) ? 'disabled' : ''}>${c.addCol} (${colCount}/3)</button></div>
           ${colWidthsHtml}
           ${colBgsHtml}
           ${colFontPresetsHtml}
@@ -1560,6 +1955,7 @@
         if (isHidden()) return;
         ensureChartBar();
         ensureRiskBanner();
+        ensureHeaderToken24h();
       }, 1500);
     }
   }
@@ -1592,6 +1988,45 @@
     chartFrameRef = null;
   });
 
+  window.addEventListener?.('xxsb:tok-metrics-updated', () => {
+    if (!isHidden()) ensureHeaderToken24h();
+  });
+
+  window.addEventListener?.('message', ev => {
+    try {
+      const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
+      if (!expectedOrigin || expectedOrigin === 'null' || !ev || ev.origin !== expectedOrigin) return;
+      const d = ev.data;
+      if (!d || typeof d !== 'object' || d.__xxsbTap !== 1 || d.v !== 1 || d.status !== 200 || !d.body || typeof d.body !== 'object') return;
+      const p = String(d.path || '');
+      if (
+        d.transport !== 'ws' && d.transport !== 'sse'
+        && !p.startsWith('/api/v1/token_stat/')
+        && !p.startsWith('/api/v1/token_info')
+        && !p.startsWith('/api/v1/mutil_window_token_info')
+        && !p.startsWith('/defi/quotation/v1/tokens/')
+        && !p.startsWith('/defi/quotation/v1/rank/')
+        && !p.startsWith('/vas/api/v1/follow_cards/')
+        && !p.startsWith('/api/v1/follow_token/')
+      ) return;
+      const route = parseTokenDetailRoute(location?.pathname);
+      if (ingestGmgnTapPayload(d.body, route?.chain || '', route?.addr || '') && route && !isHidden()) {
+        ensureHeaderToken24h();
+      }
+    } catch {}
+  });
+
+  window.addEventListener?.('popstate', () => {
+    if (!isHidden()) ensureHeaderToken24h();
+  });
+
+  window.addEventListener?.('storage', ev => {
+    const k = ev?.key ?? null;
+    if (k === null || k === 'xxsb_tok_metrics_v1') {
+      if (!isHidden()) ensureHeaderToken24h();
+    }
+  });
+
   window.addEventListener?.('pageshow', () => {
     if (!isHidden()) globalThis.xxUiSync?.();
   });
@@ -1602,6 +2037,8 @@
     ensureFooter();
     ensureChartBar();
     ensureRiskBanner();
+    ensureHeaderToken24h();
+    syncInfoBarWatchObserver();
     if (popoverOpen && renderPopover()) {
       positionPopover(lastAnchor);
     }

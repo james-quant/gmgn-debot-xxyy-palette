@@ -1010,7 +1010,7 @@
     return items.filter(it => !isFavTombstoned(it, fallbackChain));
   }
 
-  const OWN_MUT_SEL = '[data-xxav-sb-dock],[data-xxav-sb-root],[data-xxav-sb],[data-xxav-frame],[data-xxyy-ave-trigger],[data-xxyy-ave-popover-host],[data-xxyy-ave-ui]';
+  const OWN_MUT_SEL = '[data-xxav-sb-dock],[data-xxav-sb-root],[data-xxav-sb],[data-xxav-frame],[data-xxyy-ave-trigger],[data-xxyy-ave-popover-host],[data-xxyy-ave-ui],[data-xxav-header-24h]';
 
   function isOwnMutNode(node) {
     if (!node || node.nodeType !== 1) return false;
@@ -1130,7 +1130,9 @@
   const CACHE_KEY = 'xxyy_ave_sb_cache_v1';
   const WARM_CACHE_KEY = 'xxyy_ave_warm_v1';
   const RECENT_LS_KEY = 'xxyy_ave_recent_v1';
+  const METRICS_LS_KEY = 'xxyy_ave_tok_metrics_v1';
   const WARM_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  const METRICS_CACHE_MAX = 600;
   const memCache = new Map();
   const warmCacheTs = new Map();
   const tokenMetaMap = new Map();
@@ -1143,6 +1145,168 @@
   let recentStorageMemo = null;
   const pendingWsTouchedKeys = new Set();
   let wsRefreshRafId = 0;
+  let metricsPersistTimer = 0;
+  let metricsEmitTimer = 0;
+  const pendingMetricsEmitKeys = new Set();
+
+  function format24hPctBadge(rawVal) {
+    if (rawVal === undefined || rawVal === null) return null;
+    if (typeof rawVal === 'string' && rawVal.trim() === '') return null;
+    const num = parsePctValue(rawVal);
+    if (num === null || !Number.isFinite(num)) return null;
+    const rounded = Math.round(num * 100) / 100;
+    const flat = Math.abs(rounded) < 0.005;
+    const down = !flat && rounded < 0;
+    const text = flat ? '0.00%' : ((down ? '-' : '+') + Math.abs(rounded).toFixed(2) + '%');
+    return { num, text, down, flat };
+  }
+
+  function getToken24hPct(chain, addr) {
+    const rawAddr = String(addr || '').trim();
+    if (!rawAddr) return null;
+    const normAddr = /^0x/i.test(rawAddr) ? rawAddr.toLowerCase() : rawAddr;
+    const normChain = normalizeAveChainKey(chain || '') || '';
+    let meta = null;
+    if (normChain && normChain !== 'all' && normChain !== 'auto') {
+      meta = tokenMetaMap.get(normChain + ':' + normAddr) || null;
+      if (!meta) {
+        const prefix = normChain + ':';
+        for (const [k, v] of tokenMetaMap.entries()) {
+          if (!k.startsWith(prefix)) continue;
+          const tail = k.slice(prefix.length);
+          if (tail.toLowerCase() === normAddr.toLowerCase()) {
+            meta = v;
+            break;
+          }
+        }
+      }
+    } else {
+      for (const [k, v] of tokenMetaMap.entries()) {
+        const idx = k.indexOf(':');
+        const tail = idx >= 0 ? k.slice(idx + 1) : k;
+        if (tail === normAddr || tail.toLowerCase() === normAddr.toLowerCase()) {
+          meta = v;
+          if (v?.pct24h) break;
+        }
+      }
+    }
+    if (!meta) return null;
+    const rawPct = meta.pct24h || '';
+    if (!rawPct) return null;
+    const badge = format24hPctBadge(rawPct);
+    if (!badge) return null;
+    return { ...badge, chain: meta.chain || normChain, address: meta.address || normAddr, pctAt: Number(meta.pctAt || 0) || 0 };
+  }
+
+  function flushTokMetricsUpdated() {
+    metricsEmitTimer = 0;
+    const keys = [...pendingMetricsEmitKeys];
+    pendingMetricsEmitKeys.clear();
+    if (!keys.length || typeof window === 'undefined') return;
+    try {
+      const ev = typeof CustomEvent === 'function'
+        ? new CustomEvent('xxav:tok-metrics-updated', { detail: { keys } })
+        : { type: 'xxav:tok-metrics-updated', detail: { keys } };
+      window.dispatchEvent?.(ev);
+      if (typeof document !== 'undefined' && document.documentElement && document.documentElement !== window) {
+        document.documentElement.dispatchEvent?.(ev);
+      }
+    } catch {}
+  }
+
+  function emitTokMetricsUpdated(keys = [], imm = false) {
+    for (const k of keys || []) {
+      if (k) pendingMetricsEmitKeys.add(String(k));
+    }
+    if (!pendingMetricsEmitKeys.size) return;
+    if (imm || typeof setTimeout !== 'function') {
+      if (metricsEmitTimer) {
+        clearTimeout(metricsEmitTimer);
+        metricsEmitTimer = 0;
+      }
+      flushTokMetricsUpdated();
+      return;
+    }
+    if (metricsEmitTimer) return;
+    metricsEmitTimer = setTimeout(flushTokMetricsUpdated, 80);
+  }
+
+  function writeTokenMetricsCacheNow() {
+    metricsPersistTimer = 0;
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const entries = [];
+      for (const [k, v] of tokenMetaMap.entries()) {
+        if (!v || typeof v !== 'object') continue;
+        if (!v.pct24h && !(Number(v.mcNum) > 0) && !(Number(v.priceNum) > 0)) continue;
+        entries.push([k, v, Number(v.pctAt || v.mcAt || v.ts || 0) || 0]);
+      }
+      entries.sort((a, b) => b[2] - a[2]);
+      const out = {};
+      for (const [k, v] of entries.slice(0, METRICS_CACHE_MAX)) {
+        out[k] = {
+          ...(v.chain ? { chain: v.chain } : {}),
+          ...(v.address ? { address: v.address } : {}),
+          ...(v.title ? { title: v.title } : {}),
+          ...(v.pct24h ? { pct24h: v.pct24h } : {}),
+          ...(v.pct1h ? { pct1h: v.pct1h } : {}),
+          ...(v.pct5m ? { pct5m: v.pct5m } : {}),
+          ...(v.pct ? { pct: v.pct } : {}),
+          ...(v.pctAt ? { pctAt: v.pctAt } : {}),
+          ...(v.mc ? { mc: v.mc } : {}),
+          ...(v.mcNum > 0 ? { mcNum: v.mcNum } : {}),
+          ...(v.price ? { price: v.price } : {}),
+          ...(v.priceNum > 0 ? { priceNum: v.priceNum } : {}),
+          ...(v.mcAt ? { mcAt: v.mcAt } : {}),
+          ...(v.ts ? { ts: v.ts } : {})
+        };
+      }
+      localStorage.setItem(METRICS_LS_KEY, JSON.stringify(out));
+    } catch {}
+  }
+
+  function persistTokenMetricsCache(imm = false) {
+    if (typeof localStorage === 'undefined') return;
+    if (imm || typeof setTimeout !== 'function') {
+      if (metricsPersistTimer) {
+        clearTimeout(metricsPersistTimer);
+        metricsPersistTimer = 0;
+      }
+      writeTokenMetricsCacheNow();
+      return;
+    }
+    if (metricsPersistTimer) return;
+    metricsPersistTimer = setTimeout(writeTokenMetricsCacheNow, 250);
+  }
+
+  try {
+    const savedMetrics = typeof localStorage !== 'undefined' ? JSON.parse(localStorage.getItem(METRICS_LS_KEY) || '{}') : {};
+    for (const [k, v] of Object.entries(savedMetrics || {})) {
+      if (!k || !v || typeof v !== 'object') continue;
+      tokenMetaMap.set(k, {
+        title: String(v.title || ''),
+        avatar: '',
+        launchpad: '',
+        launchpadIcon: '',
+        mc: String(v.mc || ''),
+        mcNum: Number(v.mcNum) || 0,
+        price: String(v.price || ''),
+        priceNum: Number(v.priceNum) || 0,
+        supply: 0,
+        mcAt: Number(v.mcAt) || 0,
+        pct5m: String(v.pct5m || ''),
+        pct1h: String(v.pct1h || ''),
+        pct24h: String(v.pct24h || ''),
+        pct: String(v.pct || v.pct24h || ''),
+        pctAt: Number(v.pctAt) || 0,
+        down: String(v.pct24h || v.pct || '').trim().startsWith('-'),
+        href: '',
+        chain: String(v.chain || ''),
+        address: String(v.address || ''),
+        ts: Number(v.ts) || 0
+      });
+    }
+  } catch {}
 
   function invalidateRecentStorageMemo() {
     recentStorageMemo = null;
@@ -2117,6 +2281,12 @@
       || prev.pct1h !== pct1h
       || prev.pct5m !== pct5m
       || prev.title !== title;
+    const pctMetricsChanged = Boolean(pct24h && pct24h !== (prev.pct24h || ''))
+      || Boolean(pct1h && pct1h !== (prev.pct1h || ''))
+      || Boolean(pct5m && pct5m !== (prev.pct5m || ''));
+    const metricsChanged = pctMetricsChanged
+      || (storedPriceNum > 0 && storedPriceNum !== (Number(prev.priceNum) || 0))
+      || (storedMcNum > 0 && storedMcNum !== (Number(prev.mcNum) || 0));
     tokenMetaMap.set(key, {
       title,
       avatar,
@@ -2139,6 +2309,8 @@
       address,
       ts: Number(item.ts || 0) || Number(prev.ts || 0) || 0
     });
+    if (metricsChanged) persistTokenMetricsCache();
+    if (pctMetricsChanged) emitTokMetricsUpdated([key]);
     return changed;
   }
 
@@ -2179,6 +2351,26 @@
       '1h': pct1h,
       '24h': pct24h
     };
+    const isTrackKind = item.kind === 'track';
+    if (isTrackKind) {
+      return {
+        ...item,
+        ...(avatar && !item.avatar ? { avatar } : {}),
+        ...(launchpad && !item.launchpad ? { launchpad } : {}),
+        ...(launchpadIcon && !item.launchpadIcon ? { launchpadIcon } : {}),
+        ...(mc ? { mc } : {}),
+        ...(mcNum > 0 ? { mcNum } : {}),
+        ...(price ? { price } : {}),
+        ...(priceNum > 0 ? { priceNum } : {}),
+        ...(nextMcAt ? { mcAt: nextMcAt } : {}),
+        pct5m,
+        pct1h,
+        pct24h,
+        pct,
+        pcts,
+        ...(nextPctAt ? { pctAt: nextPctAt } : {})
+      };
+    }
     const isMonitorKind = item.kind === 'monitor' || Boolean(item.strategyGroup) || (Array.isArray(item.wallets) && item.wallets.length > 0);
     const rawValue = String(item.value || '').trim();
     const hasInflowValue = Boolean(rawValue && !rawValue.endsWith('%'));
@@ -2317,11 +2509,13 @@
     const p1h = parsePctValue(raw.price_change_1h ?? raw.percent_1h ?? raw.pct_1h ?? raw.change_1h ?? raw.chg_1h ?? mi.price_change_1h ?? mi.percent_1h);
     const p24h = parsePctValue(
       raw.price_change_24h ?? raw.percent_24h ?? raw.pct_24h ?? raw.change_24h ?? raw.chg_24h
+      ?? raw.price_change_percent ?? raw.change24h ?? raw.pct24h
       ?? raw.price_change ?? raw.price_change_v2
       ?? raw.m_price_change_24h ?? raw.t_price_change_24h
       ?? raw.m_price_change_1d ?? raw.t_price_change_1d
       ?? raw.tprice_change_24h ?? raw.tprice_change_1d
-      ?? raw.change ?? mi.price_change_24h ?? mi.percent_24h
+      ?? raw.change ?? tokObj?.price_change_24h ?? tokObj?.price_change
+      ?? mi.price_change_24h ?? mi.percent_24h ?? mi.change24h ?? mi.price_change
     );
 
     const pct5m = p5m !== null ? formatPctValue(p5m) : '';
@@ -2600,8 +2794,14 @@
         ...(tok?.launchpad ? { launchpad: tok.launchpad } : {}),
         ...(tok?.launchpadIcon ? { launchpadIcon: tok.launchpadIcon } : {}),
         mc: tok?.mc || '',
+        ...(tok?.mcNum > 0 ? { mcNum: tok.mcNum } : {}),
         ...(tok?.price ? { price: tok.price } : {}),
         ...(tok?.priceNum > 0 ? { priceNum: tok.priceNum } : {}),
+        ...(tok?.pct5m ? { pct5m: tok.pct5m } : {}),
+        ...(tok?.pct1h ? { pct1h: tok.pct1h } : {}),
+        ...(tok?.pct24h ? { pct24h: tok.pct24h } : {}),
+        ...(tok?.pct ? { pct: tok.pct } : {}),
+        ...(tok?.pcts ? { pcts: tok.pcts } : {}),
         maker: remark,
         walletAddress: wAddr,
         walletAvatar: wAvatar,
@@ -2616,10 +2816,11 @@
         age,
         time: timeStr
       };
-      const k = getStreamItemKey(card);
+      const enrichedCard = applyRememberedTokenMeta(card);
+      const k = getStreamItemKey(enrichedCard);
       if (k && seen.has(k)) continue;
       if (k) seen.add(k);
-      out.push(card);
+      out.push(enrichedCard);
     }
     return out;
   }
@@ -2763,7 +2964,7 @@
   function isExcludedTokenDomEl(el) {
     if (!el || el.nodeType !== 1) return true;
     if (isExcludedChromeEl(el)) return true;
-    if (el.closest?.('[data-xxav-history-bar], [data-xxav-token-bar], [class*="history"], [class*="token-history"], [style*="--token-history-height"]')) return true;
+    if (el.closest?.('[data-xxav-header-24h], [data-xxav-history-bar], [data-xxav-token-bar], [class*="history"], [class*="token-history"], [style*="--token-history-height"]')) return true;
     return false;
   }
 
@@ -3588,6 +3789,9 @@
       });
       saveCache(targetScope, 'track', merged.items);
       syncViewsForScope('track', targetScope, merged.items, '', merged.newKeys);
+      if (currentOpts?.trackToken24h !== false && merged.items.some(it => resolveTokenDisplayPct(it, '24h').missing)) {
+        enrichAveRecentTokensApi(merged.items.slice(0, 30));
+      }
       if (!getCache('all', 'monitor')?.length) {
         const agg = aggregateAveMonitorTokens(getCache('all', 'track') || merged.items);
         if (agg.length) {
@@ -3813,7 +4017,7 @@
       const changedMemKeys = new Set();
       for (const [k, list] of memCache.entries()) {
         if (!Array.isArray(list) || !list.length) continue;
-        if (!(k.endsWith(':recent') || k.endsWith(':monitor') || k.endsWith(':fav') || k.endsWith(':trending'))) continue;
+        if (!(k.endsWith(':recent') || k.endsWith(':monitor') || k.endsWith(':fav') || k.endsWith(':trending') || k.endsWith(':track'))) continue;
         const res = enrichListByTouchedKeys(list, touchedSet);
         if (res.changed) {
           memCache.set(k, res.nextList);
@@ -3828,7 +4032,7 @@
         if (col.collapsed) continue;
         const colFk = feedKeyForCol(col);
         const colBase = feedBaseKey(colFk);
-        if (colBase !== 'recent' && colBase !== 'monitor' && colBase !== 'fav' && colBase !== 'trending') continue;
+        if (colBase !== 'recent' && colBase !== 'monitor' && colBase !== 'fav' && colBase !== 'trending' && colBase !== 'track') continue;
         const view = colViews.get(col.id);
         if (!view) continue;
         const backing = findAveBackingCacheForCol(col);
@@ -3893,7 +4097,7 @@
 
     for (const [k, list] of memCache.entries()) {
       if (!Array.isArray(list) || !list.length) continue;
-      if (k.endsWith(':fav') || k.endsWith(':trending')) {
+      if (k.endsWith(':fav') || k.endsWith(':trending') || k.endsWith(':track')) {
         const idx = k.indexOf(':');
         const ch = idx > 0 ? k.slice(0, idx) : 'all';
         const fk = idx > 0 ? k.slice(idx + 1) : k;
@@ -4048,7 +4252,7 @@
       if (!rawItem || typeof rawItem !== 'object') continue;
       const item = applyRememberedTokenMeta(rawItem);
       const disp24 = resolveTokenDisplayPct(item, '24h');
-      const hasAnyPct = !disp24.missing || (typeof item.pct === 'string' && item.pct.trim() !== '');
+      const hasAnyPct = !disp24.missing || (item.kind !== 'track' && typeof item.pct === 'string' && item.pct.trim() !== '');
       if (hasAnyPct) continue;
       const parsed = parseAveTokenHref(item.href || '', item.chain || '');
       const addr = String(item.address || parsed.address || '').trim();
@@ -4061,7 +4265,7 @@
       if (lastAt && (now - lastAt < 20000)) continue;
       seenKeys.add(key);
       candidates.push({ addr, chain, key });
-      if (candidates.length >= 10) break;
+      if (candidates.length >= 24) break;
     }
 
     if (!candidates.length) {
@@ -4091,7 +4295,8 @@
             if (!t || typeof t !== 'object') continue;
             const pairs = Array.isArray(body.data.pairs) ? body.data.pairs : [];
             const pair = pairs.slice().sort((a, b) => (Number(b?.volume_u_24h) || 0) - (Number(a?.volume_u_24h) || 0))[0] || null;
-            const pairP24 = parsePctValue(pair?.price_change_24h);
+            const pairP24 = parsePctValue(pair?.price_change_24h) ?? parsePctValue(pair?.price_change) ?? parsePctValue(pair?.price_change_percent_24h);
+            const tokP24 = parsePctValue(t.price_change_24h) ?? parsePctValue(t.price_change) ?? parsePctValue(t.price_change_percent_24h);
             const rec = {
               token_address: t.token || addr,
               chain: t.chain || chain,
@@ -4099,7 +4304,7 @@
               logo_url: t.logo_url,
               price_change_5m: pair?.price_change_5m,
               price_change_1h: pair?.price_change_1h,
-              price_change_24h: pairP24 !== null ? pairP24 : t.price_change
+              price_change_24h: pairP24 !== null ? pairP24 : tokP24
             };
             if (t.market_cap != null) rec.market_cap = t.market_cap;
             else if (t.fdv != null) rec.fdv = t.fdv;
@@ -4319,6 +4524,49 @@
     const prefs = globalThis.xxAvePrefs;
     if (typeof prefs?.setTokenPriceTop === 'function') prefs.setTokenPriceTop(priceTop);
     else prefs?.opt?.('tokenPriceTop', priceTop);
+  }
+
+  function applyTrackToken24hChoice(next) {
+    const enabled = next !== false;
+    currentOpts = { ...currentOpts, trackToken24h: enabled };
+    for (const v of colViews.values()) {
+      if (v.cfg24hRefs?.trackBtn) {
+        v.cfg24hRefs.trackBtn.setAttribute('aria-pressed', String(enabled));
+      }
+    }
+    for (const col of getCols()) {
+      if (col.collapsed || feedBaseKey(feedKeyForCol(col)) !== 'track') continue;
+      const view = colViews.get(col.id);
+      if (view) {
+        const backing = findAveBackingCacheForCol(col);
+        if (backing?.items?.length) {
+          const colFk = feedKeyForCol(col);
+          const colChain = resolveColEffectiveChain(col);
+          const renderList = (isChainDependentFeed(colFk) && colChain !== 'all')
+            ? filterItemsByAveChain(backing.items, colChain)
+            : backing.items;
+          renderItemsIntoView(view, col, renderList, feedEmptyMsg.get(scopeIdFor(colChain, colFk)) || '', []);
+        }
+      }
+      if (enabled) triggerColFeedLoad(col, false);
+    }
+    const prefs = globalThis.xxAvePrefs;
+    if (typeof prefs?.setTrackToken24h === 'function') prefs.setTrackToken24h(enabled);
+    else prefs?.opt?.('trackToken24h', enabled);
+  }
+
+  function applyHeaderToken24hChoice(next) {
+    const enabled = next !== false;
+    currentOpts = { ...currentOpts, headerToken24h: enabled };
+    for (const v of colViews.values()) {
+      if (v.cfg24hRefs?.headerBtn) {
+        v.cfg24hRefs.headerBtn.setAttribute('aria-pressed', String(enabled));
+      }
+    }
+    const prefs = globalThis.xxAvePrefs;
+    if (typeof prefs?.setHeaderToken24h === 'function') prefs.setHeaderToken24h(enabled);
+    else prefs?.opt?.('headerToken24h', enabled);
+    try { globalThis.xxAveHelpers?.syncHeaderToken24h?.(); } catch {}
   }
 
   const CHAIN_UNIT_COLORS = Object.freeze({
@@ -5776,6 +6024,7 @@
           symEl.title = nextSym;
         }
       }
+      syncTrackCard24hBadge(r3, item);
     }
 
     const r4 = card.querySelector?.('.xxav-sb-tr-foot');
@@ -5784,6 +6033,57 @@
       if (r4.textContent !== nextFoot) r4.textContent = nextFoot;
     }
     return true;
+  }
+
+  function resolveTrackCard24h(item) {
+    if (!item || typeof item !== 'object') return null;
+    if (currentOpts?.trackToken24h === false) return null;
+    const raw = (item.pct24h !== undefined && item.pct24h !== null && String(item.pct24h).trim() !== '')
+      ? item.pct24h
+      : ((item.pcts?.['24h'] !== undefined && item.pcts?.['24h'] !== null && String(item.pcts['24h']).trim() !== '') ? item.pcts['24h'] : item.pct24hNum);
+    let badge = (raw !== undefined && raw !== null && String(raw).trim() !== '')
+      ? format24hPctBadge(raw)
+      : null;
+    if (!badge) {
+      const parsed = parseAveTokenHref(item.href || '', item.chain || '');
+      const addr = item.address || parsed.address || '';
+      const ch = item.chain || parsed.chain || '';
+      badge = getToken24hPct(ch, addr);
+    }
+    return badge;
+  }
+
+  function syncTrackCard24hBadge(r3, item) {
+    if (!r3) return;
+    const badge = resolveTrackCard24h(item);
+    let el = r3.querySelector?.('[data-track-24h]');
+    if (!badge) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement('span');
+      el.className = 'xxav-sb-tr-24h';
+      el.dataset.track24h = 'true';
+      el.setAttribute('data-track-24h', 'true');
+      const pill = r3.querySelector?.('.xxav-sb-tok-pill');
+      if (pill && pill.parentElement === r3) {
+        r3.insertBefore(el, pill.nextSibling || null);
+      } else {
+        r3.append(el);
+      }
+    }
+    if (el.textContent !== badge.text) el.textContent = badge.text;
+    el.dataset.pctDown = String(Boolean(badge.down));
+    el.setAttribute('data-pct-down', String(Boolean(badge.down)));
+    if (badge.flat) {
+      el.dataset.pctFlat = 'true';
+      el.setAttribute('data-pct-flat', 'true');
+    } else {
+      if (el.dataset) delete el.dataset.pctFlat;
+      el.removeAttribute?.('data-pct-flat');
+    }
+    el.title = `24h: ${badge.text}`;
   }
 
   function buildItemNode(item, zh, newTab, curPath, period = '24h', itemKeyOverride = '') {
@@ -5863,6 +6163,7 @@
       sym.title = fullSym;
       pill.append(avTok, sym);
       r3.append(dot, side, amt, pill);
+      syncTrackCard24hBadge(r3, item);
 
       const r4 = document.createElement('div');
       r4.className = 'xxav-sb-tr-foot';
@@ -6067,7 +6368,8 @@
         : `No trades match filter (${items.length} buffered)`;
     }
 
-    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', activeFavOrder, isFavCol, displayItems, newTab, currentLang, effectiveEmpty]);
+    const showTrack24h = currentOpts?.trackToken24h !== false;
+    const sig = JSON.stringify([scope, displayPeriod, tokSort?.dir || 'none', activeFavOrder, isFavCol, showTrack24h, displayItems, newTab, currentLang, effectiveEmpty]);
     if (sig === view.lastSig && view.streamScope === scope) {
       syncCurrentMarkers(view.list, curPath);
       return;
@@ -6150,11 +6452,12 @@
       const dupCount = seenKeys.get(baseKey) || 0;
       seenKeys.set(baseKey, dupCount + 1);
       const rowKey = dupCount === 0 ? baseKey : (baseKey + '#' + dupCount);
+      const track24hText = item.kind === 'track' ? (resolveTrackCard24h(item)?.text || '') : '';
       const itemSig = JSON.stringify([
         item.kind, item.title, item.avatar, item.launchpad, item.launchpadIcon,
         item.mc, item.price, item.priceNum, item.pct5m, item.pct1h, item.pct24h, item.pct, item.value, item.down,
         item.symbol, item.amount, item.sideText, item.maker, item.walletAvatar, item.walletAddress, item.makerHref,
-        item.chain, item.nativeUnit,
+        item.chain, item.nativeUnit, track24hText, showTrack24h,
         item.body, item.wallets, zh, newTab, displayPeriod
       ]);
       const prevEntry = view.rowMap.get(rowKey);
@@ -6240,6 +6543,9 @@
     } else {
       view.list.scrollTop = effectivePrevScroll;
       view.savedScrollTop = effectivePrevScroll;
+    }
+    if (fk === 'track' && showTrack24h && displayItems.some(it => !resolveTrackCard24h(it))) {
+      enrichAveRecentTokensApi(displayItems.slice(0, 30));
     }
   }
 
@@ -6424,7 +6730,7 @@
     const view = {
       id: col.id, aside, headTop, colLabel, chainBtn, chainMenu, chainMenuOpen: false, chainMenuSig: '',
       tabsRow, tabsWrap, trToggleBtn, trDrawerOpen: false, actionsWrap, cfgBtn, addBtn, refreshBtn, openLink,
-      collapseBtn, closeBtn, expandBtn, configBox, cfgOrderRefs: null, trbar, sortbar, xbar, xbarStat: null, body, list, newPill,
+      collapseBtn, closeBtn, expandBtn, configBox, cfgOrderRefs: null, cfg24hRefs: null, trbar, sortbar, xbar, xbarStat: null, body, list, newPill,
       trInput: null, rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0, sortSessionInit: false,
       favDragging: false, suppressFavClickUntil: 0, savedScrollTop: 0
     };
@@ -7267,13 +7573,51 @@
         orderRow.append(orderLbl, orderSeg);
         view.cfgOrderRefs = { pctTopBtn, priceTopBtn };
 
-        view.configBox.append(titleRow, checks, widthRow, bgRow, fontBox, orderRow);
+        const pct24Row = document.createElement('div');
+        pct24Row.className = 'xxav-sb-cfg-24h';
+        pct24Row.setAttribute('data-part', 'cfg-24h');
+        const pct24Lbl = document.createElement('span');
+        pct24Lbl.className = 'xxav-sb-cfg-24h-lbl';
+        pct24Lbl.textContent = zh ? '24h 涨跌展示' : '24h % display';
+        const pct24Seg = document.createElement('div');
+        pct24Seg.className = 'xxav-sb-cfg-24h-seg';
+        pct24Seg.setAttribute('role', 'group');
+        pct24Seg.setAttribute('aria-label', pct24Lbl.textContent);
+        const mk24hBtn = (attrName, text, isOn, onClick) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'xxav-sb-cfg-24h-btn';
+          b.setAttribute(attrName, 'true');
+          b.textContent = text;
+          b.setAttribute('aria-pressed', String(Boolean(isOn)));
+          b.addEventListener('click', e => {
+            if (e?.isTrusted === false) return;
+            e?.stopPropagation?.();
+            onClick();
+          });
+          return b;
+        };
+        const track24Btn = mk24hBtn('data-track-token-24h', zh ? '追踪 24h 涨跌' : 'Track 24h %', currentOpts?.trackToken24h !== false, () => {
+          applyTrackToken24hChoice(currentOpts?.trackToken24h === false);
+        });
+        const header24Btn = mk24hBtn('data-header-token-24h', zh ? '代币栏 24h 涨跌' : 'Header 24h %', currentOpts?.headerToken24h !== false, () => {
+          applyHeaderToken24hChoice(currentOpts?.headerToken24h === false);
+        });
+        pct24Seg.append(track24Btn, header24Btn);
+        pct24Row.append(pct24Lbl, pct24Seg);
+        view.cfg24hRefs = { trackBtn: track24Btn, headerBtn: header24Btn };
+
+        view.configBox.append(titleRow, checks, widthRow, bgRow, fontBox, orderRow, pct24Row);
       }
       syncCfgBgControls(view, cleanBg, zh);
       buildCfgFontSection(view, col, zh);
       if (view.cfgOrderRefs) {
         view.cfgOrderRefs.pctTopBtn.setAttribute('aria-pressed', String(!priceTop));
         view.cfgOrderRefs.priceTopBtn.setAttribute('aria-pressed', String(priceTop));
+      }
+      if (view.cfg24hRefs) {
+        view.cfg24hRefs.trackBtn.setAttribute('aria-pressed', String(currentOpts?.trackToken24h !== false));
+        view.cfg24hRefs.headerBtn.setAttribute('aria-pressed', String(currentOpts?.headerToken24h !== false));
       }
     }
 
@@ -7466,8 +7810,8 @@
       } else if (!force) {
         syncViewsForScope(fk, targetChain, cached);
       }
-      if ((base === 'recent' || base === 'monitor') && cached.some(it => resolveTokenDisplayPct(it, '24h').missing)) {
-        enrichAveRecentTokensApi(cached);
+      if ((base === 'recent' || base === 'monitor' || (base === 'track' && currentOpts?.trackToken24h !== false)) && cached.some(it => resolveTokenDisplayPct(it, '24h').missing)) {
+        enrichAveRecentTokensApi(base === 'track' ? cached.slice(0, 30) : cached);
       }
     }
   }
@@ -7738,6 +8082,12 @@
       return;
     }
 
+    if (p.startsWith('/v2api/token/v1/')) {
+      const parsed = parseAveTokenPayload(body, hintChain);
+      if (parsed.length) refreshTokenEnrichCaches({ immediate: false });
+      return;
+    }
+
     if (p.startsWith('/v2api/signals/v2/timeline') || p.startsWith('/v2api/signals/v2/public/multi_chain/list')) {
       const parsed = parseAveMonitorPayload(body, hintChain);
       const sk = scopeIdFor('all', 'monitor');
@@ -7783,6 +8133,9 @@
         });
         saveCache(targetScope, 'track', merged.items, { immediate: false });
         syncViewsForScope('track', targetScope, merged.items, '', merged.newKeys);
+        if (currentOpts?.trackToken24h !== false && merged.items.some(it => resolveTokenDisplayPct(it, '24h').missing)) {
+          enrichAveRecentTokensApi(merged.items.slice(0, 30));
+        }
         if (!getCache('all', 'monitor')?.length) {
           const agg = aggregateAveMonitorTokens(getCache('all', 'track') || merged.items);
           if (agg.length) {
@@ -7826,6 +8179,34 @@
           const emptyMsg = isZh() ? '暂无自选代币' : 'No watchlisted tokens';
           feedEmptyMsg.set(sk, emptyMsg);
           syncViewsForScope('fav', 'all', [], emptyMsg);
+        }
+      }
+      return;
+    }
+
+    if (p.startsWith('/v2api/token_info/')) {
+      const t = body?.data?.token;
+      if (t && typeof t === 'object') {
+        const pairs = Array.isArray(body.data.pairs) ? body.data.pairs : [];
+        const pair = pairs.slice().sort((a, b) => (Number(b?.volume_u_24h) || 0) - (Number(a?.volume_u_24h) || 0))[0] || null;
+        const pairP24 = parsePctValue(pair?.price_change_24h) ?? parsePctValue(pair?.price_change) ?? parsePctValue(pair?.price_change_percent_24h);
+        const tokP24 = parsePctValue(t.price_change_24h) ?? parsePctValue(t.price_change) ?? parsePctValue(t.price_change_percent_24h);
+        const rec = {
+          token_address: t.token || t.address || '',
+          chain: t.chain || hintChain,
+          symbol: t.symbol,
+          logo_url: t.logo_url,
+          price_change_5m: pair?.price_change_5m,
+          price_change_1h: pair?.price_change_1h,
+          price_change_24h: pairP24 !== null ? pairP24 : tokP24,
+          ...(t.market_cap != null ? { market_cap: t.market_cap } : (t.fdv != null ? { fdv: t.fdv } : {})),
+          ...(t.current_price_usd != null ? { current_price_usd: t.current_price_usd } : (t.uprice != null ? { uprice: t.uprice } : {}))
+        };
+        const norm = normalizeAveTokenRecord(rec, hintChain, data.origin || '');
+        if (norm) {
+          rememberTokenMeta(norm);
+          const mk = tokenMetaKeyFor(norm);
+          refreshTokenEnrichCaches({ immediate: false, ...(mk ? { touched: new Set([mk]) } : {}) });
         }
       }
       return;
@@ -8253,8 +8634,40 @@
     window.addEventListener('message', handleTapMessage);
     window.addEventListener('popstate', handleRouteTransition);
     window.addEventListener('hashchange', handleRouteTransition);
+    const syncMetricsFromStorage = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(METRICS_LS_KEY) || '{}');
+        if (saved && typeof saved === 'object') {
+          const touched = new Set();
+          for (const [rawKey, v] of Object.entries(saved)) {
+            if (!v || typeof v !== 'object' || !v.pct24h) continue;
+            const sep = rawKey.indexOf(':');
+            const rawCh = sep > 0 ? rawKey.slice(0, sep) : (v.chain || '');
+            const rawAddr = sep > 0 ? rawKey.slice(sep + 1) : (v.address || rawKey);
+            const normCh = normalizeAveChainKey(rawCh) || rawCh;
+            const normAddr = /^0x/i.test(rawAddr) ? rawAddr.toLowerCase() : rawAddr;
+            const k = (normCh && normAddr) ? (normCh + ':' + normAddr) : rawKey;
+            const prev = tokenMetaMap.get(k);
+            if (!prev || prev.pct24h !== v.pct24h) {
+              tokenMetaMap.set(k, { ...(prev || {}), ...v, ...(normCh ? { chain: normCh } : {}), ...(normAddr ? { address: normAddr } : {}) });
+              touched.add(k);
+            }
+          }
+          if (touched.size && dock && dock.isConnected) {
+            refreshTokenEnrichCaches({ immediate: false, touched });
+          }
+        }
+      } catch {}
+    };
+    window.addEventListener('xxav:tok-metrics-updated', ev => {
+      if (ev?.detail?.source !== 'ave-header') return;
+      syncMetricsFromStorage();
+    });
     window.addEventListener('storage', ev => {
       if (!ev || ev.key === null || ev.key === RECENT_LS_KEY) invalidateRecentStorageMemo();
+      if (!ev || ev.key === null || ev.key === METRICS_LS_KEY) {
+        syncMetricsFromStorage();
+      }
     });
     window.addEventListener('pagehide', () => {
       stopTimer();
@@ -8390,6 +8803,8 @@
     extractRecordsFromAvePayload,
     rememberTokenMeta,
     applyRememberedTokenMeta,
+    getToken24hPct,
+    format24hPctBadge,
     normalizeAveTokenRecord,
     parseAveTokenPayload,
     parseAveMonitorPayload,

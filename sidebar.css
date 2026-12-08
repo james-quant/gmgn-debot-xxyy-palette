@@ -897,6 +897,40 @@ aside[data-xxsb] .sb-cfg-order-seg [data-token-price-top][aria-pressed="true"] {
   color: #ffffff;
 }
 
+aside[data-xxsb] .sb-cfg-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+aside[data-xxsb] .sb-cfg-toggle-btn {
+  appearance: none;
+  flex: 1 1 0%;
+  min-width: 100px;
+  border: 1px solid rgba(255, 255, 255, .11);
+  border-radius: 7px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, .03);
+  color: var(--xx-muted);
+  font: 600 10.5px/15px var(--xx-font);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+
+aside[data-xxsb] .sb-cfg-toggle-btn:hover {
+  color: var(--xx-ink);
+  border-color: rgba(255, 255, 255, .22);
+}
+
+aside[data-xxsb] .sb-cfg-toggle-btn[aria-pressed="true"] {
+  background: rgba(86, 138, 250, .18);
+  border-color: rgba(116, 162, 255, .52);
+  color: #dbeafe;
+}
+
 aside[data-xxsb] .sb-cfg-fontgrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
@@ -2250,6 +2284,35 @@ aside[data-xxsb] .sb-tok-pill em {
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+aside[data-xxsb] .sb-tr-trade:has([data-track-24h="true"]) .sb-tok-pill {
+  max-width: calc(100% - 62px);
+}
+
+aside[data-xxsb] .sb-tr-24h,
+aside[data-xxsb] [data-track-24h="true"] {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: calc((var(--xxsb-fs-symbol, 12px) - 1px) * var(--xxsb-fs-scale, 1));
+  line-height: 1.25;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  color: var(--xx-muted, #8e929b);
+  background: rgba(255, 255, 255, .05);
+}
+
+aside[data-xxsb] [data-track-24h="true"][data-tone="up"] {
+  color: var(--xx-native-up, var(--xx-up, #25ad75));
+  background: rgba(37, 173, 117, .12);
+}
+
+aside[data-xxsb] [data-track-24h="true"][data-tone="down"] {
+  color: var(--xx-native-down, var(--xx-down, #f25f5c));
+  background: rgba(242, 95, 92, .12);
 }
 
 aside[data-xxsb] .sb-tr-foot {

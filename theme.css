@@ -274,3 +274,59 @@ html[data-xxyy-mode="xxyy"] [data-sentry-component="RiskBar"][data-xx-risk-moved
 [data-xx-risk-badge] [data-xx-risk-close][hidden] {
   display: none;
 }
+[data-sentry-component="BaseInfoBar"][data-xx-24h-host="true"] {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+}
+[data-sentry-component="BaseInfoBar"][data-xx-24h-host="true"] > :not([data-xx-header-24h="true"]):not([data-xx-risk-badge]) {
+  min-width: 0 !important;
+  flex-shrink: 1 !important;
+}
+[data-xx-header-24h="true"] {
+  margin-left: auto;
+  flex: none;
+  order: 999;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  background: rgba(255, 255, 255, .05);
+  color: var(--xx-muted, #a5a7b1);
+  font: 600 11.5px/18px var(--xx-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+[data-sentry-component="BaseInfoBar"][data-xx-risk-host="true"][data-xx-24h-host="true"] [data-xx-risk-badge] {
+  position: static;
+  top: auto;
+  right: auto;
+  margin-left: auto;
+  flex: 0 1 auto;
+  order: 998;
+  max-width: min(260px, 32vw);
+}
+[data-sentry-component="BaseInfoBar"][data-xx-risk-host="true"][data-xx-24h-host="true"] [data-xx-header-24h="true"] {
+  margin-left: 8px;
+  margin-top: 0;
+}
+[data-xx-header-24h="true"] [data-xx-24h-lbl] {
+  opacity: .78;
+  font-size: 10.5px;
+}
+[data-xx-header-24h="true"][data-tone="up"] {
+  color: var(--xx-native-up, #25ad75);
+  border-color: rgba(37, 173, 117, .35);
+  background: rgba(37, 173, 117, .12);
+}
+[data-xx-header-24h="true"][data-tone="down"] {
+  color: var(--xx-native-down, #f25f5c);
+  border-color: rgba(242, 95, 92, .35);
+  background: rgba(242, 95, 92, .12);
+}

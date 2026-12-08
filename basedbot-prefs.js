@@ -10,7 +10,9 @@ globalThis.xxBasedbotPrefs = (() => {
     quickNav: false,
     sidebarCollapsed: false,
     sidebarNewTab: false,
-    tokenPriceTop: false
+    tokenPriceTop: false,
+    trackToken24h: true,
+    headerToken24h: true
   };
   const optKeys = Object.keys(defaults);
   const storageKeyFor = k => (k === 'language' ? 'language' : 'basedbot_' + k);
@@ -991,6 +993,14 @@ globalThis.xxBasedbotPrefs = (() => {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
 
+  function setTrackToken24h(enabled) {
+    return setOpt('trackToken24h', Boolean(enabled));
+  }
+
+  function setHeaderToken24h(enabled) {
+    return setOpt('headerToken24h', Boolean(enabled));
+  }
+
   function setFavOrder(nextOrder) {
     const cleaned = cleanFavOrder(nextOrder);
     latestFavOrderSnapshot = cleaned;
@@ -1074,6 +1084,8 @@ globalThis.xxBasedbotPrefs = (() => {
     setViewZoomScope,
     setViewZoomScopes,
     setTokenPriceTop,
+    setTrackToken24h,
+    setHeaderToken24h,
     setFavOrder,
     part: setPart,
     setPart,

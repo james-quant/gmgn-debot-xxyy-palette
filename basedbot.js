@@ -302,13 +302,30 @@
     if (typeof p.setTokenPriceTop === 'function') return p.setTokenPriceTop(val);
     if (typeof p.opt === 'function') return p.opt('tokenPriceTop', val);
   }
+  function commitTrackToken24h(rawVal) {
+    const val = Boolean(rawVal);
+    const p = globalThis.xxBasedbotPrefs;
+    state.opts = { ...(state.opts || {}), trackToken24h: val };
+    if (!p) return;
+    if (typeof p.setTrackToken24h === 'function') return p.setTrackToken24h(val);
+    if (typeof p.opt === 'function') return p.opt('trackToken24h', val);
+  }
+  function commitHeaderToken24h(rawVal) {
+    const val = Boolean(rawVal);
+    const p = globalThis.xxBasedbotPrefs;
+    state.opts = { ...(state.opts || {}), headerToken24h: val };
+    syncHeaderToken24h();
+    if (!p) return;
+    if (typeof p.setHeaderToken24h === 'function') return p.setHeaderToken24h(val);
+    if (typeof p.opt === 'function') return p.opt('headerToken24h', val);
+  }
   function cleanColBg(raw) {
     if (typeof raw !== 'string') return '';
     const v = raw.trim();
     return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '';
   }
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.1';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.2';
   const forced = typeof matchMedia === 'function'
     ? matchMedia('(forced-colors: active)')
     : { matches: false, addEventListener: () => {} };
@@ -334,7 +351,9 @@
         chartDensity: '自动宽距',
         quickNav: '快捷导航',
         sidebarCollapsed: '收起边栏',
-        sidebarNewTab: '新标签打开'
+        sidebarNewTab: '新标签打开',
+        trackToken24h: '追踪 24h 涨跌',
+        headerToken24h: '代币栏 24h 涨跌'
       },
       navTitle: '顶栏快捷导航',
       navItems: {
@@ -380,7 +399,9 @@
         chartDensity: 'Auto spacing',
         quickNav: 'Quick nav',
         sidebarCollapsed: 'Collapsed',
-        sidebarNewTab: 'New tab'
+        sidebarNewTab: 'New tab',
+        trackToken24h: 'Track 24h %',
+        headerToken24h: 'Header 24h %'
       },
       navTitle: 'Topbar quick nav',
       navItems: {
@@ -412,7 +433,7 @@
     mode: 'xxyy',
     language: 'zh',
     parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] },
+    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] },
     allowed: true
   };
   let ready = false;
@@ -534,7 +555,7 @@
   let quickNavHost = null, quickNavSig = '', quickNavPopHost = null, quickNavPopKind = '', quickNavPopAnchor = null;
   let activeQuickNavKey = '';
 
-  const OWN_MUT_SEL = '[data-xxbb-sb-dock],[data-xxbb-sb],[data-xxbb-frame],[data-xxbb-sb-frame],[data-xxyy-basedbot-trigger],[data-xxyy-basedbot-ui],[data-xxbb-footer-switch],[data-xxbb-quicknav],[data-xxbb-quicknav-pop],[data-xxbb-spa-temp]';
+  const OWN_MUT_SEL = '[data-xxbb-sb-dock],[data-xxbb-sb],[data-xxbb-frame],[data-xxbb-sb-frame],[data-xxyy-basedbot-trigger],[data-xxyy-basedbot-ui],[data-xxbb-footer-switch],[data-xxbb-quicknav],[data-xxbb-quicknav-pop],[data-xxbb-spa-temp],[data-xxbb-header-24h]';
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
   const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
   const escHtml = s => String(s ?? '').replace(/[&<>"']/g, ch => (
@@ -1042,14 +1063,155 @@
   function readBasedbotQuickRecent() {
     try {
       const out = [];
-      const seen = new Set();
+      const byHref = new Map();
       const chainMap = { '-1': 'solana', '1': 'eth', '56': 'bsc', '130': 'unichain', '143': 'monad', '196': 'xlayer', '988': 'stable', '1514': 'story', '2741': 'abstract', '4217': 'tempo', '4326': 'megaeth', '4663': 'robinhood', '5042': 'arc', '8453': 'base', '9745': 'plasma', '42161': 'arbitrum', '43114': 'avalanche', '57073': 'ink', '99901': 'elysium', '645749': 'hyperevm' };
+      const safeImgUrl = rawUrl => {
+        const s = String(rawUrl || '').trim();
+        if (!s || /^(?:data|blob|javascript|vbscript):/i.test(s)) return '';
+        if (/^(?:https?:)?\/\//i.test(s) || s.startsWith('/')) return s;
+        return '';
+      };
+      const resolveStorageOrUrl = rawVal => {
+        const s = String(rawVal || '').trim();
+        if (!s) return '';
+        const u = safeImgUrl(s);
+        if (u) return u;
+        if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return '';
+        return 'https://storage.basedbot.app/' + s.replace(/^\/+/, '');
+      };
+      const isUuidIcon = url => /^https:\/\/storage\.basedbot\.app\/token\/[^/?#]+\/icon(?:[?#].*)?$/i.test(String(url || '').trim());
+      const lookupRegistryLogo = slug => {
+        const rawSlug = String(slug || '').trim();
+        if (!rawSlug) return '';
+        const regRaw = JSON.parse(localStorage.getItem('factory_registry_delta') || 'null');
+        if (!regRaw || typeof regRaw !== 'object') return '';
+        const norm = rawSlug.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        const bare = rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const stripped = norm.replace(/(?:_V\d+(?:_\d+)?|_CLMM|_CPMM|_AMM|_DLMM|_DAMM(?:_V\d+)?|_DYN\d*|_SLIPSTREAM|_WHIRLPOOL|_PRO)$/, '');
+        const keysToTry = [...new Set([rawSlug, rawSlug.toUpperCase(), norm, bare, stripped].filter(Boolean))];
+        const regMaps = [
+          regRaw?.patch?.p?.factories?.s, regRaw?.patch?.p?.dexes?.s, regRaw?.patch?.p?.protocols?.s,
+          regRaw?.p?.factories?.s, regRaw?.p?.dexes?.s, regRaw?.p?.protocols?.s,
+          regRaw?.factories?.s, regRaw?.dexes?.s, regRaw?.protocols?.s,
+          regRaw?.factories, regRaw?.dexes, regRaw?.protocols, regRaw?.s
+        ].filter(m => m && typeof m === 'object');
+        let entry = null;
+        for (const rm of regMaps) {
+          if (Array.isArray(rm)) {
+            entry = rm.find(el => {
+              if (!el || typeof el !== 'object') return false;
+              const ek = String(el.key || el.factory || el.dex || el.slug || el.id || '').trim();
+              const ekNorm = ek.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+              return keysToTry.includes(ek) || keysToTry.includes(ekNorm);
+            }) || null;
+          } else {
+            for (const k of keysToTry) {
+              if (rm[k]) { entry = rm[k]; break; }
+            }
+            if (!entry) {
+              for (const [mk, mv] of Object.entries(rm)) {
+                const mkNorm = mk.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+                if (keysToTry.includes(mkNorm)) { entry = mv; break; }
+              }
+            }
+          }
+          if (entry) break;
+        }
+        const cdn = String(entry?.logo_cdn || entry?.logoCdn || entry?.icon_cdn || entry?.iconCdn || entry?.logo || entry?.logo_url || entry?.logoUrl || entry?.icon || entry?.icon_url || '').trim();
+        return resolveStorageOrUrl(cdn);
+      };
+      const extractSnapVisuals = (snap, rowObj = null) => {
+        let sym = '';
+        let avatar = '';
+        let launchpadIcon = '';
+        let mc = '';
+        for (const srcObj of [snap, snap?.token, snap?.baseToken, rowObj].filter(o => o && typeof o === 'object')) {
+          if (!sym) sym = srcObj.symbol || srcObj.name || '';
+          if (!avatar) {
+            for (const f of [srcObj.icon_url, srcObj.iconUrl, srcObj.logo, srcObj.logoURI, srcObj.logo_url, srcObj.logoUrl, srcObj.image, srcObj.image_url, srcObj.imageUrl, srcObj.avatar, srcObj.icon]) {
+              const u = safeImgUrl(f);
+              if (u) { avatar = u; break; }
+            }
+            if (!avatar) {
+              for (const cf of [srcObj.icon_cdn, srcObj.iconCdn, srcObj.logo_cdn, srcObj.logoCdn]) {
+                const u = resolveStorageOrUrl(cf);
+                if (u) { avatar = u; break; }
+              }
+            }
+          }
+          if (!launchpadIcon) {
+            for (const lf of [srcObj.launchpad_icon, srcObj.launchpadIcon, srcObj.launchpad_logo, srcObj.factory_logo, srcObj.factoryIcon, srcObj.dex_logo, srcObj.dexLogo, srcObj.dex_icon, srcObj.dexIcon, srcObj.protocol_logo]) {
+              const u = resolveStorageOrUrl(lf);
+              if (u) { launchpadIcon = u; break; }
+            }
+          }
+        }
+        if (!avatar && snap?.uuid) {
+          avatar = `https://storage.basedbot.app/token/${encodeURIComponent(snap.uuid)}/icon${snap.media_version ? '?v=' + encodeURIComponent(snap.media_version) : ''}`;
+        }
+        if (!launchpadIcon) {
+          for (const slugCand of [
+            snap?.factory, snap?.launchpad, snap?.launchpad_platform, snap?.dex, snap?.dex_id, snap?.main_pool_dex, snap?.protocol,
+            snap?.token?.factory, snap?.token?.launchpad, snap?.token?.dex, snap?.pools?.[0]?.dex,
+            rowObj?.factory, rowObj?.launchpad, rowObj?.dex, rowObj?.protocol
+          ]) {
+            const s = typeof slugCand === 'string' ? slugCand.trim() : String(slugCand?.key || slugCand?.slug || slugCand?.id || '').trim();
+            if (!s) continue;
+            const logo = lookupRegistryLogo(s);
+            if (logo) { launchpadIcon = logo; break; }
+          }
+        }
+        const mcNum = Number(snap?.market_cap_usd);
+        if (Number.isFinite(mcNum) && mcNum > 0) {
+          mc = mcNum >= 1e6 ? ('$' + (mcNum / 1e6).toFixed(2).replace(/\.00$/, '') + 'M')
+            : mcNum >= 1e3 ? ('$' + (mcNum / 1e3).toFixed(1).replace(/\.0$/, '') + 'K')
+            : ('$' + Math.round(mcNum));
+        }
+        return { sym, avatar, launchpadIcon, mc };
+      };
+
       const saved = JSON.parse(localStorage.getItem('xxyy_basedbot_recent_v1') || '[]');
       if (Array.isArray(saved)) {
         for (const it of saved) {
-          if (!it?.href || seen.has(it.href.toLowerCase())) continue;
-          seen.add(it.href.toLowerCase());
-          out.push(it);
+          if (!it?.href) continue;
+          const hk = it.href.toLowerCase();
+          if (byHref.has(hk)) continue;
+          const cleanIt = {
+            ...it,
+            avatar: safeImgUrl(it.avatar),
+            fallbackAvatar: safeImgUrl(it.fallbackAvatar),
+            launchpadIcon: safeImgUrl(it.launchpadIcon)
+          };
+          if (!cleanIt.launchpadIcon && cleanIt.launchpad) {
+            cleanIt.launchpadIcon = lookupRegistryLogo(cleanIt.launchpad);
+          }
+          if ((!cleanIt.avatar || !cleanIt.launchpadIcon || isUuidIcon(cleanIt.avatar)) && cleanIt.addr && cleanIt.chain) {
+            const cidEntry = Object.entries(chainMap).find(([, slug]) => slug === cleanIt.chain)?.[0] || '';
+            const addrCands = /^0x/i.test(cleanIt.addr) ? [...new Set([cleanIt.addr, cleanIt.addr.toLowerCase()])] : [cleanIt.addr];
+            let foundSnap = false;
+            for (const cidKey of [cidEntry, cleanIt.chain].filter(Boolean)) {
+              for (const aCand of addrCands) {
+                try {
+                  const snap = JSON.parse(localStorage.getItem(`tsnap:v1:${cidKey}:${aCand}`) || 'null')?.d;
+                  if (snap) {
+                    const vis = extractSnapVisuals(snap, null);
+                    if (!cleanIt.avatar && vis.avatar) cleanIt.avatar = vis.avatar;
+                    else if (isUuidIcon(cleanIt.avatar) && vis.avatar && !isUuidIcon(vis.avatar)) {
+                      cleanIt.fallbackAvatar = cleanIt.avatar;
+                      cleanIt.avatar = vis.avatar;
+                    }
+                    if (!cleanIt.launchpadIcon && vis.launchpadIcon) cleanIt.launchpadIcon = vis.launchpadIcon;
+                    if (!cleanIt.mc && vis.mc) cleanIt.mc = vis.mc;
+                    foundSnap = true;
+                    break;
+                  }
+                } catch {}
+              }
+              if (foundSnap) break;
+            }
+          }
+          byHref.set(hk, cleanIt);
+          out.push(cleanIt);
         }
       }
       const rawRecent = JSON.parse(localStorage.getItem('basedbot_recently_viewed') || '[]');
@@ -1060,25 +1222,33 @@
           const ch = chainMap[cid] || 'elysium';
           if (!addr) continue;
           const href = `/token/${ch}/${addr}`;
-          if (seen.has(href.toLowerCase())) continue;
-          seen.add(href.toLowerCase());
+          const hk = href.toLowerCase();
           let sym = addr.slice(0, 6) + '…' + addr.slice(-4);
           let avatar = '';
+          let launchpadIcon = '';
           let mc = '';
           try {
             const snap = JSON.parse(localStorage.getItem(`tsnap:v1:${cid}:${addr}`) || 'null')?.d;
-            if (snap) {
-              sym = snap.symbol || snap.name || sym;
-              if (snap.uuid) avatar = `https://storage.basedbot.app/token/${snap.uuid}/icon${snap.media_version ? '?v=' + snap.media_version : ''}`;
-              const mcNum = Number(snap.market_cap_usd);
-              if (Number.isFinite(mcNum) && mcNum > 0) {
-                mc = mcNum >= 1e6 ? ('$' + (mcNum / 1e6).toFixed(2).replace(/\.00$/, '') + 'M')
-                  : mcNum >= 1e3 ? ('$' + (mcNum / 1e3).toFixed(1).replace(/\.0$/, '') + 'K')
-                  : ('$' + Math.round(mcNum));
-              }
-            }
+            const vis = extractSnapVisuals(snap, row);
+            if (vis.sym) sym = vis.sym;
+            avatar = vis.avatar;
+            launchpadIcon = vis.launchpadIcon;
+            mc = vis.mc;
           } catch {}
-          out.push({ title: sym, symbol: sym, chain: ch, href, avatar, mc, pct: '' });
+          const existing = byHref.get(hk);
+          if (existing) {
+            if (!existing.avatar && avatar) existing.avatar = avatar;
+            else if (isUuidIcon(existing.avatar) && avatar && !isUuidIcon(avatar)) {
+              existing.fallbackAvatar = existing.avatar;
+              existing.avatar = avatar;
+            }
+            if (!existing.launchpadIcon && launchpadIcon) existing.launchpadIcon = launchpadIcon;
+            if (!existing.mc && mc) existing.mc = mc;
+            continue;
+          }
+          const rec = { title: sym, symbol: sym, chain: ch, href, avatar, launchpadIcon, mc, pct: '' };
+          byHref.set(hk, rec);
+          out.push(rec);
         }
       }
       return out.slice(0, 20);
@@ -1118,13 +1288,32 @@
       const rowsHtml = items.length
         ? items.map(item => `
             <a class="xxbb-rec-item" href="${escHtml(item.href)}">
-              <span class="xxbb-rec-av">${item.avatar ? `<img src="${escHtml(item.avatar)}" alt="" referrerpolicy="no-referrer">` : escHtml(String(item.symbol || item.title || '?').slice(0, 2).toUpperCase())}</span>
+              <span class="xxbb-rec-av"><span class="xxbb-rec-av-inner" data-rec-fb="${escHtml(String(item.symbol || item.title || '?').slice(0, 2).toUpperCase())}">${item.avatar ? `<img src="${escHtml(item.avatar)}" alt="" referrerpolicy="no-referrer"${item.fallbackAvatar ? ` data-fb-src="${escHtml(item.fallbackAvatar)}"` : ''}>` : escHtml(String(item.symbol || item.title || '?').slice(0, 2).toUpperCase())}</span>${item.launchpadIcon ? `<span class="xxbb-rec-lp"><img src="${escHtml(item.launchpadIcon)}" alt="" referrerpolicy="no-referrer"></span>` : ''}</span>
               <span class="xxbb-rec-sym">${escHtml(item.symbol || item.title || '')}</span>
               <span class="xxbb-rec-chain">${escHtml(item.chain || '')}</span>
               ${item.mc ? `<span class="xxbb-rec-mc">${escHtml(item.mc)}</span>` : ''}
             </a>`).join('')
         : `<div class="xxbb-rec-empty">${escHtml(c.recentEmpty)}</div>`;
       quickNavPopHost.innerHTML = `<div class="xxbb-pop-head"><span>${escHtml(c.recentTitle)}</span><span>${items.length}</span></div><div class="xxbb-rec-list">${rowsHtml}</div>`;
+      for (const avImg of quickNavPopHost.querySelectorAll?.('.xxbb-rec-av-inner img') || []) {
+        avImg.onerror = () => {
+          const fb = avImg.getAttribute?.('data-fb-src') || '';
+          if (fb && fb !== avImg.src) {
+            avImg.removeAttribute?.('data-fb-src');
+            avImg.src = fb;
+            return;
+          }
+          const wrap = avImg.parentElement;
+          const glyph = wrap?.getAttribute?.('data-rec-fb') || '?';
+          avImg.remove();
+          if (wrap) wrap.textContent = glyph;
+        };
+      }
+      for (const lpImg of quickNavPopHost.querySelectorAll?.('.xxbb-rec-lp img') || []) {
+        lpImg.onerror = () => {
+          lpImg.parentElement?.remove();
+        };
+      }
     } else if (quickNavPopKind === 'config') {
       const pool = globalThis.xxBasedbotPrefs?.navPool || ['recent', 'hold', 'fav', 'hot', 'track', 'social'];
       const cur = Array.isArray(state.opts.navItems) ? state.opts.navItems : pool;
@@ -1445,6 +1634,8 @@
       .token-order-btn:hover:not(:disabled){border-color:#444654;color:#fdfbfc}
       .token-order-btn[aria-pressed="true"]{background:rgba(86,138,250,.18);border-color:#568afa;color:#dce6ff;font-weight:600}
       .token-order-btn:disabled{opacity:.42;cursor:not-allowed}
+      .token-24h-opts{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px}
+      .token-24h-opts .chip{font-size:10px;padding:3px 6px;text-align:center}
       .view-zoom-mod{display:flex;flex-direction:column;gap:6px}
       .view-zoom-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
       .view-zoom-meta{display:inline-flex;align-items:center;gap:4px;flex:none}
@@ -1487,7 +1678,20 @@
       else if (action === 'lang') globalThis.xxBasedbotPrefs?.lang(state.language === 'zh' ? 'en' : 'zh');
       else if (action === 'mode') globalThis.xxBasedbotPrefs?.mode(val);
       else if (action === 'part') globalThis.xxBasedbotPrefs?.part(part, val);
-      else if (action === 'opt') globalThis.xxBasedbotPrefs?.opt(opt, !state.opts[opt]);
+      else if (action === 'opt') {
+        if (e?.isTrusted === false) return;
+        if (opt === 'trackToken24h') {
+          const next = state.opts?.trackToken24h === false;
+          btn.setAttribute('aria-pressed', String(next));
+          commitTrackToken24h(next);
+        } else if (opt === 'headerToken24h') {
+          const next = state.opts?.headerToken24h === false;
+          btn.setAttribute('aria-pressed', String(next));
+          commitHeaderToken24h(next);
+        } else {
+          globalThis.xxBasedbotPrefs?.opt(opt, !state.opts[opt]);
+        }
+      }
       else if (action === 'navItem') toggleNavItem(btn.dataset.nav);
       else if (action === 'addCol') globalThis.xxBasedbotPrefs?.addCol();
       else if (action === 'colWidthReset') {
@@ -1902,6 +2106,9 @@
       return `<div class="col-font-preset-row" data-col-id="${safeId}"><span class="col-font-preset-label">${label}</span><div class="col-font-preset-ctrl" role="group" aria-label="${label} · ${fontGroupSuffix}">${pillsHtml}</div></div>`;
     }).join('')}</div>`;
     const priceTop = Boolean(state.opts?.tokenPriceTop);
+    const track24On = state.opts?.trackToken24h !== false;
+    const header24On = state.opts?.headerToken24h !== false;
+    const toggle24hHtml = `<div class="token-24h-opts" data-part="token-24h-opts"><button type="button" class="chip" data-action="opt" data-opt="trackToken24h" aria-pressed="${track24On}" ${state.mode !== 'native' ? '' : 'disabled'}>${c.opts.trackToken24h}</button><button type="button" class="chip" data-action="opt" data-opt="headerToken24h" aria-pressed="${header24On}" ${state.mode !== 'native' ? '' : 'disabled'}>${c.opts.headerToken24h}</button></div>`;
     const orderTitle = escHtml(zh ? '代币卡片指标顺序' : 'Token metric order');
     const orderChangeTop = escHtml(zh ? '涨幅在上 / 价格在下' : 'Change top / Price bottom');
     const orderPriceTop = escHtml(zh ? '价格在上 / 涨幅在下' : 'Price top / Change bottom');
@@ -1970,6 +2177,7 @@
           ${colBgsHtml}
           ${colFontPresetsHtml}
           ${tokenOrderHtml}
+          ${toggle24hHtml}
         </div>
         <div class="mod">
           <div class="mod-main"><span class="mod-name">${c.navTitle}</span>${chipHtml('quickNav', state.mode !== 'native' && !sidebarOn)}</div>
@@ -2071,11 +2279,558 @@
     }
   }
 
+  const HEADER_24H_CHAIN_IDS = Object.freeze({
+    solana: ['-1', 'solana', 'sol', '501'],
+    eth: ['1', 'eth', 'ethereum'],
+    bsc: ['56', 'bsc', 'bnb'],
+    unichain: ['130', 'unichain'],
+    monad: ['143', 'monad'],
+    xlayer: ['196', 'xlayer', 'okb'],
+    stable: ['988', 'stable'],
+    story: ['1514', 'story'],
+    abstract: ['2741', 'abstract'],
+    tempo: ['4217', 'tempo'],
+    megaeth: ['4326', 'megaeth'],
+    robinhood: ['4663', 'robinhood'],
+    arc: ['5042', 'arc'],
+    base: ['8453', 'base'],
+    plasma: ['9745', 'plasma'],
+    arbitrum: ['42161', 'arbitrum', 'arb'],
+    avalanche: ['43114', 'avalanche', 'avax'],
+    ink: ['57073', 'ink'],
+    elysium: ['99901', 'elysium'],
+    hyperevm: ['645749', 'hyperevm', 'hype', '999']
+  });
+
+  const HEADER_24H_ID_TO_SLUG = Object.freeze({
+    '-1': 'solana', '501': 'solana', '1': 'eth', '56': 'bsc', '130': 'unichain',
+    '143': 'monad', '196': 'xlayer', '988': 'stable', '1514': 'story', '2741': 'abstract',
+    '4217': 'tempo', '4326': 'megaeth', '4663': 'robinhood', '5042': 'arc', '8453': 'base',
+    '9745': 'plasma', '42161': 'arbitrum', '43114': 'avalanche', '57073': 'ink',
+    '99901': 'elysium', '645749': 'hyperevm', '999': 'hyperevm'
+  });
+
+  function normalizeHeaderChainKey(raw = '') {
+    const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+    if (!s) return '';
+    if (HEADER_24H_ID_TO_SLUG[s]) return HEADER_24H_ID_TO_SLUG[s];
+    const eip = s.match(/^eip155:(-?\d+)$/);
+    if (eip && HEADER_24H_ID_TO_SLUG[eip[1]]) return HEADER_24H_ID_TO_SLUG[eip[1]];
+    if (s === 'sol' || s === 'solana') return 'solana';
+    if (s === 'ethereum' || s === 'eth') return 'eth';
+    if (s === 'bnb' || s === 'bnbchain' || s === 'bsc') return 'bsc';
+    if (s === 'arb' || s === 'arbitrum') return 'arbitrum';
+    if (s === 'avax' || s === 'avalanche') return 'avalanche';
+    if (s === 'hype' || s === 'hyperevm') return 'hyperevm';
+    if (s === 'rbh' || s === 'robinhood') return 'robinhood';
+    if (s === 'uni' || s === 'unichain') return 'unichain';
+    if (s === 'abs' || s === 'abstract') return 'abstract';
+    if (s === 'ely' || s === 'lava' || s === 'elysium') return 'elysium';
+    if (s === 'okb' || s === 'x_layer' || s === 'x-layer' || s === 'xlayer') return 'xlayer';
+    return s;
+  }
+
+  function parseHeader24hPctSpec(raw) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+    if (typeof raw === 'object') {
+      const inner = raw.percent ?? raw.pct ?? raw.value ?? raw.change ?? raw['24h'];
+      if (inner !== undefined && inner !== null && typeof inner !== 'object') return parseHeader24hPctSpec(inner);
+      return null;
+    }
+    let num;
+    if (typeof raw === 'number') {
+      num = raw;
+    } else {
+      const s = String(raw).trim();
+      if (!s || /^(?:--|—|-|null|undefined|nan|infinity)$/i.test(s)) return null;
+      num = Number((s.endsWith('%') ? s.slice(0, -1).trim() : s).replace(/,/g, ''));
+    }
+    if (!Number.isFinite(num)) return null;
+    const text = num === 0
+      ? '0.00%'
+      : ((num > 0 ? '+' : '-') + (Math.abs(num) >= 1000 ? Math.round(Math.abs(num)) : (Math.abs(num) >= 100 ? Math.abs(num).toFixed(1) : Math.abs(num).toFixed(2))) + '%');
+    return { num, text, dir: num > 0 ? 'up' : (num < 0 ? 'down' : 'flat'), down: num < 0 };
+  }
+
+  function extractHeader24hPctFromObj(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    const sources = [obj];
+    for (const sub of ['token', 'baseToken', 'base_token', 'tokenInfo', 'token_info', 'pair', 'stats', 'metrics', 'market', 'marketData', 'summary']) {
+      if (obj[sub] && typeof obj[sub] === 'object' && !Array.isArray(obj[sub])) sources.push(obj[sub]);
+    }
+    if (Array.isArray(obj.pools) && obj.pools[0] && typeof obj.pools[0] === 'object') {
+      sources.push(obj.pools[0]);
+      if (obj.pools[0].stats && typeof obj.pools[0].stats === 'object') sources.push(obj.pools[0].stats);
+    }
+    for (const s of sources) {
+      for (const k of [
+        'pct24hNum', 'pct24h', 'price_change_24h', 'priceChange24h', 'priceChange24H',
+        'price_change_percent_24h', 'priceChangePercent24h', 'price_change_percentage_24h',
+        'percent_24h', 'pct_24h', 'change24h', 'change_24h', 'change24H', 'h24', 'chg24h',
+        'change_pct_24h', 'price_24h_change', 'price_change_24h_percent', 'changePercent24h',
+        'pctChange24h', 'dailyChange', '24h', 'price_change', 'priceChange'
+      ]) {
+        if (s[k] !== undefined && s[k] !== null && s[k] !== '') {
+          const spec = parseHeader24hPctSpec(s[k]);
+          if (spec) return spec;
+        }
+      }
+      const p24 = Number(s.price_24h ?? s.price24h);
+      const curP = Number(s.price_usd ?? s.priceUsd ?? s.uprice ?? s.price ?? s.current_price_usd);
+      if (Number.isFinite(p24) && p24 > 0 && Number.isFinite(curP) && curP > 0) {
+        const spec = parseHeader24hPctSpec(((curP - p24) / p24) * 100);
+        if (spec) return spec;
+      }
+    }
+    return null;
+  }
+
+  const header24hMemMap = new Map();
+  const header24hFetchCooldown = new Map();
+  const header24hFetchInFlight = new Set();
+
+  function rememberHeader24hSpec(chain, addr, spec, persistLs = true) {
+    const rawAddr = String(addr || '').trim();
+    if (!rawAddr || !spec) return false;
+    const normChain = normalizeHeaderChainKey(chain);
+    const normAddr = /^0x/i.test(rawAddr) ? rawAddr.toLowerCase() : rawAddr;
+    const key = (normChain || '*') + ':' + normAddr;
+    const now = Date.now();
+    const prev = header24hMemMap.get(key);
+    header24hMemMap.set(key, { ...spec, ts: now });
+    header24hMemMap.set('*:' + normAddr, { ...spec, ts: now });
+    if (persistLs && typeof localStorage !== 'undefined') {
+      try {
+        let mMap = JSON.parse(localStorage.getItem('xxyy_basedbot_metrics') || '{}');
+        if (!mMap || typeof mMap !== 'object' || Array.isArray(mMap)) mMap = {};
+        const cur = mMap[key];
+        if (!cur || cur.pct24h !== spec.text || cur.pct24hNum !== spec.num) {
+          mMap[key] = { pct24h: spec.text, pct24hNum: spec.num, ts: now };
+          const entries = Object.entries(mMap);
+          if (entries.length > 200) {
+            entries.sort((a, b) => (Number(b[1]?.ts) || 0) - (Number(a[1]?.ts) || 0));
+            mMap = Object.fromEntries(entries.slice(0, 200));
+          }
+          localStorage.setItem('xxyy_basedbot_metrics', JSON.stringify(mMap));
+        }
+      } catch {}
+    }
+    return !prev || prev.text !== spec.text || prev.num !== spec.num;
+  }
+
+  function ingestHeader24hPayload(body, chainHint = '', targetAddr = '') {
+    if (!body || typeof body !== 'object') return false;
+    let matched = false;
+    const normTarget = targetAddr ? (/^0x/i.test(targetAddr) ? targetAddr.toLowerCase() : targetAddr) : '';
+    const seen = new Set();
+    const stack = [body];
+    let steps = 0;
+    while (stack.length && steps++ < 500) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (let i = node.length - 1; i >= 0 && i >= node.length - 120; i--) stack.push(node[i]);
+        continue;
+      }
+      const addr = String(
+        node.tokenAddress || node.token_address || node.baseAddress || node.base_address
+        || node.baseMint || node.base_mint || node.mint || node.ca || node.address || node.addr
+        || node.token?.address || node.baseToken?.address || ''
+      ).trim();
+      if (addr) {
+        const normA = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+        const spec = extractHeader24hPctFromObj(node);
+        if (spec) {
+          const ch = normalizeHeaderChainKey(node.chain || node.chainSlug || node.chain_slug || node.chainId || node.chain_id || chainHint);
+          rememberHeader24hSpec(ch, addr, spec, !normTarget || normA === normTarget);
+          if (!normTarget || normA === normTarget) matched = true;
+        }
+      }
+      for (const k of ['data', 'tokens', 'token', 'list', 'items', 'rows', 'records', 'batch', 'args', 'payload', 'result']) {
+        if (node[k] && typeof node[k] === 'object') stack.push(node[k]);
+      }
+      if (!addr && body === node) {
+        for (const [k, v] of Object.entries(node)) {
+          if (v && typeof v === 'object' && !Array.isArray(v) && k.length >= 16) {
+            const spec = extractHeader24hPctFromObj(v);
+            if (spec) {
+              const ch = normalizeHeaderChainKey(v.chain || v.chainId || chainHint);
+              rememberHeader24hSpec(ch, k, spec, !normTarget || k.toLowerCase() === normTarget.toLowerCase());
+              const normK = /^0x/i.test(k) ? k.toLowerCase() : k;
+              if (!normTarget || normK === normTarget) matched = true;
+            }
+          }
+        }
+      }
+    }
+    return matched;
+  }
+
+  function readToken24hPctSpec(chain, addr) {
+    const rawAddr = String(addr || '').trim();
+    if (!rawAddr) return null;
+    const normChain = normalizeHeaderChainKey(chain);
+    const normAddr = /^0x/i.test(rawAddr) ? rawAddr.toLowerCase() : rawAddr;
+    try {
+      const fromSidebar = globalThis.xxBasedbotSidebarHelpers?.getToken24hPct?.(normChain, rawAddr);
+      if (fromSidebar && (Number.isFinite(fromSidebar.num) || fromSidebar.pct)) {
+        const spec = parseHeader24hPctSpec(fromSidebar.num ?? fromSidebar.pct);
+        if (spec) return spec;
+      }
+    } catch {}
+    let bestSpec = null;
+    let bestTs = -1;
+    const memHit = (normChain ? header24hMemMap.get(normChain + ':' + normAddr) : null) || header24hMemMap.get('*:' + normAddr) || null;
+    if (memHit && Number.isFinite(memHit.num)) {
+      bestSpec = { num: memHit.num, text: memHit.text, dir: memHit.dir, down: memHit.down };
+      bestTs = Number(memHit.ts) || 0;
+    }
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const mMap = JSON.parse(localStorage.getItem('xxyy_basedbot_metrics') || '{}');
+        if (mMap && typeof mMap === 'object') {
+          const entry = (normChain ? mMap[normChain + ':' + normAddr] : null) || mMap['*:' + normAddr] || null;
+          if (entry) {
+            const spec = parseHeader24hPctSpec(entry.pct24hNum ?? entry.pct24h);
+            const eTs = Number(entry.ts) || 0;
+            if (spec && (!bestSpec || eTs >= bestTs)) {
+              bestSpec = spec;
+              bestTs = eTs;
+            }
+          }
+        }
+      } catch {}
+      const addrCands = /^0x/i.test(rawAddr) ? [...new Set([rawAddr, rawAddr.toLowerCase()])] : [rawAddr];
+      const cidList = [...new Set([...(HEADER_24H_CHAIN_IDS[normChain] || []), normChain].filter(Boolean))];
+      let hitSnap = false;
+      for (const cid of cidList) {
+        for (const aCand of addrCands) {
+          try {
+            const parsed = JSON.parse(localStorage.getItem(`tsnap:v1:${cid}:${aCand}`) || 'null');
+            const snap = parsed?.d || parsed?.data || (parsed && typeof parsed === 'object' ? parsed : null);
+            if (snap && typeof snap === 'object') {
+              const spec = extractHeader24hPctFromObj(snap);
+              const sTs = Number(parsed?.ts ?? snap.ts) || 0;
+              if (spec && (!bestSpec || sTs > bestTs)) {
+                bestSpec = spec;
+                bestTs = sTs;
+                hitSnap = true;
+              }
+            }
+          } catch {}
+        }
+      }
+      if (!hitSnap && typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+        const tailLower = ':' + normAddr.toLowerCase();
+        for (let i = 0; i < localStorage.length && i < 600; i++) {
+          const lk = localStorage.key(i);
+          if (!lk || !lk.startsWith('tsnap:v1:')) continue;
+          if (!lk.toLowerCase().endsWith(tailLower)) continue;
+          try {
+            const parsed = JSON.parse(localStorage.getItem(lk) || 'null');
+            const snap = parsed?.d || parsed?.data || (parsed && typeof parsed === 'object' ? parsed : null);
+            if (snap && typeof snap === 'object') {
+              const spec = extractHeader24hPctFromObj(snap);
+              const sTs = Number(parsed?.ts ?? snap.ts) || 0;
+              if (spec && (!bestSpec || sTs > bestTs)) {
+                bestSpec = spec;
+                bestTs = sTs;
+              }
+            }
+          } catch {}
+        }
+      }
+    }
+    return bestSpec;
+  }
+
+  let lastFiberNudgeAt = 0;
+
+  function nudgeHeaderFiberSync() {
+    const now = Date.now();
+    if (now - lastFiberNudgeAt < 1200) return;
+    lastFiberNudgeAt = now;
+    if (root?.dataset) root.dataset.xxyyBbSyncMetrics = String(now);
+  }
+
+  function scheduleHeaderToken24hFetch(chain, addr) {
+    if (typeof fetch !== 'function' || isHidden()) return;
+    const normChain = normalizeHeaderChainKey(chain);
+    const rawAddr = String(addr || '').trim();
+    if (!normChain || !rawAddr) return;
+    const normAddr = /^0x/i.test(rawAddr) ? rawAddr.toLowerCase() : rawAddr;
+    const key = normChain + ':' + normAddr;
+    if (header24hFetchInFlight.has(key)) return;
+    const now = Date.now();
+    if (now - (header24hFetchCooldown.get(key) || 0) < 15000) return;
+    const cidList = HEADER_24H_CHAIN_IDS[normChain];
+    if (!cidList || !cidList.length) return;
+    const cid = cidList[0];
+    header24hFetchCooldown.set(key, now);
+    header24hFetchInFlight.add(key);
+
+    const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? location.origin : 'https://basedbot.app';
+    const tryPost = async (baseOrigin, chainParam) => {
+      try {
+        const res = await fetch(`${baseOrigin}/api/tokens`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ addresses: [rawAddr], chains: String(chainParam), timeframe: '24h' })
+        });
+        if (!res || !res.ok) return { ok: false, status: res?.status || 0, hit: false };
+        const json = await res.json();
+        const hit = ingestHeader24hPayload(json, normChain, rawAddr);
+        return { ok: true, status: res.status, hit };
+      } catch {
+        return { ok: false, status: 0, hit: false };
+      }
+    };
+    const tryGetDetail = async (baseOrigin, chainParam) => {
+      try {
+        const res = await fetch(`${baseOrigin}/api/token/${encodeURIComponent(String(chainParam))}/${encodeURIComponent(rawAddr)}`, {
+          method: 'GET',
+          credentials: 'include'
+        });
+        if (!res || !res.ok) return { ok: false, status: res?.status || 0, hit: false };
+        const json = await res.json();
+        const hit = ingestHeader24hPayload(json, normChain, rawAddr);
+        return { ok: true, status: res.status, hit };
+      } catch {
+        return { ok: false, status: 0, hit: false };
+      }
+    };
+
+    Promise.resolve().then(async () => {
+      try {
+        const origins = origin !== 'https://api.basedbot.app' ? [origin, 'https://api.basedbot.app'] : [origin];
+        const postCids = [...new Set([cid, ...cidList.filter(c => /^-?\d+$/.test(String(c)))])];
+        let r = { ok: false, status: 0, hit: false };
+        for (const postCid of postCids) {
+          for (const baseOrigin of origins) {
+            r = await tryPost(baseOrigin, postCid);
+            if (r.hit) break;
+          }
+          if (r.hit) break;
+        }
+        if (!r.hit) {
+          const getCids = [...new Set([...cidList, normChain].filter(Boolean).map(String))];
+          for (const getCid of getCids) {
+            for (const baseOrigin of origins) {
+              r = await tryGetDetail(baseOrigin, getCid);
+              if (r.hit) break;
+            }
+            if (r.hit) break;
+          }
+        }
+        if (r.hit && !isHidden()) {
+          syncHeaderToken24h();
+        }
+      } finally {
+        header24hFetchInFlight.delete(key);
+      }
+    });
+  }
+
+  function clearHeaderToken24hBadges(keepEl = null, keepHost = null) {
+    for (const el of document.querySelectorAll?.('[data-xxbb-header-24h]') || []) {
+      if (el !== keepEl) el.remove();
+    }
+    for (const hostEl of document.querySelectorAll?.('[data-xxbb-header-24h-host]') || []) {
+      if (hostEl !== keepHost) hostEl.removeAttribute('data-xxbb-header-24h-host');
+    }
+  }
+
+  function findTokenDetailInfoBar() {
+    const EXCLUDE_SEL = 'header, .footer-bar, [data-xxbb-sb-dock], [data-xxbb-sb], [data-xxbb-watchlist-bar], [data-xxbb-trade-pane], [data-xxbb-dashboard], [role="dialog"], [aria-modal="true"]';
+    const CHART_TOOLBAR_RE = /(?:\bIndicators\b|气泡|线条|\bBubbles\b|\bLines\b)/i;
+    const MULTI_TF_RE = /\b(?:1s|5s|15s|30s)\b[\s\S]{0,40}\b(?:1m|5m|15m|1h)\b/i;
+    const isExcluded = el => Boolean(!el || el.closest?.(EXCLUDE_SEL));
+    const csFn = typeof getComputedStyle === 'function' ? getComputedStyle : null;
+    const isHorizontalFlex = el => {
+      const cls = String(el?.className || '');
+      if (csFn) {
+        try {
+          const cs = csFn(el);
+          if (cs?.display === 'none' || cs?.visibility === 'hidden') return false;
+          if (cs?.display && cs.display.includes('flex')) {
+            if (cs.flexDirection && cs.flexDirection.startsWith('column')) return false;
+            return true;
+          }
+          if (cs?.display && cs.display !== 'flex' && cs.display !== 'inline-flex') {
+            if (!/\bflex\b/.test(cls)) return false;
+          }
+        } catch {}
+      }
+      if (/\bflex-col\b/.test(cls) && !/\b(?:md:|lg:)?flex-row\b/.test(cls)) return false;
+      return /\bflex\b/.test(cls) || /\bflex-row\b/.test(cls);
+    };
+    const scoreInfoBar = (el, baseBoost = 0) => {
+      if (!el || isExcluded(el)) return -1;
+      if (el.querySelector?.('iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"], table.w-full.table-fixed, [data-xxbb-sb-dock]')) return -1;
+      const cls = String(el.className || '');
+      if (/\bflex-col\b/.test(cls) && !/\b(?:md:|lg:)?flex-row\b/.test(cls)) return -1;
+      const txt = String(el.textContent || '').trim();
+      if (!txt || txt.length > 720) return -1;
+      if (CHART_TOOLBAR_RE.test(txt) || MULTI_TF_RE.test(txt)) return -1;
+      const hasStrongMetrics = /(?:MC|Mkt\s*Cap|Market\s*Cap|Liq|Liquidity|Tax|Fee|流动性|税费|手续费|\$[\d.,]+)/i.test(txt);
+      const hasMetricsText = hasStrongMetrics || /(?:Vol|Volume|Price|市值|价格|成交)/i.test(txt);
+      const hasH1 = Boolean(el.querySelector?.('h1'));
+      if (!hasMetricsText && !hasH1) return -1;
+      const r = el.getBoundingClientRect?.();
+      if (r && ((r.height > 0 && r.height > 140) || (r.width > 0 && r.width < 180))) return -1;
+      const flexRow = isHorizontalFlex(el);
+      if (csFn) {
+        try {
+          const cs = csFn(el);
+          if (cs?.display === 'none' || cs?.visibility === 'hidden') return -1;
+          if (cs?.flexDirection && cs.flexDirection.startsWith('column')) return -1;
+        } catch {}
+      }
+      let score = baseBoost;
+      if (flexRow) score += 200;
+      else score -= 80;
+      if (hasStrongMetrics) score += 130;
+      else if (hasMetricsText) score += 60;
+      if (hasH1) score += 90;
+      if (hasH1 && hasStrongMetrics) score += 60;
+      if ((el.children?.length || 0) >= 2) score += 30;
+      if (r && r.width >= 360) score += 30;
+      if (r && r.width >= 600) score += 25;
+      if (r && r.height > 0 && r.height <= 96) score += 25;
+      if (!/\bflex-wrap\b/.test(cls)) score += 10;
+      if (el.getAttribute?.('data-xxbb-token-bar') === 'true') score += 80;
+      return score;
+    };
+
+    const chartFrame = findChartFrame();
+    if (chartFrame) {
+      let bestAll = null;
+      let bestAllScore = -1;
+      let cur = chartFrame.parentElement;
+      for (let depth = 0; cur && cur !== document.body && cur !== root && depth < 8; depth++, cur = cur.parentElement) {
+        let sib = cur.previousElementSibling;
+        while (sib) {
+          const s0 = scoreInfoBar(sib, 100 - depth * 6);
+          if (s0 > bestAllScore) { bestAllScore = s0; bestAll = sib; }
+          const sibFlex = isHorizontalFlex(sib);
+          const sibRect = sib.getBoundingClientRect?.();
+          const sibW = sibRect && Number.isFinite(sibRect.width) ? sibRect.width : 0;
+          const innerBars = sib.querySelectorAll?.('div') || [];
+          let inspected = 0;
+          for (const inner of innerBars) {
+            if (++inspected > 80) break;
+            const innerRect = inner.getBoundingClientRect?.();
+            const innerW = innerRect && Number.isFinite(innerRect.width) ? innerRect.width : 0;
+            // Only boost inner over outer if outer is non-flex OR inner spans almost full width of outer
+            const innerSpansFull = !sibW || !innerW || innerW >= sibW * 0.85;
+            const innerBoost = (!sibFlex || innerSpansFull) ? (115 - depth * 6) : (85 - depth * 6);
+            const s1 = scoreInfoBar(inner, innerBoost);
+            if (s1 > bestAllScore) { bestAllScore = s1; bestAll = inner; }
+          }
+          sib = sib.previousElementSibling;
+        }
+      }
+      if (bestAll && bestAllScore > 0) return bestAll;
+    }
+
+    const host = document.querySelector?.('main') || findPageRoot();
+    const candPool = new Set();
+    for (const h1El of host?.querySelectorAll?.('h1') || []) {
+      let p = h1El.parentElement;
+      for (let d = 0; d < 4 && p && p !== document.body && p !== root; d++, p = p.parentElement) candPool.add(p);
+    }
+    let inspected = 0;
+    for (const cand of host?.querySelectorAll?.('div') || []) {
+      if (++inspected > 400) break;
+      candPool.add(cand);
+    }
+    let bestCand = null;
+    let bestScore = -1;
+    for (const cand of candPool) {
+      let sc = scoreInfoBar(cand, 40);
+      if (sc <= 0) continue;
+      const candW = cand.getBoundingClientRect?.()?.width || 0;
+      let anc = cand.parentElement;
+      for (let up = 0; up < 3 && anc && anc !== host && anc !== document.body && anc !== root; up++, anc = anc.parentElement) {
+        if (scoreInfoBar(anc, 40) > 0 && isHorizontalFlex(anc)) {
+          const ancW = anc.getBoundingClientRect?.()?.width || 0;
+          if (ancW && candW && ancW > candW * 1.15) {
+            sc -= 50;
+            break;
+          }
+        }
+      }
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestCand = cand;
+      }
+    }
+    return bestCand;
+  }
+
+  function syncHeaderToken24h() {
+    const pathname = typeof location !== 'undefined' ? String(location.pathname || '') : '';
+    const m = pathname.match(/\/token\/([^/]+)\/([^/?#]+)/i);
+    if (!m || !state.allowed || state.mode === 'native' || state.opts?.headerToken24h === false) {
+      clearHeaderToken24hBadges();
+      return null;
+    }
+    let ch = '';
+    let addr = '';
+    try {
+      ch = normalizeHeaderChainKey(decodeURIComponent(m[1]));
+      addr = decodeURIComponent(m[2]).trim();
+    } catch {
+      clearHeaderToken24hBadges();
+      return null;
+    }
+    const spec = readToken24hPctSpec(ch, addr);
+    if (!spec) {
+      clearHeaderToken24hBadges();
+      nudgeHeaderFiberSync();
+      scheduleHeaderToken24hFetch(ch, addr);
+      return null;
+    }
+    const infoBar = findTokenDetailInfoBar();
+    if (!infoBar) {
+      clearHeaderToken24hBadges();
+      return null;
+    }
+    let badge = infoBar.querySelector?.('[data-xxbb-header-24h="true"]') || null;
+    clearHeaderToken24hBadges(badge, infoBar);
+    if (infoBar.getAttribute?.('data-xxbb-header-24h-host') !== 'true') {
+      infoBar.setAttribute?.('data-xxbb-header-24h-host', 'true');
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'xxbb-header-24h';
+      badge.setAttribute('data-xxbb-header-24h', 'true');
+      badge.dataset.xxbbHeader24h = 'true';
+      const lbl = document.createElement('span');
+      lbl.className = 'xxbb-header-24h-lbl';
+      lbl.textContent = '24h';
+      const val = document.createElement('span');
+      val.className = 'xxbb-header-24h-val';
+      badge.append(lbl, val);
+    }
+    badge.dataset.dir = spec.dir;
+    badge.dataset.down = String(spec.down);
+    const valEl = badge.querySelector?.('.xxbb-header-24h-val');
+    if (valEl && valEl.textContent !== spec.text) valEl.textContent = spec.text;
+    if (badge.parentElement !== infoBar || infoBar.lastElementChild !== badge) {
+      infoBar.append(badge);
+    }
+    return badge;
+  }
+
   function syncUI() {
     ensureTrigger();
     ensureFooter();
     ensureQuickNav();
     ensureChartBar();
+    syncHeaderToken24h();
     if (popoverOpen && renderPopover()) {
       positionPopover(lastAnchor);
     }
@@ -2204,6 +2959,34 @@
   });
   window.addEventListener?.('popstate', () => { lastHref = location.href; if (!isHidden()) scheduleScan(60); });
   window.addEventListener?.('hashchange', () => { lastHref = location.href; if (!isHidden()) scheduleScan(60); });
+  window.addEventListener?.('xxbb:tok-metrics-updated', () => { if (!isHidden()) syncHeaderToken24h(); });
+  window.addEventListener?.('storage', ev => {
+    if (!ev || !ev.key || ev.key === 'xxyy_basedbot_metrics' || ev.key.startsWith('tsnap:v1:')) {
+      if (!isHidden()) syncHeaderToken24h();
+    }
+  });
+  window.addEventListener?.('message', ev => {
+    try {
+      const expectedOrigin = typeof location !== 'undefined' ? location.origin : '';
+      if (!expectedOrigin || expectedOrigin === 'null' || ev?.origin !== expectedOrigin) return;
+      const d = ev?.data;
+      if (!d || typeof d !== 'object' || d.__xxbbTap !== 1 || d.v !== 1 || d.status !== 200 || !d.body) return;
+      const p = String(d.path || '');
+      if (
+        d.transport !== 'ws' && d.transport !== 'sse'
+        && !p.startsWith('/api/token') && !p.startsWith('/api/pulse/')
+        && !p.startsWith('/api/watchlist') && !p.startsWith('/api/tracker/')
+        && !p.startsWith('/api/monitor')
+      ) return;
+      const pathname = typeof location !== 'undefined' ? String(location.pathname || '') : '';
+      const tm = pathname.match(/\/token\/([^/]+)\/([^/?#]+)/i);
+      const curCh = tm ? normalizeHeaderChainKey(decodeURIComponent(tm[1])) : '';
+      const curAddr = tm ? decodeURIComponent(tm[2]).trim() : '';
+      if (ingestHeader24hPayload(d.body, curCh, curAddr) && curAddr && !isHidden()) {
+        syncHeaderToken24h();
+      }
+    } catch {}
+  });
   function markActiveTerminalSite() {
     try {
       if (!isHidden() && typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
@@ -2237,12 +3020,13 @@
   forced.addEventListener?.('change', apply);
 
   globalThis.xxBasedbotSync = () => apply();
+  globalThis.xxBasedbotUiHelpers = { ...(globalThis.xxBasedbotUiHelpers || {}), syncHeaderToken24h };
 
   globalThis.xxBasedbotPrefs?.watch((m, l, choices, options) => {
     state.mode = m;
     state.language = l;
     state.parts = choices;
-    state.opts = options || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, ...globalThis.xxBasedbotPrefs.defaults };
+    state.opts = options || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...globalThis.xxBasedbotPrefs.defaults };
     ready = true;
     apply();
   });
