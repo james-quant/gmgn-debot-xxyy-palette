@@ -24,13 +24,14 @@ globalThis.xxMonitorList = (root, local, header, msg, link, zh) => {
     return b;
   };
 
-  let frame = null, clock = 0, scroller = null, signature = '', switched = false, lastDoc = null, attempts = 0;
+  let frame = null, clock = 0, pageTimer = 0, scroller = null, signature = '', switched = false, lastDoc = null, attempts = 0;
   let allItems = [], filterQuery = '', listenersOn = false;
   const prev = btn(say('Previous', '上一页'), () => page(-1));
   const next = btn(say('Next', '下一页'), () => page(1));
   const refresh = btn(say('↻ Refresh', '↻ 刷新'), () => { stop(); startLoad(); });
 
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+  const isSiteDisabled = () => document.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true' || globalThis.xxPrefs?.isEnabled?.() === false;
   function stopClock() {
     if (clock) {
       clearInterval(clock);
@@ -38,22 +39,27 @@ globalThis.xxMonitorList = (root, local, header, msg, link, zh) => {
     }
   }
   function startClock() {
-    if (frame && !clock && !isHidden()) clock = setInterval(poll, 700);
+    if (frame && !clock && !isHidden() && !isSiteDisabled()) clock = setInterval(poll, 700);
   }
   function onVisibility() {
-    if (isHidden()) { stopClock(); return; }
+    if (isHidden() || isSiteDisabled()) { stopClock(); if (isSiteDisabled()) stop(); return; }
     if (frame) { poll(); startClock(); }
   }
   function onPageHide() {
     stopClock();
   }
   function onPageShow() {
+    if (isSiteDisabled()) { stop(); return; }
     if (frame && !isHidden()) { poll(); startClock(); }
+  }
+  function onTapEnabled(ev) {
+    if (ev?.detail?.enabled === false || isSiteDisabled()) stop();
   }
   function attachListeners() {
     if (listenersOn) return;
     listenersOn = true;
     document.addEventListener?.('visibilitychange', onVisibility);
+    document.addEventListener?.('xxyy:tap-enabled', onTapEnabled);
     window.addEventListener?.('pagehide', onPageHide);
     window.addEventListener?.('pageshow', onPageShow);
   }
@@ -61,12 +67,13 @@ globalThis.xxMonitorList = (root, local, header, msg, link, zh) => {
     if (!listenersOn) return;
     listenersOn = false;
     document.removeEventListener?.('visibilitychange', onVisibility);
+    document.removeEventListener?.('xxyy:tap-enabled', onTapEnabled);
     window.removeEventListener?.('pagehide', onPageHide);
     window.removeEventListener?.('pageshow', onPageShow);
   }
 
   function startLoad() {
-    if (frame) return;
+    if (frame || isSiteDisabled()) return;
     attempts = 0;
     attachListeners();
     frame = document.createElement('iframe');
@@ -93,10 +100,11 @@ globalThis.xxMonitorList = (root, local, header, msg, link, zh) => {
   });
 
   function page(dir) {
-    if (scroller) {
+    if (scroller && !isSiteDisabled()) {
       const rows = Math.max(1, Math.floor(scroller.clientHeight / 44));
       scroller.scrollTop += dir * rows * 44;
-      setTimeout(poll, 120);
+      if (pageTimer) clearTimeout(pageTimer);
+      pageTimer = setTimeout(() => { pageTimer = 0; poll(); }, 120);
     }
   }
 
@@ -104,6 +112,7 @@ globalThis.xxMonitorList = (root, local, header, msg, link, zh) => {
 
   function stop() {
     stopClock();
+    if (pageTimer) { clearTimeout(pageTimer); pageTimer = 0; }
     detachListeners();
     frame?.remove();
     frame = null;
@@ -179,7 +188,7 @@ globalThis.xxMonitorList = (root, local, header, msg, link, zh) => {
 
   function poll() {
     if (isHidden()) return;
-    if (!frame || !root.isConnected || !local.contains(frame) || root.dataset.xxDashboard !== 'monitors') {
+    if (isSiteDisabled() || !frame || !root.isConnected || !local.contains(frame) || root.dataset.xxDashboard !== 'monitors') {
       stop();
       return;
     }

@@ -18,13 +18,15 @@
   const CHAIN_IDS_CACHE_KEY = 'xxyy_basedbot_chain_ids_v1';
   const FOLLOWED_X_HANDLES_KEY = 'xxyy_basedbot_x_handles_v1';
   const METRICS_LS_KEY = 'xxyy_basedbot_metrics';
+  const SB_SCROLL_SESSION_KEY = 'xxyy_basedbot_sb_scroll_v1';
   const WARM_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
   const AGE_REFRESH_MS = 15000;
 
-  const OWN_MUT_SEL = '[data-xxbb-sb-dock],[data-xxbb-sb-root],[data-xxbb-sb],[data-xxbb-sb-frame],[data-xxbb-spa-temp],[data-xxyy-basedbot-trigger],[data-xxyy-basedbot-popover-host],[data-xxyy-basedbot-ui],[data-xxbb-header-24h]';
+  const OWN_MUT_SEL = '[data-xxbb-sb-dock],[data-xxbb-sb-root],[data-xxbb-sb],[data-xxbb-sb-frame],[data-xxbb-spa-temp],[data-xxyy-basedbot-trigger],[data-xxyy-basedbot-popover-host],[data-xxyy-basedbot-ui],[data-xxbb-header-24h],[data-xxbb-np-drawer-toggle],[data-xxbb-np-24h]';
 
   function isOwnMutRecord(r) {
     if (!r) return false;
+    if (r.type === 'attributes' && /^data-(?:xxbb|xxyy)-/.test(String(r.attributeName || ''))) return true;
     const isOwnNode = n => Boolean(n && n.nodeType === 1 && (n.matches?.(OWN_MUT_SEL) || n.closest?.(OWN_MUT_SEL)));
     if (isOwnNode(r.target)) return true;
     for (const n of r.addedNodes || []) {
@@ -2177,16 +2179,32 @@
 
   function seedPoolsFromTokenMeta(chain, tokenAddr, pools) {
     const t = String(tokenAddr || '').trim();
-    if (!t || !Array.isArray(pools) || !pools.length) return;
-    for (const p of pools) {
+    if (!t) return;
+    const list = Array.isArray(pools) ? pools : (pools && typeof pools === 'object' ? [pools] : []);
+    if (!list.length) return;
+    for (const p of list) {
       let poolAddr = '';
       if (typeof p === 'string') {
         poolAddr = p.trim();
       } else if (p && typeof p === 'object') {
-        poolAddr = String(p.pool_address || p.poolAddress || p.pair_address || p.pairAddress || p.address || '').trim();
+        poolAddr = String(p.pool_address || p.poolAddress || p.pair_address || p.pairAddress || p.poolId || p.pool_id || p.pairId || p.address || p.id || '').trim();
       }
       if (poolAddr) recordPoolTokenMapping(chain, poolAddr, t);
     }
+  }
+
+  function seedPoolsFromRecord(chain, tokenAddr, rec) {
+    const t = String(tokenAddr || '').trim();
+    if (!t || !rec || typeof rec !== 'object') return;
+    const singlePool = String(
+      rec.pool_address || rec.poolAddress || rec.pair_address || rec.pairAddress
+      || rec.main_pool_address || rec.mainPoolAddress
+      || rec.pool?.address || rec.pool?.pool_address || rec.pool?.poolAddress
+      || rec.pair?.address || rec.pair?.pair_address || rec.pair?.pairAddress || ''
+    ).trim();
+    if (singlePool) recordPoolTokenMapping(chain, singlePool, t);
+    if (rec.pools) seedPoolsFromTokenMeta(chain, t, rec.pools);
+    if (rec.pairs) seedPoolsFromTokenMeta(chain, t, rec.pairs);
   }
 
   function resolvePoolTokenMapping(chain, addr) {
@@ -2258,6 +2276,8 @@
     const isMonitorKind = next.kind === 'monitor' || (Array.isArray(next.wallets) && next.wallets.length > 0);
     const short = shortAddr(addr);
     if (!isTrackKind && (!isNonEmptyVal(next.title) || next.title === short) && isNonEmptyVal(meta.title)) next.title = meta.title;
+    if (isTrackKind && (!isNonEmptyVal(next.symbol) || next.symbol === short) && isNonEmptyVal(meta.title)) next.symbol = meta.title;
+    if (isTrackKind && (!isNonEmptyVal(next.mc) || next.mc === '—') && isNonEmptyVal(meta.mc)) next.mc = meta.mc;
     if (isTrackKind && !isNonEmptyVal(next.tokenAvatar) && isNonEmptyVal(meta.avatar)) next.tokenAvatar = meta.avatar;
     if (!isTrackKind) {
       if (!isNonEmptyVal(next.avatar) && isNonEmptyVal(meta.avatar)) {
@@ -2394,10 +2414,17 @@
     return false;
   }
 
+  let lastMetaStamp = 0;
+  function nextMetaStamp() {
+    const n = Date.now();
+    lastMetaStamp = n > lastMetaStamp ? n : (lastMetaStamp + 1);
+    return lastMetaStamp;
+  }
+
   function ingestBasedbotTokenMeta(body, chainHint = '', opts = {}) {
     const entries = extractEntriesFromMetaPayload(body, chainHint);
     if (!entries.length) return 0;
-    const now = Date.now();
+    const now = nextMetaStamp();
     const touchedCollector = opts?.touched instanceof Set ? opts.touched : new Set();
     let count = 0;
     const persistBatch = [];
@@ -2416,12 +2443,7 @@
         addr = mapped.addr;
         if (!ch && mapped.chain) ch = mapped.chain;
       }
-      if (addr && rawPool) {
-        recordPoolTokenMapping(ch, rawPool, addr);
-      }
-      if (Array.isArray(raw.pools) && addr && !resolvePoolTokenMapping(ch, addr)) {
-        seedPoolsFromTokenMeta(ch, addr, raw.pools);
-      }
+      if (addr) seedPoolsFromRecord(ch, addr, raw);
       const k1 = normalizeMetaKey(ch, addr);
       const k2 = normalizeMetaKey('', addr);
       const prevMeta = (k1 && basedbotTokenMeta.get(k1)) || (k2 && basedbotTokenMeta.get(k2)) || {};
@@ -2573,8 +2595,7 @@
       const poolAddr = String(tok.pool_address || tok.poolAddress || tok.pair_address || tok.pairAddress || tok.main_pool_address || tok.pair?.address || '').trim();
       const mappedTok = addr ? resolvePoolTokenMapping(chain, addr) : null;
       if (mappedTok) addr = mappedTok.addr;
-      if (addr && poolAddr) recordPoolTokenMapping(chain, poolAddr, addr);
-      if (addr && Array.isArray(tok.pools)) seedPoolsFromTokenMeta(chain, addr, tok.pools);
+      if (addr) seedPoolsFromRecord(chain, addr, tok);
       const title = compact(tok.symbol || tok.ticker || tok.name || tok.tokenSymbol || (addr ? shortAddr(addr) : ''));
       if (!title && !addr) continue;
       const href = addr && chain ? `/token/${encodeURIComponent(chain)}/${encodeURIComponent(addr)}` : (sanitizeUrl(tok.href || tok.url) || '');
@@ -2632,7 +2653,7 @@
       const dexHint = !launchpadIcon ? extractBasedbotDexHint(tok) : '';
       const priceNum = extractPriceUsdFromRecord(tok);
       const price = (Number.isFinite(priceNum) && priceNum > 0) ? formatCompactPriceUsd(priceNum) : '';
-      const parsedAt = Date.now();
+      const parsedAt = nextMetaStamp();
 
       out.push(enrichTokenItem({
         kind: 'token',
@@ -2674,6 +2695,10 @@
       let addr = String(raw.address || raw.tokenAddress || raw.token_address || raw.baseAddress || raw.base_address || raw.mint || raw.ca || raw.token?.address || '').trim();
       const mappedMon = addr ? resolvePoolTokenMapping(chain, addr) : null;
       if (mappedMon) addr = mappedMon.addr;
+      if (addr) {
+        seedPoolsFromRecord(chain, addr, raw);
+        if (raw.token && typeof raw.token === 'object') seedPoolsFromRecord(chain, addr, raw.token);
+      }
       const title = compact(raw.symbol || raw.ticker || raw.tokenSymbol || raw.token_symbol || raw.token?.symbol || raw.name || (addr ? shortAddr(addr) : ''));
       if (!addr && !title) continue;
       const key = (chain || 'all') + ':' + (/^0x/i.test(addr) ? addr.toLowerCase() : (addr || title));
@@ -2715,7 +2740,7 @@
       const price = (Number.isFinite(priceNum) && priceNum > 0) ? formatCompactPriceUsd(priceNum) : '';
       const { launchpad, launchpadIcon } = resolveBasedbotLaunchpad(raw);
       const dexHint = !launchpadIcon ? extractBasedbotDexHint(raw) : '';
-      const monAt = Date.now();
+      const monAt = nextMetaStamp();
       out.push(enrichTokenItem({
         kind: wallets.length ? 'monitor' : 'token',
         id: key,
@@ -2805,6 +2830,10 @@
         ? (resolvePoolTokenMapping(chain, raw.address) || (rawPool ? resolvePoolTokenMapping(chain, rawPool) : null))
         : null;
       const addr = cleanExplicit || mappedPool?.addr || String(raw.address || '').trim();
+      if (addr) {
+        seedPoolsFromRecord(chain, addr, raw);
+        if (raw.token && typeof raw.token === 'object') seedPoolsFromRecord(chain, addr, raw.token);
+      }
       const cachedMeta = addr ? getTokenMetaFor({ chain, addr }) : null;
       const rawDirectSym = compact(raw.tokenSymbol || raw.symbol || raw.token_symbol || raw.token?.symbol || raw.baseToken?.symbol || raw.base_token?.symbol || raw.tokenName || raw.token_name || raw.name || '');
       const rawSnap = (!rawDirectSym || (!resolveBasedbotTokenIcon(raw) && !cachedMeta?.avatar))
@@ -2917,6 +2946,120 @@
     return out;
   }
 
+  function normalizeTwitterMediaList(raw) {
+    const images = [];
+    const seenImg = new Set();
+    const pushImg = candidate => {
+      const url = typeof candidate === 'string'
+        ? sanitizeUrl(candidate)
+        : (candidate && typeof candidate === 'object'
+          ? sanitizeUrl(candidate.url || candidate.src || candidate.media_url_https || candidate.mediaUrl || candidate.image || candidate.imageUrl || candidate.thumbnail || candidate.preview_image_url || '')
+          : '');
+      if (url && !seenImg.has(url)) {
+        seenImg.add(url);
+        images.push(url);
+      }
+    };
+    let videoUrl = '';
+    let videoPoster = '';
+    const tryVideoObj = v => {
+      if (!v) return;
+      if (typeof v === 'string') {
+        if (!videoUrl) videoUrl = sanitizeUrl(v);
+        return;
+      }
+      if (typeof v !== 'object') return;
+      if (!videoUrl) videoUrl = sanitizeUrl(v.url || v.videoUrl || v.video_url || v.src || '');
+      if (!videoUrl && Array.isArray(v.variants)) {
+        const mp4 = v.variants.find(vr => vr?.url && (!vr.content_type || /mp4/i.test(String(vr.content_type)))) || v.variants[0];
+        if (mp4?.url) videoUrl = sanitizeUrl(mp4.url);
+      }
+      if (!videoPoster) videoPoster = sanitizeUrl(v.poster || v.thumbnail || v.thumbnailUrl || v.preview_image_url || v.previewImageUrl || v.image || '');
+    };
+    if (Array.isArray(raw.media)) {
+      for (const m of raw.media) {
+        if (!m) continue;
+        const mType = typeof m === 'object' ? String(m.type || m.media_type || '').toLowerCase() : '';
+        if (mType === 'video' || mType === 'animated_gif') {
+          tryVideoObj(m);
+          if (m.video_info) tryVideoObj(m.video_info);
+        } else {
+          pushImg(m);
+        }
+      }
+    }
+    if (Array.isArray(raw.images)) for (const im of raw.images) pushImg(im);
+    if (Array.isArray(raw.mediaUrls)) for (const im of raw.mediaUrls) pushImg(im);
+    if (Array.isArray(raw.photos)) for (const im of raw.photos) pushImg(im);
+    pushImg(raw.mediaUrl);
+    pushImg(raw.image);
+    pushImg(raw.imageUrl);
+    tryVideoObj(raw.video);
+    if (!videoUrl) videoUrl = sanitizeUrl(raw.videoUrl || raw.video_url || '');
+    if (!videoPoster) videoPoster = sanitizeUrl(raw.poster || raw.videoPoster || raw.thumbnail || '');
+    if (videoPoster && seenImg.has(videoPoster) && images.length === 1 && (videoUrl || raw.video || raw.videoUrl || raw.video_url)) {
+      images.length = 0;
+    }
+    return { images, videoUrl, videoPoster };
+  }
+
+  function normalizeTwitterLinkCard(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const cardCand = raw.linkCard || raw.link_card || raw.card || raw.linkPreview || raw.link_preview || raw.urlPreview || raw.og || null;
+    const pickFromObj = c => {
+      if (!c || typeof c !== 'object') return null;
+      const url = sanitizeUrl(c.url || c.expanded_url || c.expandedUrl || c.href || c.link || '');
+      if (!url) return null;
+      let domain = compact(c.domain || c.siteName || c.site_name || c.host || '');
+      if (!domain) {
+        try { domain = new URL(url).hostname.replace(/^www\./i, ''); } catch {}
+      }
+      const title = compact(c.title || c.name || '');
+      const description = compact(c.description || c.desc || c.summary || '');
+      const image = sanitizeUrl(c.image || c.imageUrl || c.image_url || c.thumbnail || c.thumbnailUrl || c.photo || '');
+      const displayUrl = compact(c.displayUrl || c.display_url || domain || '');
+      if (!title && !description && !image && !domain && !displayUrl) return null;
+      return { url, displayUrl, title, description, image, domain };
+    };
+    const direct = pickFromObj(cardCand);
+    if (direct) return direct;
+    const urlsArr = Array.isArray(raw.urls) ? raw.urls : (Array.isArray(raw.entities?.urls) ? raw.entities.urls : []);
+    for (const u of urlsArr) {
+      if (!u || typeof u !== 'object') continue;
+      const candidate = pickFromObj(u);
+      if (candidate && (candidate.title || candidate.description || candidate.image || !/(?:^|\.)(?:x|twitter)\.com$/i.test(candidate.domain || ''))) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  function normalizeNestedTwitterCard(sub) {
+    if (!sub || typeof sub !== 'object') return null;
+    const aObj = (sub.author && typeof sub.author === 'object') ? sub.author : (sub.user && typeof sub.user === 'object' ? sub.user : null);
+    const rawH = compact(aObj?.username || aObj?.handle || aObj?.screenName || aObj?.screen_name || sub.username || sub.handle || sub.screenName || sub.screen_name || sub.authorHandle || '');
+    const author = compact(aObj?.displayName || aObj?.name || sub.authorName || (typeof sub.author === 'string' ? sub.author : '') || sub.name || rawH || '');
+    const handle = rawH ? (rawH.startsWith('@') ? rawH : ('@' + rawH)) : '';
+    const text = compact(sub.text || sub.body || sub.content || sub.tweetText || '');
+    const { images, videoUrl, videoPoster } = normalizeTwitterMediaList(sub);
+    const avatar = sanitizeUrl(aObj?.avatarUrl || aObj?.avatar || sub.avatar || sub.authorAvatar || '');
+    const url = sanitizeUrl(sub.tweetUrl || sub.url || sub.link || '');
+    const tsMs = parseTimestampMs(sub.postedAt ?? sub.posted_at ?? sub.tsMs ?? sub.ts ?? sub.createdAt ?? sub.created_at ?? 0);
+    if (!author && !handle && !text && !images.length && !videoPoster) return null;
+    return {
+      author: author || handle || 'X',
+      handle,
+      avatar,
+      verified: Boolean(sub.verified || aObj?.verified || aObj?.isVerified || sub.authorVerified),
+      text,
+      images,
+      ...(videoUrl ? { videoUrl } : {}),
+      ...(videoPoster ? { videoPoster } : {}),
+      ...(url ? { url } : {}),
+      ...(tsMs ? { tsMs, age: formatAgeFromTimestamp(tsMs) } : {})
+    };
+  }
+
   function parseBasedbotTwitterPayload(body) {
     const arr = extractArrayFromPayload(body);
     if (!arr) return null;
@@ -2943,33 +3086,55 @@
         const ch = normalizeBasedbotChainKey(t.chainSlug || t.chain_slug || t.chain || t.chainId || t.chain_id || '');
         const ad = String(t.address || t.addr || '').trim();
         if (ch && ad) {
+          seedPoolsFromRecord(ch, ad, t);
+          const meta = getTokenMetaFor({ chain: ch, addr: ad });
+          const { launchpadIcon } = resolveBasedbotLaunchpad(t);
+          const mcRaw = t.mc ?? t.marketCap ?? t.market_cap_usd ?? t.market_cap;
+          const mc = (typeof mcRaw === 'string' && /^\$/.test(mcRaw.trim())) ? mcRaw.trim() : (formatCompactUsd(mcRaw) || meta?.mc || '');
+          const p24 = parsePctValue(t.pct24h ?? t.priceChange24h ?? t.price_change_24h ?? meta?.pct24hNum ?? meta?.pct24h);
+          const pct24h = p24 !== null ? formatPct(p24) : (meta?.pct24h || '');
           tokArr.push({
-            symbol: compact(t.symbol || shortAddr(ad)),
+            chain: ch,
+            addr: ad,
+            symbol: compact(t.symbol || meta?.title || shortAddr(ad)),
             href: `/token/${encodeURIComponent(ch)}/${encodeURIComponent(ad)}`,
-            avatar: resolveBasedbotTokenIcon(t)
+            avatar: resolveBasedbotTokenIcon(t) || meta?.avatar || '',
+            ...(launchpadIcon || meta?.launchpadIcon ? { launchpadIcon: launchpadIcon || meta?.launchpadIcon } : {}),
+            ...(mc ? { mc } : {}),
+            ...(pct24h ? { pct24h, down: pct24h.startsWith('-') } : {})
           });
         }
       }
-      const mediaCandidate = raw.mediaUrl || raw.image
-        || (Array.isArray(raw.images) ? raw.images[0] : '')
-        || (Array.isArray(raw.replyTo?.images) ? raw.replyTo.images[0] : '')
-        || (Array.isArray(raw.quotedTweet?.images) ? raw.quotedTweet.images[0] : '');
-      const actionFallback = (raw.isReply && raw.replyTo?.username)
-        ? ('回复 @' + compact(raw.replyTo.username))
-        : (raw.isQuote ? '引用' : (raw.isRetweet ? '转推' : (Number(raw.positionUsdAtPost) > 0 ? `$${Math.round(raw.positionUsdAtPost)}` : '')));
+      const { images: ownImages, videoUrl, videoPoster } = normalizeTwitterMediaList(raw);
+      const quotedTweet = normalizeNestedTwitterCard(raw.quotedTweet || raw.quoted_tweet || raw.quote || raw.quotedPost || raw.quoted_status);
+      const replyTo = normalizeNestedTwitterCard(raw.replyTo || raw.reply_to || raw.repliedTweet || raw.inReplyTo);
+      const linkCard = normalizeTwitterLinkCard(raw);
+      const fallbackImg = ownImages[0] || replyTo?.images?.[0] || quotedTweet?.images?.[0] || '';
+      const verified = Boolean(raw.verified || authorObj?.verified || authorObj?.isVerified || authorObj?.blueVerified || raw.authorVerified || userObj?.verified);
+      const replyUser = compact(raw.replyTo?.username || raw.replyTo?.handle || (replyTo?.handle ? replyTo.handle.replace(/^@/, '') : ''));
+      const actionFallback = (raw.isReply && replyUser)
+        ? ('回复 @' + replyUser)
+        : (raw.isQuote || quotedTweet ? '引用' : (raw.isRetweet ? '转推' : (Number(raw.positionUsdAtPost) > 0 ? `$${Math.round(raw.positionUsdAtPost)}` : '')));
       out.push({
         kind: 'twitter',
         id: String(raw.id || tweetUrl || `${handle}:${tsMs}:${text.slice(0, 24)}`),
         author: author || handle || 'Fomo',
         handle: handle && !handle.startsWith('@') ? ('@' + handle) : handle,
         authorAvatar: sanitizeUrl(authorObj?.avatarUrl || authorObj?.avatar || raw.avatar || raw.authorAvatar || userObj?.avatar || ''),
+        verified,
         action: compact(raw.action || raw.type || actionFallback || ''),
         body: text,
-        translation: compact(raw.textEn || raw.translation || ''),
-        mediaUrl: sanitizeUrl(mediaCandidate || ''),
+        translation: compact(raw.textEn || raw.translation || raw.translatedText || raw.text_en || ''),
+        mediaUrl: sanitizeUrl(fallbackImg || ''),
+        images: ownImages,
+        ...(videoUrl ? { videoUrl } : {}),
+        ...(videoPoster ? { videoPoster } : {}),
+        ...(linkCard ? { linkCard } : {}),
+        ...(quotedTweet ? { quotedTweet } : {}),
+        ...(replyTo ? { replyTo } : {}),
         tweetUrl,
         tokens: tokArr,
-        featured: Boolean(raw.featured || authorObj?.verified || raw.authorVerified || Number(raw.positionUsdAtPost) > 0),
+        featured: Boolean(raw.featured || verified || Number(raw.positionUsdAtPost) > 0),
         tsMs,
         age: tsMs ? formatAgeFromTimestamp(tsMs) : ''
       });
@@ -3089,6 +3254,45 @@
       if (next.walletAvatar) next.walletAvatar = sanitizeUrl(next.walletAvatar);
       if (next.authorAvatar) next.authorAvatar = sanitizeUrl(next.authorAvatar);
       if (next.mediaUrl) next.mediaUrl = sanitizeUrl(next.mediaUrl);
+      if (next.videoUrl) next.videoUrl = sanitizeUrl(next.videoUrl);
+      if (next.videoPoster) next.videoPoster = sanitizeUrl(next.videoPoster);
+      if (Array.isArray(next.images)) next.images = next.images.map(u => sanitizeUrl(u)).filter(Boolean);
+      if (next.linkCard && typeof next.linkCard === 'object') {
+        const lUrl = sanitizeUrl(next.linkCard.url || '');
+        if (lUrl) {
+          next.linkCard = {
+            ...next.linkCard,
+            url: lUrl,
+            image: sanitizeUrl(next.linkCard.image || '')
+          };
+        } else {
+          delete next.linkCard;
+        }
+      }
+      for (const nk of ['quotedTweet', 'replyTo']) {
+        if (next[nk] && typeof next[nk] === 'object') {
+          next[nk] = {
+            ...next[nk],
+            avatar: sanitizeUrl(next[nk].avatar || ''),
+            ...(next[nk].url ? { url: sanitizeUrl(next[nk].url) } : {}),
+            ...(next[nk].videoUrl ? { videoUrl: sanitizeUrl(next[nk].videoUrl) } : {}),
+            ...(next[nk].videoPoster ? { videoPoster: sanitizeUrl(next[nk].videoPoster) } : {}),
+            images: Array.isArray(next[nk].images) ? next[nk].images.map(u => sanitizeUrl(u)).filter(Boolean) : []
+          };
+        }
+      }
+      if (Array.isArray(next.tokens)) {
+        next.tokens = next.tokens.map(t => (t && typeof t === 'object' ? {
+          ...t,
+          avatar: sanitizeUrl(t.avatar || ''),
+          ...(t.launchpadIcon ? { launchpadIcon: sanitizeUrl(t.launchpadIcon) } : {})
+        } : t)).filter(Boolean);
+      }
+      if (typeof next.nativeCardHtml === 'string') {
+        const cleanHtml = sanitizeNativeHtmlString(next.nativeCardHtml);
+        if (cleanHtml && cleanHtml.length <= 24000) next.nativeCardHtml = cleanHtml;
+        else delete next.nativeCardHtml;
+      }
       if (next.tweetUrl) next.tweetUrl = sanitizeUrl(next.tweetUrl);
       return next;
     });
@@ -3463,7 +3667,10 @@
         try {
           const parsed = JSON.parse(localStorage.getItem(`tsnap:v1:${cid}:${a}`) || 'null');
           const snap = parsed?.d || parsed?.data || null;
-          if (snap && typeof snap === 'object') return snap;
+          if (snap && typeof snap === 'object') {
+            seedPoolsFromRecord(normSlug || rawCid, snap.address || snap.tokenAddress || a, snap);
+            return snap;
+          }
         } catch {}
       }
     }
@@ -3475,7 +3682,11 @@
         try {
           const parsed = JSON.parse(localStorage.getItem(lk) || 'null');
           const snap = parsed?.d || parsed?.data || null;
-          if (snap && typeof snap === 'object') return snap;
+          if (snap && typeof snap === 'object') {
+            const lkCh = lk.split(':')[2] || normSlug || rawCid;
+            seedPoolsFromRecord(lkCh, snap.address || snap.tokenAddress || rawAddr, snap);
+            return snap;
+          }
         } catch {}
       }
     }
@@ -3768,7 +3979,10 @@
       ? 'header, nav, [data-xxbb-sb-dock], [data-xxbb-sb-root], [data-xxbb-sb], [data-xxyy-basedbot-trigger], [data-xxyy-basedbot-popover-host]'
       : 'header, nav, footer, .footer-bar, [data-xxbb-sb-dock], [data-xxbb-sb-root], [data-xxbb-sb], [data-xxyy-basedbot-trigger], [data-xxyy-basedbot-popover-host]';
     if (el.closest(sel)) return true;
-    if (!allowSubBar && el.closest('#__next > div > div:nth-child(2)')) return true;
+    if (!allowSubBar && !el.closest('main')) {
+      const secondChild = el.closest('#__next > div > div:nth-child(2)');
+      if (secondChild && !secondChild.querySelector?.('main')) return true;
+    }
     return false;
   }
 
@@ -4161,7 +4375,13 @@
       const itemWithDom = curAvatar ? { ...it, domAvatar: curAvatar, _fromDomOnly: true } : { ...it, _fromDomOnly: true };
       if (!prev) {
         lastDomBarByKey.set(key, { mc: curMc, price: curPrice, pct: curPct, lp: curLp, lpIcon: curLpIcon, avatar: curAvatar });
-        if ((!hasAnyExistingMeta && (curMc || curPrice || curPct || curLp || curLpIcon)) || fillsMissingVisual) {
+        const fillsMissingField = Boolean(
+          (curMc && !isNonEmptyVal(existingMeta?.mc))
+          || (curPrice && !isNonEmptyVal(existingMeta?.price))
+          || (curPct && !isNonEmptyVal(existingMeta?.pct24h))
+          || fillsMissingVisual
+        );
+        if ((!hasAnyExistingMeta && (curMc || curPrice || curPct || curLp || curLpIcon)) || fillsMissingField) {
           changedItems.push(itemWithDom);
         }
         continue;
@@ -4229,12 +4449,15 @@
     return colChain && colChain !== 'all' ? filterItemsByBasedbotChain(items, colChain) : items;
   }
 
-  function readBasedbotTrendingDom(doc, colChain) {
+  function readBasedbotTrendingDom(doc, colChain, opts = null) {
     if (!doc) return [];
     const p = doc?.location?.pathname ? String(doc.location.pathname) : (typeof location !== 'undefined' ? String(location.pathname || '') : '');
     if (!/^\/(?:base|pulse|trenches|discover|$)/i.test(p) && !doc.querySelector?.('[data-xxbb-trending-dom]')) return [];
     const mainArea = doc.querySelector?.('main') || doc.querySelector?.('#__next') || doc.body || doc;
     const rawItems = scrapeTokenLinksFromRoot(mainArea, colChain, false);
+    if (opts?.raw) {
+      return colChain && colChain !== 'all' ? filterItemsByBasedbotChain(rawItems, colChain) : rawItems;
+    }
     if (rawItems.length) mergeDomScrapedItemsToMeta(rawItems, 'trenddom');
     const items = rawItems.map(it => enrichTokenItem(it));
     return colChain && colChain !== 'all' ? filterItemsByBasedbotChain(items, colChain) : items;
@@ -4256,7 +4479,7 @@
     const roots = [];
     if (!doc?.querySelectorAll) return roots;
     const seen = new Set();
-    const LIVE_TRADES_HDR_RE = /^(?:实时交易|Live\s*Trades|钱包追踪|Wallet\s*Tracker)(?:\s*[\(\[（]?\d+[\)\]）]?)?$/i;
+    const LIVE_TRADES_HDR_RE = /^(?:实时交易|Live\s*Trades|钱包追踪器?|Wallet\s*Tracker)(?:\s*[\(\[（]?\d+[\)\]）]?)?$/i;
     const candidates = doc.querySelectorAll('h1, h2, h3, h4, button, [role="tab"], span, div, th') || [];
     for (const el of candidates) {
       if (isExcludedChromeEl(el, false, true)) continue;
@@ -4478,7 +4701,7 @@
         }
         for (const t of symCandidates) {
           if (!t || (mcVal && t === mcVal)) continue;
-          if (/^\$[\d.,]+\s*[KMBT]?$/i.test(t) || /^(?:\d+\s*[smhdy](?:\s*ago)?|\d+\s*(?:秒|分钟?|小时|天|年)前?|<1m|刚刚|now|just now)$/i.test(t)) continue;
+          if (/^\$[\d.,₀₁₂₃₄₅₆₇₈₉]+\s*[KMBT]?$/i.test(t) || /^(?:\d+\s*[smhdy](?:\s*ago)?|\d+\s*(?:秒|分钟?|小时|天|年)前?|<1m|刚刚|now|just now)$/i.test(t)) continue;
           if (/^(?:buy|bought|sell|sold|买入|卖出|加仓|减仓|建仓|清仓)(?:\s*[$0-9₀-₉.,KMBT]+.*)?$/i.test(t)) continue;
           if (findWalletByLabelText(t)) continue;
           const cleaned = compact(t.replace(TOKEN_ACTION_AGE_TAIL_RE, '').replace(TOKEN_WS_AGE_TAIL_RE, ''));
@@ -4492,7 +4715,7 @@
           rawSymbol = compact(fallbackSrc.replace(TOKEN_ACTION_AGE_TAIL_RE, '').replace(TOKEN_WS_AGE_TAIL_RE, '')) || shortAddr(parsed.addr);
         }
 
-        const walletEl = card.querySelector?.('a[href*="/wallet/"], a[href*="/address/"], a[href*="/portfolio/"]');
+        const walletEl = card.querySelector?.('a[href*="/wallet/"], a[href*="/address/"], a[href*="/profile/"], a[href*="/portfolio/"]');
         const walletHref = walletEl ? (walletEl.getAttribute('href') || '') : '';
         const walletAddrMatch = walletHref.match(/(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})/);
         const rawWalletAddr = walletAddrMatch ? walletAddrMatch[1] : '';
@@ -4515,7 +4738,7 @@
           for (const ct of cellTexts) {
             if (rawSymbol && ct === rawSymbol) continue;
             if (mcVal && ct === mcVal) continue;
-            if (/^\$[\d.,]+\s*[KMBT]?$/i.test(ct)) continue;
+            if (/^\$[\d.,₀₁₂₃₄₅₆₇₈₉]+\s*[KMBT]?$/i.test(ct)) continue;
             if (/^\d+\s*[smhdy]$/i.test(ct) || /^\d{1,2}:\d{2}(?::\d{2})?$/.test(ct) || /^(?:刚刚|now)$/i.test(ct)) continue;
             if (/^(?:buy|bought|sell|sold|买入|卖出|加仓|减仓|建仓|清仓)(?:\s*[$0-9₀-₉.,KMBT]+.*)?$/i.test(ct)) continue;
             if (TOKEN_ACTION_AGE_TAIL_RE.test(ct)) continue;
@@ -4573,11 +4796,12 @@
     return out;
   }
 
-  function readBasedbotMonitorDom(doc, colChain) {
+  function readBasedbotMonitorDom(doc, colChain, opts = null) {
     if (!doc) return [];
     const p = doc?.location?.pathname ? String(doc.location.pathname) : (typeof location !== 'undefined' ? String(location.pathname || '') : '');
     if (!/^\/(?:trackers|pulse)\b/i.test(p)) return [];
     const rawItems = scrapeTokenLinksFromRoot(doc.body || doc, colChain, false);
+    if (opts?.raw) return rawItems;
     if (rawItems.length) mergeDomScrapedItemsToMeta(rawItems, 'mondom');
     return rawItems.map(it => enrichTokenItem(it));
   }
@@ -4608,6 +4832,264 @@
       if (el.parentElement && !isExcludedChromeEl(el.parentElement, false, true)) return el.parentElement;
     }
     return null;
+  }
+
+  const NATIVE_TW_DROP_TAGS = new Set([
+    'SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT', 'STYLE', 'LINK', 'META', 'BASE',
+    'FRAME', 'FRAMESET', 'APPLET', 'PORTAL', 'FORM'
+  ]);
+  const NATIVE_TW_VOID_TAGS = new Set(['IMG', 'BR', 'HR', 'SOURCE', 'WBR']);
+  const NATIVE_TW_SAFE_ATTRS = new Set([
+    'class', 'alt', 'title', 'target', 'rel', 'width', 'height', 'viewbox', 'fill',
+    'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'd', 'cx', 'cy',
+    'r', 'x', 'y', 'points', 'rx', 'ry', 'datetime', 'aria-label', 'aria-hidden',
+    'role', 'controls', 'playsinline', 'preload', 'loading', 'referrerpolicy',
+    'data-testid', 'data-tweet-id', 'data-post-id', 'data-xxbb-native-tok'
+  ]);
+  const NATIVE_TW_URL_ATTRS = new Set(['href', 'src', 'poster', 'data-src']);
+
+  function escapeHtmlText(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function escapeHtmlAttr(s) {
+    return escapeHtmlText(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function sanitizeNativeHtmlString(rawHtml) {
+    const s = String(rawHtml || '');
+    if (!s) return '';
+    return s
+      .replace(/<\s*(script|iframe|object|embed|noscript|style|link|meta|base|frame|frameset|applet|portal|form)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+      .replace(/<\s*(script|iframe|object|embed|noscript|style|link|meta|base|frame|frameset|applet|portal|form)\b[^>]*\/?>/gi, '')
+      .replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/\s+(href|src|poster|data-src|formaction|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*'|(?:javascript|vbscript):[^\s>]+)/gi, '');
+  }
+
+  function collectSafeDomAttrs(el) {
+    const out = {};
+    if (!el) return out;
+    const rawPairs = [];
+    if (el.attributes && typeof el.attributes.length === 'number') {
+      for (let i = 0; i < el.attributes.length; i++) {
+        const a = el.attributes[i];
+        if (a && a.name) rawPairs.push([a.name, a.value]);
+      }
+    } else if (el.attrs && typeof el.attrs === 'object') {
+      for (const [k, v] of Object.entries(el.attrs)) rawPairs.push([k, v]);
+    }
+    const cls = typeof el.className === 'string' ? el.className.trim() : '';
+    if (cls) rawPairs.push(['class', cls]);
+    for (const [rawName, rawVal] of rawPairs) {
+      const name = String(rawName || '').trim();
+      const lower = name.toLowerCase();
+      if (!name || lower.startsWith('on') || lower === 'srcdoc' || lower === 'formaction' || lower === 'style') continue;
+      if (NATIVE_TW_URL_ATTRS.has(lower)) {
+        const cleanUrl = sanitizeUrl(rawVal);
+        if (cleanUrl) out[lower] = cleanUrl;
+        continue;
+      }
+      if (NATIVE_TW_SAFE_ATTRS.has(lower) || /^data-(?:xxbb|tweet|post|testid)/.test(lower)) {
+        out[lower === 'viewbox' ? 'viewBox' : name] = String(rawVal ?? '');
+      }
+    }
+    if (String(el.tagName || '').toUpperCase() === 'A' && out.href) {
+      if (!/\/token\//i.test(out.href)) {
+        out.target = '_blank';
+        out.rel = 'noopener noreferrer';
+      } else {
+        out['data-xxbb-native-tok'] = 'true';
+      }
+    }
+    if (String(el.tagName || '').toUpperCase() === 'VIDEO') {
+      out.controls = 'true';
+      out.playsinline = 'true';
+      out.preload = 'metadata';
+    }
+    if (String(el.tagName || '').toUpperCase() === 'IMG') {
+      out.loading = 'lazy';
+      out.referrerpolicy = 'no-referrer';
+    }
+    return out;
+  }
+
+  function serializeSanitizedDomHtml(node, depth = 0, budget = { count: 0 }) {
+    if (!node || depth > 12 || budget.count >= 240) return '';
+    if (node.nodeType === 3) {
+      return escapeHtmlText(node.nodeValue || '');
+    }
+    if (node.nodeType !== 1) return '';
+    const tagUpper = String(node.tagName || '').toUpperCase();
+    const tag = tagUpper.toLowerCase();
+    if (!tag || NATIVE_TW_DROP_TAGS.has(tagUpper)) return '';
+    if (isExcludedChromeEl(node, false, true)) return '';
+    if (tagUpper === 'BUTTON' && /^(?:连接|Connect(?:\s+wallet)?|关注|Following)$/i.test(compact(node.textContent || ''))) return '';
+    budget.count++;
+    const attrs = collectSafeDomAttrs(node);
+    const attrStr = Object.entries(attrs)
+      .map(([k, v]) => (v === '' ? ` ${k}` : ` ${k}="${escapeHtmlAttr(v)}"`))
+      .join('');
+    if (NATIVE_TW_VOID_TAGS.has(tagUpper)) {
+      if (tagUpper === 'IMG' && !attrs.src) return '';
+      return `<${tag}${attrStr}>`;
+    }
+    const kids = (node.childNodes && node.childNodes.length) ? node.childNodes : (node.children || []);
+    let inner = '';
+    if (kids.length) {
+      for (const ch of kids) {
+        inner += serializeSanitizedDomHtml(ch, depth + 1, budget);
+      }
+    } else if (typeof node.textContent === 'string' && node.textContent) {
+      inner = escapeHtmlText(node.textContent);
+    }
+    if (!inner && tagUpper === 'A' && !attrs.href) return '';
+    return `<${tag}${attrStr}>${inner}</${tag}>`;
+  }
+
+  function decodeBasicHtmlEntities(s) {
+    return String(s || '')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  function wireSanitizedNativeLinks(rootEl, tokensHint = []) {
+    if (!rootEl?.querySelectorAll) return;
+    for (const a of rootEl.querySelectorAll('a') || []) {
+      const href = a.getAttribute?.('href') || '';
+      if (!href) continue;
+      if (/\/token\//i.test(href)) {
+        const parsed = parseTokenHref(href, '');
+        const matchedTok = Array.isArray(tokensHint)
+          ? tokensHint.find(t => t?.href && normPath(t.href) === normPath(href))
+          : null;
+        const navItem = matchedTok || (parsed.chain && parsed.addr ? {
+          chain: parsed.chain,
+          addr: parsed.addr,
+          href: `/token/${encodeURIComponent(parsed.chain)}/${encodeURIComponent(parsed.addr)}`,
+          title: compact(a.textContent || '').replace(/↗/g, '').trim() || shortAddr(parsed.addr)
+        } : null);
+        a.addEventListener('click', e => {
+          e.stopPropagation();
+          navigateHref(navItem?.href || href, e, navItem);
+        });
+      } else {
+        a.setAttribute?.('target', '_blank');
+        a.setAttribute?.('rel', 'noopener noreferrer');
+        a.addEventListener('click', e => e.stopPropagation());
+      }
+    }
+    for (const img of rootEl.querySelectorAll('img') || []) {
+      const src = sanitizeUrl(img.getAttribute?.('src') || img.src || '');
+      if (!src) {
+        img.remove?.();
+        continue;
+      }
+      img.onerror = () => img.remove?.();
+    }
+  }
+
+  function appendSanitizedHtmlToElement(container, rawHtml, tokensHint = []) {
+    if (!container || !rawHtml) return false;
+    const cleanHtml = sanitizeNativeHtmlString(rawHtml);
+    if (!cleanHtml) return false;
+    let populated = false;
+    try {
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const tpl = document.createElement('template');
+        if (tpl && 'innerHTML' in tpl && tpl.content && typeof tpl.content === 'object') {
+          tpl.innerHTML = cleanHtml;
+          const cloneKids = tpl.content.childNodes ? [...tpl.content.childNodes] : [];
+          if (cloneKids.length) {
+            const rebuildSafe = node => {
+              if (!node) return null;
+              if (node.nodeType === 3) return node.nodeValue || '';
+              if (node.nodeType !== 1) return null;
+              const tagU = String(node.tagName || '').toUpperCase();
+              if (NATIVE_TW_DROP_TAGS.has(tagU)) return null;
+              const t = tagU.toLowerCase();
+              const isSvg = tagU === 'SVG' || tagU === 'PATH' || tagU === 'CIRCLE' || tagU === 'RECT' || tagU === 'POLYGON' || tagU === 'POLYLINE' || tagU === 'LINE' || tagU === 'G';
+              const el = (isSvg && typeof document.createElementNS === 'function')
+                ? document.createElementNS(SVG_NS, t)
+                : document.createElement(t);
+              const safeAttrs = collectSafeDomAttrs(node);
+              for (const [k, v] of Object.entries(safeAttrs)) {
+                try { el.setAttribute(k, v); } catch {}
+              }
+              for (const ch of node.childNodes || []) {
+                const built = rebuildSafe(ch);
+                if (built) el.append(built);
+              }
+              return el;
+            };
+            for (const ch of cloneKids) {
+              const built = rebuildSafe(ch);
+              if (built) {
+                container.append(built);
+                populated = true;
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+    if (!populated && typeof document?.createElement === 'function') {
+      const stack = [container];
+      const tagRe = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)([^>]*)>|([^<]+)/g;
+      let m;
+      while ((m = tagRe.exec(cleanHtml)) !== null) {
+        const top = stack[stack.length - 1] || container;
+        if (m[4] !== undefined) {
+          const txt = decodeBasicHtmlEntities(m[4]);
+          if (txt) {
+            top.append(txt);
+            populated = true;
+          }
+          continue;
+        }
+        if (!m[2]) continue;
+        const isClose = m[1] === '/';
+        const tagU = m[2].toUpperCase();
+        const tag = tagU.toLowerCase();
+        if (NATIVE_TW_DROP_TAGS.has(tagU)) continue;
+        if (isClose) {
+          for (let si = stack.length - 1; si >= 1; si--) {
+            if (String(stack[si].tagName || '').toUpperCase() === tagU) {
+              stack.length = si;
+              break;
+            }
+          }
+          continue;
+        }
+        const isSvg = tagU === 'SVG' || tagU === 'PATH' || tagU === 'CIRCLE' || tagU === 'RECT' || tagU === 'POLYGON' || tagU === 'POLYLINE' || tagU === 'LINE' || tagU === 'G';
+        const el = (isSvg && typeof document.createElementNS === 'function')
+          ? document.createElementNS(SVG_NS, tag)
+          : document.createElement(tag);
+        const attrRaw = m[3] || '';
+        const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        let am;
+        while ((am = attrRe.exec(attrRaw)) !== null) {
+          const aName = am[1];
+          const aLower = aName.toLowerCase();
+          if (aLower === '/' || aLower.startsWith('on') || aLower === 'srcdoc' || aLower === 'formaction' || aLower === 'style') continue;
+          const aVal = decodeBasicHtmlEntities(am[2] ?? am[3] ?? am[4] ?? '');
+          if (NATIVE_TW_URL_ATTRS.has(aLower)) {
+            const cleanUrl = sanitizeUrl(aVal);
+            if (cleanUrl) el.setAttribute(aLower, cleanUrl);
+          } else if (NATIVE_TW_SAFE_ATTRS.has(aLower) || /^data-(?:xxbb|tweet|post|testid)/.test(aLower)) {
+            el.setAttribute(aLower === 'viewbox' ? 'viewBox' : aName, aVal);
+          }
+        }
+        top.append(el);
+        populated = true;
+        const selfClose = /\/\s*$/.test(attrRaw) || NATIVE_TW_VOID_TAGS.has(tagU);
+        if (!selfClose) stack.push(el);
+      }
+    }
+    if (populated) wireSanitizedNativeLinks(container, tokensHint);
+    return populated;
   }
 
   function readBasedbotTwitterDom(doc, fk = '') {
@@ -4688,16 +5170,79 @@
         const parsed = parseTokenHref(ta.getAttribute?.('href') || '', '');
         if (!parsed.chain || !parsed.addr || seenTok.has(parsed.key)) continue;
         seenTok.add(parsed.key);
+        const meta = getTokenMetaFor({ chain: parsed.chain, addr: parsed.addr });
         tokens.push({
-          symbol: compact(ta.textContent || '').split(/\s+/)[0] || shortAddr(parsed.addr),
+          chain: parsed.chain,
+          addr: parsed.addr,
+          symbol: compact(ta.textContent || '').split(/\s+/)[0] || meta?.title || shortAddr(parsed.addr),
           href: `/token/${encodeURIComponent(parsed.chain)}/${encodeURIComponent(parsed.addr)}`,
-          avatar: ''
+          avatar: meta?.avatar || '',
+          ...(meta?.launchpadIcon ? { launchpadIcon: meta.launchpadIcon } : {}),
+          ...(meta?.mc ? { mc: meta.mc } : {}),
+          ...(meta?.pct24h ? { pct24h: meta.pct24h, down: String(meta.pct24h).startsWith('-') } : {})
         });
       }
 
       const imgs = card.querySelectorAll?.('img') || [];
-      const authorAvatar = imgs[0] ? sanitizeUrl(imgs[0].getAttribute?.('src') || imgs[0].src || '') : '';
-      const mediaUrl = imgs[1] ? sanitizeUrl(imgs[1].getAttribute?.('src') || imgs[1].src || '') : '';
+      let authorAvatar = '';
+      const images = [];
+      const seenDomImgs = new Set();
+      for (const im of imgs) {
+        const src = getImgSrcAttr(im);
+        if (!src || isChainBadgeImg(im, src) || isDexOrLaunchpadIconUrl(src)) continue;
+        const cls = String(im.className || '');
+        if (!authorAvatar && (/avatar|profile|rounded-full/i.test(cls) || im === imgs[0])) {
+          authorAvatar = src;
+          continue;
+        }
+        if (!seenDomImgs.has(src)) {
+          seenDomImgs.add(src);
+          images.push(src);
+        }
+      }
+      if (!authorAvatar && imgs[0]) authorAvatar = getImgSrcAttr(imgs[0]);
+      const mediaUrl = images[0] || '';
+
+      const videoEl = card.querySelector?.('video') || null;
+      const videoPoster = videoEl ? sanitizeUrl(videoEl.getAttribute?.('poster') || videoEl.poster || '') : '';
+      const videoUrl = videoEl ? sanitizeUrl(videoEl.getAttribute?.('src') || videoEl.src || videoEl.querySelector?.('source')?.getAttribute?.('src') || '') : '';
+
+      let linkCard = null;
+      const cardWrap = card.querySelector?.('[data-testid="card.wrapper"], [data-testid*="link-preview"], [data-link-preview]') || null;
+      const extAnchors = cardWrap ? [cardWrap.closest?.('a') || cardWrap.querySelector?.('a[href^="http"]') || cardWrap] : [...(card.querySelectorAll?.('a[href^="http"]') || [])];
+      for (const ea of extAnchors) {
+        const eHref = sanitizeUrl(ea?.getAttribute?.('href') || '');
+        if (!eHref || /\/token\//i.test(eHref)) continue;
+        let domHost = '';
+        try { domHost = new URL(eHref).hostname.replace(/^www\./i, ''); } catch {}
+        if (!domHost || /(?:^|\.)(?:x|twitter)\.com$/i.test(domHost)) continue;
+        const eImg = ea.querySelector?.('img');
+        const eImgSrc = eImg ? getImgSrcAttr(eImg) : '';
+        const eTitle = compact(ea.querySelector?.('strong, h3, h4, [data-testid*="title"]')?.textContent || ea.textContent || '');
+        const eDesc = compact(ea.querySelector?.('p, [data-testid*="desc"]')?.textContent || '');
+        if (eTitle || eImgSrc || cardWrap) {
+          linkCard = { url: eHref, displayUrl: domHost, domain: domHost, title: eTitle, description: eDesc, image: eImgSrc };
+          break;
+        }
+      }
+
+      let quotedTweet = null;
+      const qEl = card.querySelector?.('[data-testid="quoteTweet"], [data-quote-tweet], blockquote') || null;
+      if (qEl) {
+        const qText = compact(qEl.textContent || '');
+        if (qText) {
+          const qImgs = [...(qEl.querySelectorAll?.('img') || [])].map(im => getImgSrcAttr(im)).filter(Boolean);
+          const qAuthor = compact(qEl.querySelector?.('strong, b, [data-testid="User-Name"] span')?.textContent || '');
+          const qUrl = sanitizeUrl(qEl.querySelector?.('a[href*="x.com/"], a[href*="twitter.com/"]')?.getAttribute?.('href') || '');
+          quotedTweet = { author: qAuthor || 'Quote', handle: '', avatar: '', text: qText, images: qImgs, ...(qUrl ? { url: qUrl } : {}) };
+        }
+      }
+
+      const transEl = card.querySelector?.('[data-testid*="translat"], [data-translation], .translation') || null;
+      const translation = compact(transEl?.textContent || '');
+      const verified = Boolean(card.querySelector?.('[data-testid="icon-verified"], svg[aria-label*="Verified"], svg[aria-label*="认证"], [data-verified="true"]'));
+
+      const nativeCardHtml = serializeSanitizedDomHtml(card);
       const timeEl = card.querySelector?.('time') || null;
       const tsMs = parseTimestampMs(timeEl?.getAttribute?.('datetime') || timeEl?.textContent || '');
       const dedupeKey = tweetUrl || `${normH}:${body.slice(0, 40)}`;
@@ -4711,13 +5256,20 @@
         author,
         handle: '@' + normH,
         authorAvatar,
+        verified,
         action: '',
         body,
-        translation: '',
+        translation,
         mediaUrl,
+        images,
+        ...(videoUrl ? { videoUrl } : {}),
+        ...(videoPoster ? { videoPoster } : {}),
+        ...(linkCard ? { linkCard } : {}),
+        ...(quotedTweet ? { quotedTweet } : {}),
+        ...(nativeCardHtml ? { nativeCardHtml } : {}),
         tweetUrl: tweetUrl || `https://x.com/${normH}`,
         tokens,
-        featured: false,
+        featured: verified,
         tsMs,
         age: tsMs ? formatAgeFromTimestamp(tsMs) : '',
         mineVerified: true,
@@ -4754,6 +5306,7 @@
   const loadMoreState = new Map();
   const framesByUrl = new Map();
   const frameObservers = new Map();
+  const apiFailCountByScope = new Map();
   let liveMainSyncTimer = 0;
 
   function getLoadMoreState(scopeKey) {
@@ -4767,7 +5320,7 @@
 
   function mergeParsedIntoTokenMeta(parsed, { includePct = true } = {}) {
     if (!Array.isArray(parsed) || !parsed.length) return 0;
-    const now = Date.now();
+    const now = nextMetaStamp();
     let count = 0;
     const persistBatch = [];
     for (const p of parsed) {
@@ -5016,6 +5569,51 @@
     return { ok: Boolean(items.length || lastOk), status, items };
   }
 
+  function mergeMonitorItems(prevItems, incomingItems, maxLen = 200, chainFilter = '') {
+    const normCh = normalizeBasedbotChainKey(chainFilter || '');
+    const shouldFilter = Boolean(normCh && normCh !== 'all' && normCh !== 'auto');
+    const byKey = new Map();
+    const ingestList = (list, filterByChain) => {
+      for (const it of list || []) {
+        if (!it || typeof it !== 'object') continue;
+        if (filterByChain && normalizeBasedbotChainKey(it.chain || '') !== normCh) continue;
+        const k = String(it.id || it.href || '').toLowerCase();
+        if (!k) continue;
+        const prev = byKey.get(k);
+        if (!prev) {
+          byKey.set(k, it);
+        } else {
+          const wByAddr = new Map();
+          for (const w of prev.wallets || []) {
+            const wk = String(w?.address || w?.remark || '').toLowerCase();
+            if (wk) wByAddr.set(wk, w);
+          }
+          for (const w of it.wallets || []) {
+            const wk = String(w?.address || w?.remark || '').toLowerCase();
+            if (!wk) continue;
+            const pw = wByAddr.get(wk);
+            wByAddr.set(wk, pw ? { ...pw, ...w, tsMs: Math.max(Number(pw.tsMs) || 0, Number(w.tsMs) || 0) } : w);
+          }
+          const mergedWallets = [...wByAddr.values()]
+            .sort((a, b) => (Number(b.tsMs) || 0) - (Number(a.tsMs) || 0))
+            .slice(0, 5);
+          byKey.set(k, enrichTokenItem({
+            ...prev,
+            ...it,
+            wallets: mergedWallets,
+            kind: mergedWallets.length ? 'monitor' : it.kind,
+            tsMs: Math.max(Number(prev.tsMs) || 0, Number(it.tsMs) || 0)
+          }));
+        }
+      }
+    };
+    ingestList(prevItems, shouldFilter);
+    ingestList(incomingItems, shouldFilter);
+    return [...byKey.values()]
+      .sort((a, b) => (Number(b.tsMs) || 0) - (Number(a.tsMs) || 0))
+      .slice(0, maxLen);
+  }
+
   async function fetchBasedbotMonitorApi(colChain = 'all') {
     const { addresses, walletMap } = readBasedbotTrackedWallets();
     if (!addresses.length || typeof fetch !== 'function') return { ok: false, items: [], hasWallets: false };
@@ -5026,36 +5624,9 @@
       walletChunks.push(addresses.slice(i, i + 80));
     }
     const mergeMonItems = lists => {
-      const byKey = new Map();
-      for (const list of lists) {
-        for (const it of list || []) {
-          if (!it || typeof it !== 'object') continue;
-          const k = String(it.id || it.href || '').toLowerCase();
-          if (!k) continue;
-          const prev = byKey.get(k);
-          if (!prev) {
-            byKey.set(k, it);
-          } else {
-            const wSeen = new Set((prev.wallets || []).map(w => String(w.address || '').toLowerCase()));
-            const mergedWallets = [...(prev.wallets || [])];
-            for (const w of it.wallets || []) {
-              const wk = String(w?.address || '').toLowerCase();
-              if (wk && !wSeen.has(wk)) {
-                wSeen.add(wk);
-                mergedWallets.push(w);
-              }
-            }
-            byKey.set(k, {
-              ...prev,
-              ...it,
-              wallets: mergedWallets.slice(0, 5),
-              kind: mergedWallets.length ? 'monitor' : it.kind,
-              tsMs: Math.max(Number(prev.tsMs) || 0, Number(it.tsMs) || 0)
-            });
-          }
-        }
-      }
-      return [...byKey.values()].sort((a, b) => (Number(b.tsMs) || 0) - (Number(a.tsMs) || 0));
+      let merged = [];
+      for (const list of lists) merged = mergeMonitorItems(merged, list, 300);
+      return merged;
     };
     try {
       const fetchChunk = async (chunk, withChain) => {
@@ -5270,20 +5841,11 @@
       ? getCache(colChain, baseFeed)
       : null;
     if (baseFeed === 'trending' && apiCached?.length) {
-      let visualUpgraded = false;
-      const nextCached = apiCached.map(it => {
-        const en = enrichTokenItem(it);
-        if (en.avatar !== it.avatar || en.fallbackAvatar !== it.fallbackAvatar || en.launchpad !== it.launchpad || en.launchpadIcon !== it.launchpadIcon) {
-          visualUpgraded = true;
-        }
-        return en;
-      });
-      if (visualUpgraded) {
-        saveCache(colChain, baseFeed, nextCached, { immediate: false });
-        if (isDomConnected(dock)) syncViewsForScope(baseFeed, colChain, nextCached);
-      }
-      return visualUpgraded;
+      const synced = syncApiCachedWithLiveDom(baseFeed, baseFeed, colChain, fDoc, apiCached);
+      cleanupFeederFrame(frameKey);
+      return synced;
     }
+    apiFailCountByScope.set(scopeKey, 0);
     lastLiveFeedAt.set(scopeKey, Date.now());
     feedEmptyMsg.delete(scopeKey);
     if (baseFeed === 'track' || baseFeed === 'twitter') {
@@ -5295,6 +5857,7 @@
       saveCache(colChain, baseFeed, scraped, { immediate: false });
       if (isDomConnected(dock)) syncViewsForScope(baseFeed, colChain, scraped);
     }
+    cleanupFeederFrame(frameKey);
     return true;
   }
 
@@ -5331,12 +5894,32 @@
     } catch {}
   }
 
+  function cleanupFeederFrame(frameKey) {
+    if (!frameKey) return;
+    detachBasedbotFrameObserver(frameKey);
+    const frame = framesByUrl.get(frameKey);
+    if (frame) {
+      try { frame?.remove?.(); } catch {}
+      framesByUrl.delete(frameKey);
+    }
+  }
+
   function cleanupFeederFrames() {
     for (const k of [...frameObservers.keys()]) detachBasedbotFrameObserver(k);
     for (const [key, frame] of [...framesByUrl.entries()]) {
       try { frame?.remove?.(); } catch {}
       framesByUrl.delete(key);
     }
+  }
+
+  function maybeScheduleFallbackFeederFrame(base, colChain, scopeKey) {
+    if (isBasedbotTapDisabled() || typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return;
+    if (document.readyState !== 'complete') return;
+    const fails = apiFailCountByScope.get(scopeKey) || 0;
+    if (fails < 2) return;
+    if (isMainRouteCoveringFeed(base, colChain)) return;
+    if (framesByUrl.size >= 1) return;
+    ensureBasedbotFeederFrame(base, colChain, false);
   }
 
   function ensureBasedbotFeederFrame(baseFeed, colChain = 'solana', force = false) {
@@ -5436,7 +6019,7 @@
   }
 
   function refreshAllOpenTokenViews(touchedKeys = null) {
-    if (!isDomConnected(dock)) return;
+    if (!isDomConnected(dock) || isBasedbotTapDisabled()) return;
     const hasFilter = touchedKeys instanceof Set;
     if (hasFilter && !touchedKeys.size) return;
     const refreshedScopes = new Set();
@@ -5449,9 +6032,11 @@
       const scopes = (base === 'fav' && memCache.get('all:fav')?.length)
         ? ['all']
         : (cch !== 'all' ? [cch, 'all'] : ['all']);
+      let matchedCached = false;
       for (const sc of scopes) {
         const cached = getCache(sc, cfk);
         if (cached?.length) {
+          matchedCached = true;
           const scopeTag = sc + ':' + cfk;
           if (refreshedScopes.has(scopeTag)) {
             if (base === 'track') continue;
@@ -5482,19 +6067,33 @@
           if (base !== 'track') break;
         }
       }
+      if (!matchedCached && base === 'recent') {
+        const rec = readBasedbotRecent(cch);
+        if (rec.length && (!hasFilter || rec.some(it => isTokenItemTouched(it, touchedKeys)))) {
+          const enriched = rec.map(it => enrichTokenItem(it));
+          saveCache(cch, cfk, enriched, { immediate: false });
+          syncViewsForScope(cfk, cch, enriched);
+        }
+      }
     }
   }
 
   function flushPendingWsTokenViews() {
     wsRefreshRafId = 0;
+    if (isBasedbotTapDisabled()) {
+      pendingWsTouchedTokens.clear();
+      return;
+    }
     if (!pendingWsTouchedTokens.size) return;
     const batchTouched = new Set(pendingWsTouchedTokens);
     pendingWsTouchedTokens.clear();
     refreshAllOpenTokenViews(batchTouched);
+    syncOpenTrack24hCards(batchTouched);
+    scheduleTokMetricsUpdated([...batchTouched]);
   }
 
   function scheduleWsTokenViewsRefresh(touchedSet) {
-    if (!(touchedSet instanceof Set) || !touchedSet.size) return;
+    if (isBasedbotTapDisabled() || !(touchedSet instanceof Set) || !touchedSet.size) return;
     for (const k of touchedSet) pendingWsTouchedTokens.add(k);
     if (typeof requestAnimationFrame === 'function') {
       if (!wsRefreshRafId) {
@@ -5592,7 +6191,10 @@
       );
 
       if (addr && hasWallet && hasSide) {
-        out.tradeRecords.push(matchedTrackedActor ? { ...recordNode, walletAddress: matchedTrackedActor } : recordNode);
+        const isTrackerRecord = ownType.includes('TRADE') || ownType.includes('TRACKER') || Boolean(explicitTrackerWallet);
+        const rec = matchedTrackedActor ? { ...recordNode, walletAddress: matchedTrackedActor } : recordNode;
+        if (isTrackerRecord) out.tradeRecords.push(rec);
+        else out.swapTrackHints.push(rec);
       }
       if (addr && Array.isArray(node.wallets) && node.wallets.length) {
         out.monitorRecords.push(recordNode);
@@ -5619,6 +6221,7 @@
     const out = {
       tokenRecords: [],
       tradeRecords: [],
+      swapTrackHints: [],
       monitorRecords: [],
       socialRecords: [],
       subscribedSocials: [],
@@ -5674,7 +6277,7 @@
   }
 
   function scheduleBasedbotNativePoll(base) {
-    if (base !== 'track' && base !== 'monitor') return false;
+    if (isBasedbotTapDisabled() || (base !== 'track' && base !== 'monitor')) return false;
     if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return false;
     const cols = getCols();
     const hasOpenCol = cols.some(col => !col.collapsed && feedBaseKey(feedKeyForCol(col)) === base);
@@ -5770,6 +6373,7 @@
   // Live __xxbbTap receiver (HTTP + WebSocket/SSE)
   function handleBasedbotTapMessage(data, source = null, origin = undefined) {
     try {
+      if (isBasedbotTapDisabled()) return false;
       const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
       if (origin !== undefined) {
         if (!expectedOrigin || expectedOrigin === 'null' || origin !== expectedOrigin) return false;
@@ -5814,7 +6418,7 @@
       const targetChain = normalizeBasedbotChainKey(qChain || srcFrameChain || pageChain) || pageChain;
 
       if (data.transport === 'ws' || data.transport === 'sse') {
-        const { tokenRecords, tradeRecords, monitorRecords, socialRecords, subscribedSocials, hasSubscribedSocials } = extractWsRecordsFromBody(data.body);
+        const { tokenRecords, tradeRecords, swapTrackHints, monitorRecords, socialRecords, subscribedSocials, hasSubscribedSocials } = extractWsRecordsFromBody(data.body);
         let handled = false;
         const now = Date.now();
         if (hasSubscribedSocials) {
@@ -5837,11 +6441,86 @@
           }
         }
         if (tradeRecords.length) {
+          const { walletMap: trackedWalletMap } = readBasedbotTrackedWallets();
+          const parsedTrades = parseBasedbotTrackPayload({ items: tradeRecords }, targetChain, trackedWalletMap) || [];
+          const wsTrades = (trackedWalletMap.size > 0
+            ? parsedTrades.filter(it => {
+                const w = String(it?.walletAddress || '').trim();
+                if (!w) return true;
+                return trackedWalletMap.has(/^0x/i.test(w) ? w.toLowerCase() : w);
+              })
+            : parsedTrades
+          ).map(it => enrichTokenItem(it));
+          if (wsTrades.length) {
+            apiFailCountByScope.set(scopeIdFor('all', 'track'), 0);
+            lastLiveFeedAt.set(scopeIdFor('all', 'track'), now);
+            feedEmptyMsg.delete(scopeIdFor('all', 'track'));
+            const prevAll = getCache('all', 'track') || [];
+            const { items: mergedAll, newKeys: allNewKeys } = mergeStreamItems(prevAll, wsTrades, cacheCapForFeed('track'), {});
+            saveCache('all', 'track', mergedAll, { immediate: false });
+            const byChain = new Map();
+            for (const it of wsTrades) {
+              const ch = normalizeBasedbotChainKey(it.chain || targetChain);
+              if (ch && ch !== 'all' && ch !== 'auto') {
+                let arr = byChain.get(ch);
+                if (!arr) { arr = []; byChain.set(ch, arr); }
+                arr.push(it);
+              }
+            }
+            for (const [ch, chTrades] of byChain.entries()) {
+              apiFailCountByScope.set(scopeIdFor(ch, 'track'), 0);
+              lastLiveFeedAt.set(scopeIdFor(ch, 'track'), now);
+              feedEmptyMsg.delete(scopeIdFor(ch, 'track'));
+              const prevCh = getCache(ch, 'track') || [];
+              const { items: mergedCh, newKeys: chNewKeys } = mergeStreamItems(prevCh, chTrades, cacheCapForFeed('track'), { chain: ch });
+              saveCache(ch, 'track', mergedCh, { immediate: false });
+              if (isDomConnected(dock)) syncViewsForScope('track', ch, mergedCh, '', chNewKeys);
+            }
+            if (isDomConnected(dock)) syncViewsForScope('track', 'all', mergedAll, '', allNewKeys);
+          }
+          const needsTrackMeta = !wsTrades.length || wsTrades.some(it => {
+            const short = it.addr ? shortAddr(it.addr) : '';
+            return !it.symbol || (short && it.symbol === short) || !it.mc || it.mc === '—';
+          });
+          if (needsTrackMeta) scheduleBasedbotNativePoll('track');
+          handled = true;
+        } else if (swapTrackHints.length) {
           scheduleBasedbotNativePoll('track');
           handled = true;
         }
         if (monitorRecords.length) {
-          scheduleBasedbotNativePoll('monitor');
+          const { walletMap: trackedWalletMap } = readBasedbotTrackedWallets();
+          const monItems = (parseBasedbotMonitorPayload({ items: monitorRecords }, targetChain, trackedWalletMap) || [])
+            .map(it => enrichTokenItem(it));
+          if (monItems.length) {
+            apiFailCountByScope.set(scopeIdFor('all', 'monitor'), 0);
+            lastLiveFeedAt.set(scopeIdFor('all', 'monitor'), now);
+            feedEmptyMsg.delete(scopeIdFor('all', 'monitor'));
+            const prevAll = getCache('all', 'monitor') || [];
+            const mergedAll = mergeMonitorItems(prevAll, monItems, cacheCapForFeed('monitor'));
+            saveCache('all', 'monitor', mergedAll, { immediate: false });
+            const byChain = new Map();
+            for (const it of monItems) {
+              const ch = normalizeBasedbotChainKey(it.chain || targetChain);
+              if (ch && ch !== 'all' && ch !== 'auto') {
+                let arr = byChain.get(ch);
+                if (!arr) { arr = []; byChain.set(ch, arr); }
+                arr.push(it);
+              }
+            }
+            for (const [ch, chMons] of byChain.entries()) {
+              apiFailCountByScope.set(scopeIdFor(ch, 'monitor'), 0);
+              lastLiveFeedAt.set(scopeIdFor(ch, 'monitor'), now);
+              feedEmptyMsg.delete(scopeIdFor(ch, 'monitor'));
+              const prevCh = getCache(ch, 'monitor') || [];
+              const mergedCh = mergeMonitorItems(prevCh, chMons, cacheCapForFeed('monitor'), ch);
+              saveCache(ch, 'monitor', mergedCh, { immediate: false });
+              if (isDomConnected(dock)) syncViewsForScope('monitor', ch, mergedCh);
+            }
+            if (isDomConnected(dock)) syncViewsForScope('monitor', 'all', mergedAll);
+          } else {
+            scheduleBasedbotNativePoll('monitor');
+          }
           handled = true;
         }
         if (socialRecords.length) {
@@ -5971,6 +6650,7 @@
         }
         loadingFeeds.delete(scopeIdFor(targetChain, 'trending'));
         if (items.length > 0) {
+          mergeParsedIntoTokenMeta(items, { includePct: true });
           feedEmptyMsg.delete(scopeIdFor(targetChain, 'trending'));
           saveCache(targetChain, 'trending', items, { immediate: false });
           if (isDomConnected(dock)) syncViewsForScope('trending', targetChain, items);
@@ -6293,7 +6973,7 @@
     monitor: {
       key: 'monitor', zh: '监控', en: 'Monitor', titleZh: '监控', titleEn: 'Monitor',
       buildUrl: () => '/trackers',
-      read: (doc, ch) => readBasedbotMonitorDom(doc, ch)
+      read: (doc, ch, _fk, opts) => readBasedbotMonitorDom(doc, ch, opts)
     },
     track: {
       key: 'track', zh: '追踪', en: 'Track', titleZh: '追踪', titleEn: 'Track',
@@ -6313,7 +6993,7 @@
     trending: {
       key: 'trending', zh: '热门', en: 'Hot', titleZh: '热门', titleEn: 'Hot',
       buildUrl: chain => (chain && chain !== 'all' ? `/pulse/${encodeURIComponent(chain)}` : '/base'),
-      read: (doc, ch) => readBasedbotTrendingDom(doc, ch)
+      read: (doc, ch, _fk, opts) => readBasedbotTrendingDom(doc, ch, opts)
     },
     recent: {
       key: 'recent', zh: '最近', en: 'Recent', titleZh: '最近浏览', titleEn: 'Recent History',
@@ -6338,6 +7018,14 @@
 
   const isZh = () => currentLang === 'zh';
   const isDomConnected = el => Boolean(el && (typeof el.isConnected === 'boolean' ? el.isConnected : el.parentElement));
+  const isBasedbotTapDisabled = () => {
+    try {
+      return (typeof document !== 'undefined' && document.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true')
+        || currentOpts?.enabled === false;
+    } catch {
+      return false;
+    }
+  };
   const feedKeyForCol = col => {
     if (col.active !== 'twitter') return col.active;
     if (col.xSub === 'mine') return 'twitter_mine';
@@ -6960,11 +7648,20 @@
       for (const card of view.list.children) {
         if (card?.dataset?.xxbbSbKind !== 'track' || !card._xxItem) continue;
         if (touched instanceof Set && touched.size && !isTokenItemTouched(card._xxItem, touched)) continue;
-        const enrichedCard = enrichTokenItem(card._xxItem);
+        const prevCardItem = card._xxItem;
+        const enrichedCard = enrichTokenItem(prevCardItem);
         card._xxItem = enrichedCard;
         const r3 = card.querySelector?.('.xxbb-sb-tr-trade');
         const pill = r3?.querySelector?.('.xxbb-sb-tok-pill');
-        if (r3 && pill) syncTrack24hBadge(r3, pill, enrichedCard, show);
+        if (r3 && pill) {
+          syncTrackTokenPill(pill, enrichedCard, prevCardItem);
+          syncTrack24hBadge(r3, pill, enrichedCard, show);
+        }
+        const footEl = card.querySelector?.('.xxbb-sb-tr-foot');
+        if (footEl && enrichedCard.mc && enrichedCard.mc !== prevCardItem.mc) {
+          const nextFoot = (isZh() ? '市值: ' : 'MC: ') + enrichedCard.mc;
+          if (footEl.textContent !== nextFoot) footEl.textContent = nextFoot;
+        }
       }
     }
   }
@@ -7512,9 +8209,35 @@
     }
     const targetPath = u.pathname + u.search + u.hash;
     const lowerPath = u.pathname.toLowerCase();
-    for (const view of colViews.values()) {
+    const colsById = new Map(getCols().map(c => [c.id, c]));
+    const scrollSnap = {};
+    const snapNow = Date.now();
+    for (const [cid, view] of colViews.entries()) {
+      if (!view) continue;
       if (view.list) syncCurrentMarkers(view.list, lowerPath);
+      const liveTop = Number(view.list?.scrollTop) || 0;
+      if (liveTop > 0) view.savedScrollTop = liveTop;
+      const top = Number(view.savedScrollTop) || 0;
+      if (top > 0 || view.pressedRowKey) {
+        const col = colsById.get(cid);
+        scrollSnap[cid] = {
+          feed: col ? feedKeyForCol(col) : '',
+          scrollTop: top,
+          anchorKey: view.pressedRowKey || '',
+          anchorOffset: view.pressedRowVisualTop ?? null,
+          ts: snapNow
+        };
+      }
     }
+    try {
+      if (typeof sessionStorage !== 'undefined' && typeof sessionStorage.setItem === 'function') {
+        if (Object.keys(scrollSnap).length) {
+          sessionStorage.setItem(SB_SCROLL_SESSION_KEY, JSON.stringify(scrollSnap));
+        } else {
+          sessionStorage.removeItem?.(SB_SCROLL_SESSION_KEY);
+        }
+      }
+    } catch {}
     recordBasedbotRecentVisit(targetPath);
 
     const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
@@ -7535,7 +8258,13 @@
     try {
       const nextRouter = (typeof window !== 'undefined' && (window.next?.router || window.__NEXT_ROUTER__)) || null;
       if (nextRouter && typeof nextRouter.push === 'function') {
-        nextRouter.push(targetPath);
+        const isPages = Boolean('asPath' in nextRouter || 'pathname' in nextRouter || 'query' in nextRouter || 'events' in nextRouter);
+        try {
+          if (isPages) nextRouter.push(targetPath, undefined, { scroll: false });
+          else nextRouter.push(targetPath, { scroll: false });
+        } catch {
+          nextRouter.push(targetPath);
+        }
         return true;
       }
       if (typeof globalThis.xxBasedbotChartHelpers?.spaNavigateBasedbot === 'function') {
@@ -7602,6 +8331,28 @@
     return aside?.dataset?.colId || aside?.getAttribute?.('data-col-id') || '';
   }
 
+  function lockTrackRowPressState(card, itemOverride = null, forceAnchor = true) {
+    const cid = resolveColIdForRow(card);
+    const encView = cid ? colViews.get(cid) : null;
+    if (!encView) return;
+    const now = Date.now();
+    const liveTop = Number(encView.list?.scrollTop) || 0;
+    if (liveTop > 0) encView.savedScrollTop = liveTop;
+    const isFreshSameCard = encView.pressedRowNode === card && (now - (encView.pressedRowAt || 0) < 1500);
+    if (forceAnchor || !isFreshSameCard) {
+      encView.pressedRowNode = card;
+      encView.pressedRowAt = now;
+      encView.pressedRowKey = card?.dataset?.xxbbSbItemId || getStreamItemKey(itemOverride || card?._xxItem) || '';
+      encView.pressedRowVisualTop = measureRowVisualOffset(encView.list, card);
+    }
+    encView.lastTrackClickAt = now;
+    encView.lastUserInteractAt = now;
+    const encCol = cid ? (getCols().find(c => c.id === cid) || null) : null;
+    if (encCol && cleanColChainFilter(encCol.chainFilter) === 'auto' && feedKeyForCol(encCol) === 'track') {
+      encView.stickyAutoTrackChain = encView.renderedDataChain || resolveColEffectiveChain(encCol);
+    }
+  }
+
   function makeFavActSvg(kind) {
     const create = tag => (typeof document?.createElementNS === 'function' ? document.createElementNS(SVG_NS, tag) : document.createElement(tag));
     const svg = create('svg');
@@ -7620,6 +8371,17 @@
         p.setAttribute('stroke-linejoin', 'round');
         svg.append(p);
       }
+    } else if (kind === 'note') {
+      svg.setAttribute('fill', 'none');
+      for (const d of ['M8.6 1.8l1.6 1.6-6.2 6.2-2.1.5.5-2.1 6.2-6.2z', 'M7.4 3l1.6 1.6']) {
+        const p = create('path');
+        p.setAttribute('d', d);
+        p.setAttribute('stroke', 'currentColor');
+        p.setAttribute('stroke-width', '1.25');
+        p.setAttribute('stroke-linecap', 'round');
+        p.setAttribute('stroke-linejoin', 'round');
+        svg.append(p);
+      }
     } else {
       svg.setAttribute('fill', 'currentColor');
       const p = create('path');
@@ -7630,6 +8392,253 @@
       svg.append(p);
     }
     return svg;
+  }
+
+  function resolveFavNoteFallbackChain(row, colIdOrChain = '') {
+    const raw = String(colIdOrChain || '').trim();
+    if (raw) {
+      const col = getCols().find(c => c.id === raw);
+      if (col) return resolveColEffectiveChain(col);
+      const norm = normalizeBasedbotChainKey(raw);
+      if (norm && norm !== 'all') return norm;
+    }
+    const colId = resolveColIdForRow(row);
+    if (colId) {
+      const col = getCols().find(c => c.id === colId);
+      if (col) return resolveColEffectiveChain(col);
+    }
+    return normalizeBasedbotChainKey(activeChain || 'solana') || 'solana';
+  }
+
+  function getFavNoteKey(item, fallbackChain = '') {
+    return getFavOrderKey(item, fallbackChain);
+  }
+
+  function getFavNoteForItem(item, fallbackChain = '') {
+    const key = getFavNoteKey(item, fallbackChain);
+    if (!key) return '';
+    const rawMap = currentOpts?.favNotes;
+    if (!rawMap || typeof rawMap !== 'object') return '';
+    const cleaned = globalThis.xxBasedbotPrefs?.cleanFavNotes ? globalThis.xxBasedbotPrefs.cleanFavNotes(rawMap) : rawMap;
+    return typeof cleaned[key] === 'string' ? cleaned[key] : '';
+  }
+
+  function closeFavNoteEditor(row, item, zh, isFav = true, fallbackChain = '') {
+    if (!row) return;
+    if (row.dataset) delete row.dataset.favNoteEditing;
+    row.removeAttribute?.('data-fav-note-editing');
+    const pView = row.parentElement?._xxView;
+    if (pView) pView.editingFavNoteKey = '';
+    const editor = row.querySelector?.('[data-fav-note-editor="true"]');
+    if (editor) editor.remove();
+    syncFavRowNote(row, item, zh, isFav, fallbackChain);
+  }
+
+  function saveFavTokenNote(item, noteText, colIdOrChain = '') {
+    const fallbackChain = resolveFavNoteFallbackChain(null, colIdOrChain);
+    const key = getFavNoteKey(item, fallbackChain);
+    if (!key) return false;
+    const rawClean = globalThis.xxBasedbotPrefs?.cleanFavNotes
+      ? (globalThis.xxBasedbotPrefs.cleanFavNotes({ [key]: noteText })[key] || '')
+      : String(noteText ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+    const prevMap = (currentOpts?.favNotes && typeof currentOpts.favNotes === 'object') ? { ...currentOpts.favNotes } : {};
+    if (rawClean) prevMap[key] = rawClean;
+    else delete prevMap[key];
+    currentOpts = { ...(currentOpts || {}), favNotes: prevMap };
+    globalThis.xxBasedbotPrefs?.setFavNote?.(key, rawClean);
+    const cols = getCols();
+    for (const c of cols) {
+      if (feedBaseKey(feedKeyForCol(c)) !== 'fav') continue;
+      const v = colViews.get(c.id);
+      if (v && !c.collapsed) paintColumnView(v, c, cols.length);
+    }
+    return true;
+  }
+
+  function syncFavRowNote(row, item, zh, isFav = false, fallbackChain = '') {
+    if (!row || typeof row.querySelector !== 'function') return;
+    const fbChain = resolveFavNoteFallbackChain(row, fallbackChain);
+    const isFavToken = Boolean(isFav) && row.dataset?.xxbbSbKind === 'token';
+    if (!isFavToken) {
+      const staleLine = row.querySelector('[data-fav-note-line="true"]');
+      if (staleLine) staleLine.remove();
+      const staleEd = row.querySelector('[data-fav-note-editor="true"]');
+      if (staleEd) staleEd.remove();
+      if (row.dataset) {
+        delete row.dataset.favHasNote;
+        delete row.dataset.favNoteEditing;
+      }
+      row.removeAttribute?.('data-fav-has-note');
+      row.removeAttribute?.('data-fav-note-editing');
+      return;
+    }
+
+    const noteText = getFavNoteForItem(item, fbChain);
+    const noteBtn = row.querySelector('[data-fav-act="note"]');
+    if (noteBtn) {
+      noteBtn.dataset.hasNote = String(Boolean(noteText));
+      noteBtn.setAttribute('data-has-note', String(Boolean(noteText)));
+      const noteLbl = noteText ? (zh ? '编辑备注' : 'Edit note') : (zh ? '添加备注' : 'Add note');
+      noteBtn.title = noteLbl;
+      noteBtn.setAttribute('title', noteLbl);
+      noteBtn.setAttribute('aria-label', noteLbl);
+    }
+
+    if (row.dataset?.favNoteEditing === 'true' && row.querySelector('[data-fav-note-editor="true"]')) {
+      if (noteText) {
+        row.dataset.favHasNote = 'true';
+        row.setAttribute('data-fav-has-note', 'true');
+      } else {
+        delete row.dataset.favHasNote;
+        row.removeAttribute?.('data-fav-has-note');
+      }
+      return;
+    }
+    const orphanEd = row.querySelector('[data-fav-note-editor="true"]');
+    if (orphanEd) orphanEd.remove();
+    if (row.dataset) delete row.dataset.favNoteEditing;
+    row.removeAttribute?.('data-fav-note-editing');
+
+    const existingLine = row.querySelector('[data-fav-note-line="true"]');
+    if (!noteText) {
+      if (existingLine) existingLine.remove();
+      if (row.dataset) delete row.dataset.favHasNote;
+      row.removeAttribute?.('data-fav-has-note');
+      return;
+    }
+
+    row.dataset.favHasNote = 'true';
+    row.setAttribute('data-fav-has-note', 'true');
+    let line = existingLine;
+    let span = line?.querySelector?.('[data-fav-note-text="true"]') || null;
+    if (!line) {
+      line = document.createElement('div');
+      line.className = 'xxbb-sb-fav-note-line';
+      line.dataset.favNoteLine = 'true';
+      line.setAttribute('data-fav-note-line', 'true');
+      span = document.createElement('span');
+      span.className = 'xxbb-sb-fav-note-text';
+      span.dataset.favNoteText = 'true';
+      span.setAttribute('data-fav-note-text', 'true');
+      line.append(span);
+      row.append(line);
+    } else if (!span) {
+      span = document.createElement('span');
+      span.className = 'xxbb-sb-fav-note-text';
+      span.dataset.favNoteText = 'true';
+      span.setAttribute('data-fav-note-text', 'true');
+      line.textContent = '';
+      line.append(span);
+    }
+    if (span.textContent !== noteText) span.textContent = noteText;
+    if (line.title !== noteText) line.title = noteText;
+    line.setAttribute('title', noteText);
+  }
+
+  function openFavNoteEditor(row, item, colId = '') {
+    if (!row || row.dataset?.xxbbSbKind !== 'token') return;
+    const zh = currentLang !== 'en';
+    const fbChain = resolveFavNoteFallbackChain(row, colId);
+    const key = getFavNoteKey(item, fbChain);
+    const existingEd = row.querySelector?.('[data-fav-note-editor="true"]');
+    if (existingEd) {
+      row.dataset.favNoteEditing = 'true';
+      row.setAttribute('data-fav-note-editing', 'true');
+      const inp = existingEd.querySelector?.('[data-fav-note-input="true"]');
+      inp?.focus?.();
+      return;
+    }
+    const existingLine = row.querySelector?.('[data-fav-note-line="true"]');
+    if (existingLine) existingLine.remove();
+
+    row.dataset.favNoteEditing = 'true';
+    row.setAttribute('data-fav-note-editing', 'true');
+    const pView = row.parentElement?._xxView;
+    if (pView) pView.editingFavNoteKey = key;
+
+    const editor = document.createElement('div');
+    editor.className = 'xxbb-sb-fav-note-editor';
+    editor.dataset.favNoteEditor = 'true';
+    editor.setAttribute('data-fav-note-editor', 'true');
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'xxbb-sb-fav-note-input';
+    input.dataset.favNoteInput = 'true';
+    input.setAttribute('data-fav-note-input', 'true');
+    input.maxLength = 120;
+    input.placeholder = zh ? '添加备注…' : 'Add note…';
+    input.value = getFavNoteForItem(item, fbChain);
+    input.setAttribute('aria-label', zh ? '代币备注' : 'Token note');
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'xxbb-sb-fav-note-btn xxbb-sb-fav-note-btn-save';
+    saveBtn.dataset.favNoteSave = 'true';
+    saveBtn.setAttribute('data-fav-note-save', 'true');
+    saveBtn.textContent = zh ? '保存' : 'Save';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'xxbb-sb-fav-note-btn xxbb-sb-fav-note-btn-cancel';
+    cancelBtn.dataset.favNoteCancel = 'true';
+    cancelBtn.setAttribute('data-fav-note-cancel', 'true');
+    cancelBtn.textContent = zh ? '取消' : 'Cancel';
+
+    const stopOnly = e => {
+      e?.stopPropagation?.();
+    };
+    const commitSave = e => {
+      e?.preventDefault?.();
+      e?.stopImmediatePropagation?.();
+      e?.stopPropagation?.();
+      const liveItem = row._xxItem || item;
+      const liveColId = resolveColIdForRow(row) || colId;
+      if (row.dataset) delete row.dataset.favNoteEditing;
+      row.removeAttribute?.('data-fav-note-editing');
+      if (pView) pView.editingFavNoteKey = '';
+      editor.remove();
+      saveFavTokenNote(liveItem, input.value, liveColId);
+      syncFavRowNote(row, liveItem, currentLang !== 'en', true, resolveFavNoteFallbackChain(row, liveColId));
+    };
+    const cancelEdit = e => {
+      e?.preventDefault?.();
+      e?.stopImmediatePropagation?.();
+      e?.stopPropagation?.();
+      const liveItem = row._xxItem || item;
+      closeFavNoteEditor(row, liveItem, currentLang !== 'en', true, resolveFavNoteFallbackChain(row, colId));
+    };
+
+    editor.addEventListener('pointerdown', stopOnly);
+    editor.addEventListener('mousedown', stopOnly);
+    editor.addEventListener('click', e => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+    });
+    input.addEventListener('pointerdown', stopOnly);
+    input.addEventListener('click', e => {
+      e?.stopPropagation?.();
+    });
+    input.addEventListener('keydown', e => {
+      e?.stopPropagation?.();
+      if (e.key === 'Enter') commitSave(e);
+      else if (e.key === 'Escape') cancelEdit(e);
+    });
+    saveBtn.addEventListener('pointerdown', e => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+    });
+    saveBtn.addEventListener('click', commitSave);
+    cancelBtn.addEventListener('pointerdown', e => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+    });
+    cancelBtn.addEventListener('click', cancelEdit);
+
+    editor.append(input, saveBtn, cancelBtn);
+    row.append(editor);
+    input.focus?.();
+    input.select?.();
   }
 
   function syncFavActionButtons(row, item, zh, isFav = false, isAtTop = false) {
@@ -7658,16 +8667,29 @@
         });
         btn.addEventListener('click', e => {
           e.preventDefault();
+          e.stopImmediatePropagation?.();
           e.stopPropagation();
           handler(row._xxItem || item, resolveColIdForRow(row));
         });
         return btn;
       };
 
+      const noteBtn = makeBtn('note', 'xxbb-sb-fav-note', (liveItem, colId) => openFavNoteEditor(row, liveItem, colId));
       const pinBtn = makeBtn('pin', 'xxbb-sb-fav-pin', pinFavItemToTop);
       const unfavBtn = makeBtn('unfav', 'xxbb-sb-fav-unfav', unfavoriteFavItem);
-      acts.append(pinBtn, unfavBtn);
+      acts.append(noteBtn, pinBtn, unfavBtn);
       row.append(acts);
+    }
+
+    const noteBtn = acts.querySelector?.('[data-fav-act="note"]');
+    if (noteBtn) {
+      const hasNote = Boolean(getFavNoteForItem(row._xxItem || item, resolveFavNoteFallbackChain(row)));
+      noteBtn.dataset.hasNote = String(hasNote);
+      noteBtn.setAttribute('data-has-note', String(hasNote));
+      const noteTitle = hasNote ? (zh ? '编辑备注' : 'Edit note') : (zh ? '添加备注' : 'Add note');
+      noteBtn.title = noteTitle;
+      noteBtn.setAttribute('title', noteTitle);
+      noteBtn.setAttribute('aria-label', noteTitle);
     }
 
     const pinBtn = acts.querySelector?.('[data-fav-act="pin"]');
@@ -7884,7 +8906,15 @@
     if (item.href) {
       row.href = item.href;
       if (newTab) { row.target = '_blank'; row.rel = 'noopener noreferrer'; }
-      row.addEventListener('click', e => navigateHref(row._xxItem?.href || item.href, e, row._xxItem || item));
+      row.addEventListener('click', e => {
+        if (e?.target?.closest?.('[data-fav-actions], [data-fav-act], [data-fav-note-editor], [data-fav-note-line]')) {
+          e?.preventDefault?.();
+          e?.stopImmediatePropagation?.();
+          e?.stopPropagation?.();
+          return;
+        }
+        navigateHref(row._xxItem?.href || item.href, e, row._xxItem || item);
+      });
     }
 
     const top = document.createElement('div');
@@ -7939,6 +8969,7 @@
 
     row.append(av, top, val, sub, pct);
     syncFavActionButtons(row, item, zh, isFav, isAtTop);
+    syncFavRowNote(row, item, zh, isFav, '');
     return row;
   }
 
@@ -8044,27 +9075,14 @@
           : card._xxItem;
         card._xxPressedItem = null;
         card._xxPressedAt = 0;
-        const aside = card.closest?.('aside[data-xxbb-sb]');
-        const cid = aside?.dataset?.colId || aside?.getAttribute?.('data-col-id') || '';
-        const encView = cid ? colViews.get(cid) : null;
-        const encCol = cid ? (getCols().find(c => c.id === cid) || null) : null;
-        if (encView && encCol && cleanColChainFilter(encCol.chainFilter) === 'auto' && feedKeyForCol(encCol) === 'track') {
-          encView.stickyAutoTrackChain = encView.renderedDataChain || resolveColEffectiveChain(encCol);
-        }
+        lockTrackRowPressState(card, targetItem, false);
         navigateHref(targetItem?.href, e, targetItem);
       });
       const onCardPress = e => {
         if (e && typeof e.button === 'number' && e.button !== 0) return;
         card._xxPressedItem = card._xxItem;
         card._xxPressedAt = Date.now();
-        const aside = card.closest?.('aside[data-xxbb-sb]');
-        const cid = aside?.dataset?.colId || aside?.getAttribute?.('data-col-id') || '';
-        const encView = cid ? colViews.get(cid) : null;
-        if (encView) {
-          encView.pressedRowNode = card;
-          encView.pressedRowAt = Date.now();
-          encView.lastUserInteractAt = Date.now();
-        }
+        lockTrackRowPressState(card, card._xxItem, true);
         if (e?.type === 'mousedown' && !e?.target?.closest?.('.xxbb-sb-wallet-btn, .xxbb-sb-av-wallet') && (typeof document === 'undefined' || document.activeElement !== card)) {
           try { card.focus?.({ preventScroll: true }); } catch {}
         }
@@ -8073,13 +9091,7 @@
       card.addEventListener('mousedown', onCardPress);
       card.addEventListener('keydown', e => {
         if (e.key === 'Enter' || e.key === ' ') {
-          const aside = card.closest?.('aside[data-xxbb-sb]');
-          const cid = aside?.dataset?.colId || aside?.getAttribute?.('data-col-id') || '';
-          const encView = cid ? colViews.get(cid) : null;
-          const encCol = cid ? (getCols().find(c => c.id === cid) || null) : null;
-          if (encView && encCol && cleanColChainFilter(encCol.chainFilter) === 'auto' && feedKeyForCol(encCol) === 'track') {
-            encView.stickyAutoTrackChain = encView.renderedDataChain || resolveColEffectiveChain(encCol);
-          }
+          lockTrackRowPressState(card, card._xxItem, true);
           navigateHref(card._xxItem?.href, e, card._xxItem);
         }
       });
@@ -8106,14 +9118,7 @@
         if (e && typeof e.button === 'number' && e.button !== 0) return;
         wBtn._xxPressedItem = card._xxItem;
         wBtn._xxPressedAt = Date.now();
-        const aside = card.closest?.('aside[data-xxbb-sb]');
-        const cid = aside?.dataset?.colId || aside?.getAttribute?.('data-col-id') || '';
-        const encView = cid ? colViews.get(cid) : null;
-        if (encView) {
-          encView.pressedRowNode = card;
-          encView.pressedRowAt = Date.now();
-          encView.lastUserInteractAt = Date.now();
-        }
+        lockTrackRowPressState(card, card._xxItem, true);
       };
       const onWalletClick = e => {
         const curItem = (wBtn._xxPressedItem && (Date.now() - (wBtn._xxPressedAt || 0) < 1500))
@@ -8124,13 +9129,7 @@
         const wHref = resolveBasedbotWalletHref(curItem);
         if (!wHref) return;
         e.stopPropagation();
-        const aside = card.closest?.('aside[data-xxbb-sb]');
-        const cid = aside?.dataset?.colId || aside?.getAttribute?.('data-col-id') || '';
-        const encView = cid ? colViews.get(cid) : null;
-        const encCol = cid ? (getCols().find(c => c.id === cid) || null) : null;
-        if (encView && encCol && cleanColChainFilter(encCol.chainFilter) === 'auto' && feedKeyForCol(encCol) === 'track') {
-          encView.stickyAutoTrackChain = encView.renderedDataChain || resolveColEffectiveChain(encCol);
-        }
+        lockTrackRowPressState(card, curItem, false);
         navigateHref(wHref, e, curItem);
       };
       wBtn.addEventListener('pointerdown', onWalletPress);
@@ -8175,6 +9174,130 @@
       return card;
     }
 
+  function appendHighlightedTweetText(parentEl, rawText) {
+    const s = String(rawText || '');
+    if (!s) return;
+    const tokenRe = /(\$[A-Za-z][A-Za-z0-9_]{0,19}|@[A-Za-z0-9_]{1,30}|https?:\/\/[^\s<>()]+)/g;
+    let lastIdx = 0;
+    let m;
+    while ((m = tokenRe.exec(s)) !== null) {
+      if (m.index > lastIdx) {
+        const plain = s.slice(lastIdx, m.index);
+        parentEl.append(plain);
+      }
+      const seg = m[0];
+      if (seg.startsWith('$')) {
+        const sp = document.createElement('span');
+        sp.className = 'xxbb-sb-tw-cashtag';
+        sp.textContent = seg;
+        parentEl.append(sp);
+      } else if (seg.startsWith('@')) {
+        const sp = document.createElement('span');
+        sp.className = 'xxbb-sb-tw-mention';
+        sp.textContent = seg;
+        parentEl.append(sp);
+      } else {
+        const safeHref = sanitizeUrl(seg);
+        if (safeHref) {
+          const lnk = document.createElement('a');
+          lnk.className = 'xxbb-sb-tw-inline-url';
+          lnk.href = safeHref;
+          lnk.target = '_blank';
+          lnk.rel = 'noopener noreferrer';
+          lnk.textContent = seg.replace(/^https?:\/\//i, '').slice(0, 40) + (seg.length > 48 ? '…' : '');
+          lnk.addEventListener('click', e => e.stopPropagation());
+          parentEl.append(lnk);
+        } else {
+          parentEl.append(seg);
+        }
+      }
+      lastIdx = m.index + seg.length;
+    }
+    if (lastIdx < s.length) {
+      const tail = s.slice(lastIdx);
+      parentEl.append(tail);
+    }
+  }
+
+  function makeVerifiedBadgeEl() {
+    const badge = document.createElement('span');
+    badge.className = 'xxbb-sb-tw-verified';
+    badge.title = 'Verified';
+    badge.setAttribute('aria-label', 'Verified');
+    badge.textContent = '✓';
+    return badge;
+  }
+
+  function buildNestedTwitterBox(sub, clsName, prefixLabel = '') {
+    if (!sub || typeof sub !== 'object') return null;
+    const safeUrl = sanitizeUrl(sub.url || '');
+    const box = document.createElement(safeUrl ? 'a' : 'div');
+    box.className = clsName;
+    if (safeUrl) {
+      box.href = safeUrl;
+      box.target = '_blank';
+      box.rel = 'noopener noreferrer';
+      box.addEventListener('click', e => e.stopPropagation());
+    }
+    const qHead = document.createElement('div');
+    qHead.className = 'xxbb-sb-tw-quote-head';
+    if (prefixLabel) {
+      const pre = document.createElement('span');
+      pre.className = 'xxbb-sb-tw-reply-lbl';
+      pre.textContent = prefixLabel;
+      qHead.append(pre);
+    }
+    const safeAv = sanitizeUrl(sub.avatar || '');
+    if (safeAv) {
+      const av = document.createElement('img');
+      av.className = 'xxbb-sb-tw-quote-av';
+      av.src = safeAv;
+      av.alt = '';
+      av.loading = 'lazy';
+      av.referrerPolicy = 'no-referrer';
+      av.onerror = () => av.remove();
+      qHead.append(av);
+    }
+    const qAuthor = document.createElement('span');
+    qAuthor.className = 'xxbb-sb-tw-quote-author';
+    qAuthor.textContent = sub.author || sub.handle || 'X';
+    qHead.append(qAuthor);
+    if (sub.verified) qHead.append(makeVerifiedBadgeEl());
+    if (sub.handle) {
+      const qHandle = document.createElement('span');
+      qHandle.className = 'xxbb-sb-tw-quote-handle';
+      qHandle.textContent = sub.handle;
+      qHead.append(qHandle);
+    }
+    const qAgo = sub.age || (sub.tsMs ? formatAgeFromTimestamp(sub.tsMs) : '');
+    if (qAgo) {
+      const agoEl = document.createElement('span');
+      agoEl.className = 'xxbb-sb-tw-quote-ago';
+      agoEl.textContent = qAgo;
+      qHead.append(agoEl);
+    }
+    box.append(qHead);
+    if (sub.text) {
+      const qTxt = document.createElement('p');
+      qTxt.className = 'xxbb-sb-tw-quote-text';
+      qTxt.textContent = sub.text;
+      box.append(qTxt);
+    }
+    const qImgs = Array.isArray(sub.images) ? sub.images.map(u => sanitizeUrl(u)).filter(Boolean) : [];
+    const qImgUrl = qImgs[0] || sanitizeUrl(sub.videoPoster || '');
+    if (qImgUrl) {
+      const qImg = document.createElement('img');
+      qImg.className = 'xxbb-sb-tw-quote-media';
+      qImg.src = qImgUrl;
+      qImg.alt = '';
+      qImg.loading = 'lazy';
+      qImg.referrerPolicy = 'no-referrer';
+      qImg.onerror = () => qImg.remove();
+      box.append(qImg);
+    }
+    return box;
+  }
+
     if (item.kind === 'twitter') {
       const card = document.createElement('div');
       card._xxItem = item;
@@ -8192,6 +9315,7 @@
       name.className = 'xxbb-sb-tw-name';
       name.textContent = item.author || 'X';
       who.append(name);
+      if (item.verified) who.append(makeVerifiedBadgeEl());
       if (item.handle) {
         const h = document.createElement('span');
         h.className = 'xxbb-sb-tw-handle';
@@ -8199,6 +9323,12 @@
         who.append(h);
       }
       head.append(who);
+      if (item.action) {
+        const actEl = document.createElement('span');
+        actEl.className = 'xxbb-sb-tw-act';
+        actEl.textContent = item.action;
+        head.append(actEl);
+      }
       const ago = resolveItemDisplayAge(item);
       if (ago) {
         const agoEl = document.createElement('span');
@@ -8219,22 +9349,144 @@
       }
       card.append(head);
 
-      if (item.body) {
-        const p = document.createElement('p');
-        p.className = 'xxbb-sb-tw-body';
-        p.textContent = item.body;
-        card.append(p);
+      let hasNativeTokLinks = false;
+      if (item.nativeCardHtml) {
+        const nativeWrap = document.createElement('div');
+        nativeWrap.className = 'xxbb-sb-tw-native-body';
+        if (appendSanitizedHtmlToElement(nativeWrap, item.nativeCardHtml, item.tokens)) {
+          card.append(nativeWrap);
+          hasNativeTokLinks = Boolean(nativeWrap.querySelector?.('a[href*="/token/"]'));
+        }
       }
-      if (item.tokens?.length) {
+
+      if (!item.nativeCardHtml || !card.querySelector?.('.xxbb-sb-tw-native-body')) {
+        if (item.replyTo) {
+          const replyBox = buildNestedTwitterBox(item.replyTo, 'xxbb-sb-tw-reply', zh ? '回复' : 'Reply');
+          if (replyBox) card.append(replyBox);
+        }
+        if (item.body) {
+          const p = document.createElement('p');
+          p.className = 'xxbb-sb-tw-body';
+          appendHighlightedTweetText(p, item.body);
+          card.append(p);
+        }
+        if (item.translation && item.translation !== item.body) {
+          const tr = document.createElement('div');
+          tr.className = 'xxbb-sb-tw-trans';
+          tr.textContent = item.translation;
+          card.append(tr);
+        }
+        const safeVideoUrl = sanitizeUrl(item.videoUrl || '');
+        const safeVideoPoster = sanitizeUrl(item.videoPoster || '');
+        if (safeVideoUrl || safeVideoPoster) {
+          const vWrap = document.createElement('div');
+          vWrap.className = 'xxbb-sb-tw-video-wrap';
+          if (safeVideoUrl) {
+            const vid = document.createElement('video');
+            vid.className = 'xxbb-sb-tw-video';
+            vid.src = safeVideoUrl;
+            if (safeVideoPoster) vid.poster = safeVideoPoster;
+            vid.controls = true;
+            vid.playsInline = true;
+            vid.preload = 'metadata';
+            vid.addEventListener('click', e => e.stopPropagation());
+            vWrap.append(vid);
+          } else {
+            const pImg = document.createElement('img');
+            pImg.className = 'xxbb-sb-tw-media';
+            pImg.src = safeVideoPoster;
+            pImg.alt = '';
+            pImg.loading = 'lazy';
+            pImg.referrerPolicy = 'no-referrer';
+            pImg.onerror = () => vWrap.remove();
+            const playBadge = document.createElement('span');
+            playBadge.className = 'xxbb-sb-tw-play-badge';
+            playBadge.textContent = '▶';
+            vWrap.append(pImg, playBadge);
+          }
+          card.append(vWrap);
+        }
+        const mediaImgs = (Array.isArray(item.images) && item.images.length ? item.images : (item.mediaUrl ? [item.mediaUrl] : []))
+          .map(u => sanitizeUrl(u))
+          .filter(Boolean);
+        if (mediaImgs.length) {
+          const mGrid = document.createElement('div');
+          mGrid.className = 'xxbb-sb-tw-media-grid';
+          mGrid.dataset.count = String(Math.min(4, mediaImgs.length));
+          for (const imgUrl of mediaImgs.slice(0, 4)) {
+            const img = document.createElement('img');
+            img.className = 'xxbb-sb-tw-media';
+            img.src = imgUrl;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.referrerPolicy = 'no-referrer';
+            img.onerror = () => img.remove();
+            mGrid.append(img);
+          }
+          card.append(mGrid);
+        }
+        if (item.linkCard && sanitizeUrl(item.linkCard.url || '')) {
+          const lc = item.linkCard;
+          const lcEl = document.createElement('a');
+          lcEl.className = 'xxbb-sb-tw-linkcard';
+          lcEl.href = sanitizeUrl(lc.url);
+          lcEl.target = '_blank';
+          lcEl.rel = 'noopener noreferrer';
+          lcEl.addEventListener('click', e => e.stopPropagation());
+          const lcImgUrl = sanitizeUrl(lc.image || '');
+          if (lcImgUrl) {
+            const lcImg = document.createElement('img');
+            lcImg.className = 'xxbb-sb-tw-linkcard-img';
+            lcImg.src = lcImgUrl;
+            lcImg.alt = '';
+            lcImg.loading = 'lazy';
+            lcImg.referrerPolicy = 'no-referrer';
+            lcImg.onerror = () => lcImg.remove();
+            lcEl.append(lcImg);
+          }
+          const lcMeta = document.createElement('div');
+          lcMeta.className = 'xxbb-sb-tw-linkcard-meta';
+          if (lc.domain || lc.displayUrl) {
+            const dm = document.createElement('span');
+            dm.className = 'xxbb-sb-tw-linkcard-domain';
+            dm.textContent = lc.domain || lc.displayUrl;
+            lcMeta.append(dm);
+          }
+          if (lc.title) {
+            const tt = document.createElement('span');
+            tt.className = 'xxbb-sb-tw-linkcard-title';
+            tt.textContent = lc.title;
+            lcMeta.append(tt);
+          }
+          if (lc.description) {
+            const ds = document.createElement('span');
+            ds.className = 'xxbb-sb-tw-linkcard-desc';
+            ds.textContent = lc.description;
+            lcMeta.append(ds);
+          }
+          lcEl.append(lcMeta);
+          card.append(lcEl);
+        }
+        if (item.quotedTweet) {
+          const qBox = buildNestedTwitterBox(item.quotedTweet, 'xxbb-sb-tw-quote');
+          if (qBox) card.append(qBox);
+        }
+      }
+
+      if (item.tokens?.length && !hasNativeTokLinks) {
         const tokRow = document.createElement('div');
         tokRow.className = 'xxbb-sb-tw-tokens';
         for (const tok of item.tokens) {
+          const parsedTok = parseTokenHref(tok.href || '', tok.chain || '');
+          const liveMeta = (tok.addr || parsedTok.addr)
+            ? getTokenMetaFor({ chain: tok.chain || parsedTok.chain, addr: tok.addr || parsedTok.addr })
+            : null;
           const btn = document.createElement('a');
           btn.className = 'xxbb-sb-tw-ca';
           btn.href = tok.href;
           btn.title = tok.symbol || '';
           if (newTab) { btn.target = '_blank'; btn.rel = 'noopener noreferrer'; }
-          const safeTokAv = sanitizeUrl(tok.avatar);
+          const safeTokAv = sanitizeUrl(tok.avatar || liveMeta?.avatar || '');
           if (safeTokAv) {
             const img = document.createElement('img');
             img.src = safeTokAv;
@@ -8244,9 +9496,35 @@
             img.onerror = () => img.remove();
             btn.append(img);
           }
+          const safeLpAv = sanitizeUrl(tok.launchpadIcon || liveMeta?.launchpadIcon || '');
+          if (safeLpAv) {
+            const lpImg = document.createElement('img');
+            lpImg.className = 'xxbb-sb-tw-ca-lp';
+            lpImg.src = safeLpAv;
+            lpImg.alt = '';
+            lpImg.loading = 'lazy';
+            lpImg.referrerPolicy = 'no-referrer';
+            lpImg.onerror = () => lpImg.remove();
+            btn.append(lpImg);
+          }
           const ts = document.createElement('span');
           ts.textContent = (tok.symbol || 'Token') + ' ↗';
           btn.append(ts);
+          const tokMc = tok.mc || liveMeta?.mc || '';
+          if (tokMc) {
+            const mcSp = document.createElement('em');
+            mcSp.className = 'xxbb-sb-tw-ca-mc';
+            mcSp.textContent = tokMc;
+            btn.append(mcSp);
+          }
+          const tokPct = tok.pct24h || liveMeta?.pct24h || '';
+          if (tokPct) {
+            const pctSp = document.createElement('em');
+            pctSp.className = 'xxbb-sb-tw-ca-pct';
+            pctSp.dataset.down = String(Boolean(tok.down || String(tokPct).startsWith('-')));
+            pctSp.textContent = tokPct;
+            btn.append(pctSp);
+          }
           btn.addEventListener('click', e => navigateHref(tok.href, e, tok));
           tokRow.append(btn);
         }
@@ -8334,6 +9612,45 @@
       for (const node of view.list.children) {
         if (node?.dataset?.xxbbSbPart === 'row') refreshNodeAges(node, null, nowMs);
       }
+    }
+  }
+
+  function cancelReparentRestore(view) {
+    if (!view) return;
+    if (view.reparentRestoreRafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(view.reparentRestoreRafId);
+    }
+    view.reparentRestoreRafId = 0;
+    if (view.reparentRestoreTimer && typeof clearTimeout === 'function') {
+      clearTimeout(view.reparentRestoreTimer);
+    }
+    view.reparentRestoreTimer = 0;
+  }
+
+  function consumeScrollSessionEntry(colId, fk) {
+    if (!colId || typeof sessionStorage === 'undefined' || typeof sessionStorage.getItem !== 'function') return null;
+    try {
+      const raw = sessionStorage.getItem(SB_SCROLL_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const entry = parsed[colId];
+      if (!entry || typeof entry !== 'object') return null;
+      const ts = Number(entry.ts) || 0;
+      const fresh = Date.now() - ts < 15000;
+      if (!fresh) {
+        delete parsed[colId];
+        if (Object.keys(parsed).length) sessionStorage.setItem(SB_SCROLL_SESSION_KEY, JSON.stringify(parsed));
+        else sessionStorage.removeItem?.(SB_SCROLL_SESSION_KEY);
+        return null;
+      }
+      if (entry.feed !== fk) return null;
+      delete parsed[colId];
+      if (Object.keys(parsed).length) sessionStorage.setItem(SB_SCROLL_SESSION_KEY, JSON.stringify(parsed));
+      else sessionStorage.removeItem?.(SB_SCROLL_SESSION_KEY);
+      return entry;
+    } catch {
+      return null;
     }
   }
 
@@ -8445,14 +9762,30 @@
         makerHref: it.makerHref || '',
         chain: it.chain || '',
         body: it.body || '',
+        translation: it.translation || '',
+        action: it.action || '',
+        verified: Boolean(it.verified),
+        mediaUrl: it.mediaUrl || '',
+        imagesLen: Array.isArray(it.images) ? it.images.length : 0,
+        videoUrl: it.videoUrl || '',
+        linkUrl: it.linkCard?.url || '',
+        quoteText: it.quotedTweet?.text || '',
+        replyText: it.replyTo?.text || '',
+        hasNativeCard: Boolean(it.nativeCardHtml),
         wallets: it.wallets || null,
         time: it.time || '',
         age: it.age || '',
         ...(includeTs && it.tsMs ? { tsMs: it.tsMs } : {})
       };
     });
-    const sig = JSON.stringify([scope, isFavCol, Boolean(currentOpts?.trackToken24h !== false), displayPeriod, tokSort?.dir || 'none', sigItems, newTab, currentLang, effectiveEmpty]);
+    const favNotesSig = isFavCol ? displayItems.map(it => getFavNoteForItem(it, sourceChain)) : null;
+    const sig = JSON.stringify([scope, isFavCol, favNotesSig, Boolean(currentOpts?.trackToken24h !== false), displayPeriod, tokSort?.dir || 'none', sigItems, newTab, currentLang, effectiveEmpty]);
     if (sig === view.lastSig && view.streamScope === scope) {
+      const curTop = Number(view.list.scrollTop) || 0;
+      const recentResetWindow = (Date.now() - (view.lastDockReparentAt || 0) < 1500) || (Date.now() - (view.lastTrackClickAt || 0) < 2500);
+      if (curTop === 0 && view.savedScrollTop > 0 && recentResetWindow && Date.now() - (view.lastWheelAt || 0) > 250) {
+        view.list.scrollTop = view.savedScrollTop;
+      }
       syncCurrentMarkers(view.list, curPath);
       refreshVisibleAges();
       if (isFavCol && view.list?.children) {
@@ -8461,6 +9794,7 @@
           if (ch?.dataset?.xxbbSbKind !== 'token') continue;
           const isTop = favIdx === 0 && tokSort?.dir === 'none';
           syncFavActionButtons(ch, ch._xxItem, zh, true, isTop);
+          syncFavRowNote(ch, ch._xxItem, zh, true, sourceChain);
           favIdx++;
         }
       }
@@ -8564,7 +9898,16 @@
 
     const suppressUnread = scopeChanged || filterChanged || !isStream;
     const newKeySet = (!suppressUnread && Array.isArray(newKeys) && newKeys.length) ? new Set(newKeys) : null;
-    const prevScrollTop = Number(view.list.scrollTop) || 0;
+    const nowMs = Date.now();
+    const liveScrollTop = Number(view.list.scrollTop) || 0;
+    const recentlyReparentedOrClicked = (nowMs - (view.lastDockReparentAt || 0) < 1500) || (nowMs - (view.lastTrackClickAt || 0) < 2500);
+    let prevScrollTop = liveScrollTop > 0
+      ? liveScrollTop
+      : (recentlyReparentedOrClicked && view.savedScrollTop > 0 ? view.savedScrollTop : 0);
+    const sessionRestore = prevScrollTop === 0 ? consumeScrollSessionEntry(col.id, fk) : null;
+    if (sessionRestore && Number(sessionRestore.scrollTop) > 0) {
+      prevScrollTop = Number(sessionRestore.scrollTop);
+    }
     const nextMap = new Map();
     const desiredNodes = [];
     const seenKeys = new Map();
@@ -8610,8 +9953,18 @@
       fillAmountWithUnit(valEl, hasInflowValue ? rawValue : '', resolveItemUnitChain(item));
     }
     const liveAge = resolveItemDisplayAge(item);
-    const ageEl = row.querySelector?.('.xxbb-sb-tok-age');
-    if (ageEl && liveAge && ageEl.textContent !== liveAge) ageEl.textContent = liveAge;
+    let ageEl = row.querySelector?.('.xxbb-sb-tok-age');
+    if (liveAge) {
+      if (!ageEl) {
+        const topEl = row.querySelector?.('.xxbb-sb-tok-top');
+        if (topEl) {
+          ageEl = document.createElement('span');
+          ageEl.className = 'xxbb-sb-tok-age';
+          topEl.append(ageEl);
+        }
+      }
+      if (ageEl && ageEl.textContent !== liveAge) ageEl.textContent = liveAge;
+    }
     const subEl = row.querySelector?.('[data-xxbb-sb-part="sub"]');
     if (subEl) {
       const nextPrice = item.price || (Number.isFinite(Number(item.priceNum)) && Number(item.priceNum) > 0 ? formatCompactPriceUsd(Number(item.priceNum)) : '');
@@ -8641,6 +9994,7 @@
       if (pctEl.textContent !== nextPct) pctEl.textContent = nextPct;
     }
     syncFavActionButtons(row, item, zh, isFav, isAtTop);
+    syncFavRowNote(row, item, zh, isFav, '');
     return true;
   }
 
@@ -8701,11 +10055,15 @@
       const rowKey = dupCount === 0 ? baseKey : (baseKey + '#' + dupCount);
       const showTrack24h = currentOpts?.trackToken24h !== false;
       const track24hSig = (item.kind === 'track' && showTrack24h) ? (resolveTrackItem24hSpec(item)?.text || '') : '';
+      const favNoteSig = isFavCol ? getFavNoteForItem(item, sourceChain) : '';
       const itemSig = JSON.stringify([
         item.kind, item.title, item.avatar, item.fallbackAvatar, item.tokenAvatar, item.launchpad, item.launchpadIcon,
         item.mc, item.price, item.pct5m, item.pct1h, item.pct24h, track24hSig, showTrack24h, item.pct, item.value, item.down,
         item.symbol, item.amount, item.side, item.sideText, item.maker, item.walletAvatar, item.walletEmoji, item.walletAddress, item.makerHref,
-        item.chain, item.body, item.wallets, zh, newTab, displayPeriod, isFavCol
+        item.chain, item.body, item.translation, item.action, Boolean(item.verified),
+        item.mediaUrl, Array.isArray(item.images) ? item.images.length : 0, item.videoUrl,
+        item.linkCard?.url, item.quotedTweet?.text, item.replyTo?.text, Boolean(item.nativeCardHtml),
+        item.wallets, zh, newTab, displayPeriod, isFavCol, favNoteSig
       ]);
       const prevEntry = view.rowMap.get(rowKey);
       const isNewItem = Boolean(newKeySet && newKeySet.has(baseKey));
@@ -8735,12 +10093,27 @@
         } else if ((item.kind === 'token' || !item.kind) && prevEntry.node.dataset?.xxbbSbKind === 'token') {
           node = prevEntry.node;
           patchTokenLinkNode(node, item, zh, curPath, displayPeriod, isFavCol, isFavRowAtTop);
-        } else if (item.kind === 'monitor' && prevEntry.node.dataset?.xxbbSbKind === 'monitor'
-          && JSON.stringify(prevEntry.node._xxItem?.wallets || []) === JSON.stringify(item.wallets || [])) {
+        } else if (item.kind === 'monitor' && prevEntry.node.dataset?.xxbbSbKind === 'monitor') {
+          const prevWalletsJson = JSON.stringify(prevEntry.node._xxItem?.wallets || []);
+          const nextWalletsJson = JSON.stringify(item.wallets || []);
           node = prevEntry.node;
           node._xxItem = item;
           const linkEl = node.querySelector?.('a[data-xxbb-sb-kind="token"]');
           if (linkEl) patchTokenLinkNode(linkEl, item, zh, curPath, displayPeriod, false, false);
+          if (prevWalletsJson !== nextWalletsJson) {
+            const oldWBox = node.querySelector?.('.xxbb-sb-mon-wallets');
+            if (Array.isArray(item.wallets) && item.wallets.length) {
+              const nextWBox = buildMonitorWalletsDom(item.wallets, zh, resolveItemUnitChain(item));
+              if (oldWBox) {
+                if (typeof oldWBox.replaceWith === 'function') oldWBox.replaceWith(nextWBox);
+                else { node.insertBefore?.(nextWBox, oldWBox); oldWBox.remove?.(); }
+              } else {
+                node.append(nextWBox);
+              }
+            } else if (oldWBox) {
+              oldWBox.remove?.();
+            }
+          }
         }
       }
       if (!node) {
@@ -8750,76 +10123,120 @@
           newlyAddedCount++;
         }
       }
+      if (node?.dataset?.xxbbSbKind === 'token') {
+        syncFavRowNote(node, item, zh, isFavCol, sourceChain);
+      }
       nextMap.set(rowKey, { node, sig: itemSig });
       desiredNodes.push(node);
     }
 
+    const explicitReset = (nowMs - (view.explicitChainSwitchAt || 0) <= 1500) || (nowMs - (view.explicitTabSwitchAt || 0) <= 1500);
     const targetNodes = view.footer ? [...desiredNodes, view.footer] : desiredNodes;
     const keepSet = new Set(targetNodes);
+    const existingChildren = view.list.children || [];
+    let domOrderChanged = existingChildren.length !== targetNodes.length;
+    if (!domOrderChanged) {
+      for (let ti = 0; ti < targetNodes.length; ti++) {
+        if (existingChildren[ti] !== targetNodes[ti]) { domOrderChanged = true; break; }
+      }
+    }
     let anchorNode = null;
     let anchorVisualTopBefore = null;
-    if (!scopeChanged && !filterChanged && view.list.children?.length) {
-      if (view.pressedRowNode && view.pressedRowNode.parentElement === view.list && keepSet.has(view.pressedRowNode) && (Date.now() - (view.pressedRowAt || 0) < 2500)) {
+    if (!filterChanged && !(scopeChanged && explicitReset) && (domOrderChanged || scopeChanged || recentlyReparentedOrClicked)) {
+      if (view.pressedRowNode && view.pressedRowNode.parentElement === view.list && keepSet.has(view.pressedRowNode) && (nowMs - (view.pressedRowAt || 0) < 3000)) {
         anchorNode = view.pressedRowNode;
       } else {
-        const lr = typeof view.list.getBoundingClientRect === 'function' ? view.list.getBoundingClientRect() : null;
-        const hasLr = Boolean(lr && Number.isFinite(lr.top) && lr.height > 0);
-        for (const ch of view.list.children) {
-          if (ch?.dataset?.xxbbSbPart !== 'row' || !keepSet.has(ch)) continue;
-          if (hasLr && typeof ch.getBoundingClientRect === 'function') {
-            const rr = ch.getBoundingClientRect();
-            if (rr && Number.isFinite(rr.top) && (rr.height > 0 || lr.height > 0)) {
-              const visBottom = (Number.isFinite(rr.bottom) ? rr.bottom : (rr.top + rr.height)) - lr.top;
-              if (visBottom > 2) { anchorNode = ch; break; }
-              continue;
+        const fallbackKey = (view.pressedRowKey && (nowMs - (view.pressedRowAt || 0) < 3500))
+          ? view.pressedRowKey
+          : (sessionRestore?.anchorKey || '');
+        if (fallbackKey) {
+          const rebuilt = nextMap.get(fallbackKey)?.node || null;
+          if (rebuilt && keepSet.has(rebuilt)) anchorNode = rebuilt;
+        }
+        if (!anchorNode && !scopeChanged && view.list.children?.length) {
+          const lr = typeof view.list.getBoundingClientRect === 'function' ? view.list.getBoundingClientRect() : null;
+          const hasLr = Boolean(lr && Number.isFinite(lr.top) && lr.height > 0);
+          for (const ch of view.list.children) {
+            if (ch?.dataset?.xxbbSbPart !== 'row' || !keepSet.has(ch)) continue;
+            if (hasLr && typeof ch.getBoundingClientRect === 'function') {
+              const rr = ch.getBoundingClientRect();
+              if (rr && Number.isFinite(rr.top) && (rr.height > 0 || lr.height > 0)) {
+                const visBottom = (Number.isFinite(rr.bottom) ? rr.bottom : (rr.top + rr.height)) - lr.top;
+                if (visBottom > 2) { anchorNode = ch; break; }
+                continue;
+              }
             }
-          }
-          const offTop = Number(ch.offsetTop);
-          const offH = Number(ch.offsetHeight) || 0;
-          if (Number.isFinite(offTop) && (offH > 0 || offTop > 0) && (offTop + offH > prevScrollTop)) {
-            anchorNode = ch;
-            break;
+            const offTop = Number(ch.offsetTop);
+            const offH = Number(ch.offsetHeight) || 0;
+            if (Number.isFinite(offTop) && (offH > 0 || offTop > 0) && (offTop + offH > prevScrollTop)) {
+              anchorNode = ch;
+              break;
+            }
           }
         }
       }
       if (anchorNode) {
-        anchorVisualTopBefore = measureRowVisualOffset(view.list, anchorNode);
+        const liveBefore = anchorNode.parentElement === view.list ? measureRowVisualOffset(view.list, anchorNode) : null;
+        if (liveScrollTop === 0 && prevScrollTop > 0) {
+          if (view.pressedRowVisualTop != null && (nowMs - (view.pressedRowAt || 0) < 3500)) {
+            anchorVisualTopBefore = view.pressedRowVisualTop;
+          } else if (sessionRestore && sessionRestore.anchorOffset != null) {
+            anchorVisualTopBefore = sessionRestore.anchorOffset;
+          } else if (liveBefore !== null) {
+            anchorVisualTopBefore = liveBefore - prevScrollTop;
+          }
+        } else {
+          anchorVisualTopBefore = liveBefore !== null
+            ? liveBefore
+            : (view.pressedRowVisualTop ?? sessionRestore?.anchorOffset ?? null);
+        }
       }
     }
 
     if (typeof view.list.insertBefore === 'function') {
-      for (const ch of [...(view.list.children || [])]) {
-        if (!keepSet.has(ch)) ch.remove();
+      if (domOrderChanged) {
+        const isRealDomList = typeof HTMLElement === 'function' && view.list instanceof HTMLElement;
+        for (const ch of [...(view.list.children || [])]) {
+          if (!keepSet.has(ch)) ch.remove();
+        }
+        for (let ti = 0; ti < targetNodes.length; ti++) {
+          const node = targetNodes[ti];
+          const curAt = view.list.children?.[ti] || null;
+          if (curAt === node) continue;
+          if (!isRealDomList && node.parentElement === view.list) node.remove();
+          view.list.insertBefore(node, view.list.children?.[ti] || null);
+        }
       }
-      for (let ti = 0; ti < targetNodes.length; ti++) {
-        const node = targetNodes[ti];
-        const curAt = view.list.children?.[ti] || null;
-        if (curAt === node) continue;
-        if (node.parentElement === view.list) node.remove();
-        view.list.insertBefore(node, view.list.children?.[ti] || null);
-      }
-    } else {
+    } else if (domOrderChanged) {
       const frag = document.createDocumentFragment();
       for (const n of targetNodes) frag.append(n);
       view.list.replaceChildren(frag);
     }
     view.rowMap = nextMap;
 
-    const userInteracting = Boolean(view.pointerInside || (Date.now() - (view.lastUserInteractAt || 0) < 3000));
-    const skipExactScrollAnchor = Boolean(view.preserveExactScrollUntil && Date.now() < view.preserveExactScrollUntil);
+    const userInteracting = Boolean(view.pointerInside || (nowMs - (view.lastUserInteractAt || 0) < 3000));
+    const skipExactScrollAnchor = Boolean(view.preserveExactScrollUntil && nowMs < view.preserveExactScrollUntil);
     const shouldAnchor = Boolean(
       !skipExactScrollAnchor
-      && !scopeChanged
+      && !(scopeChanged && explicitReset)
       && !filterChanged
       && anchorNode
       && anchorNode.parentElement === view.list
       && anchorVisualTopBefore !== null
-      && (prevScrollTop > 20 || (isStream && newlyAddedCount > 0 && userInteracting))
+      && (
+        prevScrollTop > 20
+        || (
+          isStream
+          && (newlyAddedCount > 0 || (fk === 'track' && nowMs - (view.lastTrackClickAt || 0) < 3000))
+          && (userInteracting || recentlyReparentedOrClicked)
+        )
+      )
     );
     if (shouldAnchor) {
+      const baseTop = Number(view.list.scrollTop) || 0;
       const after = measureRowVisualOffset(view.list, anchorNode);
       if (after !== null) {
-        const targetScrollTop = Math.max(0, prevScrollTop + (after - anchorVisualTopBefore));
+        const targetScrollTop = Math.max(0, baseTop + (after - anchorVisualTopBefore));
         view.list.scrollTop = targetScrollTop;
         if (typeof requestAnimationFrame === 'function') {
           const capturedAnchor = anchorNode;
@@ -8832,19 +10249,25 @@
             if (Math.abs(curTop - targetScrollTop) > 2) return;
             const rafAfter = measureRowVisualOffset(view.list, capturedAnchor);
             if (rafAfter !== null && Math.abs(rafAfter - capturedBefore) > 0.5) {
-              view.list.scrollTop = Math.max(0, curTop + (rafAfter - capturedBefore));
+              const nextTop = Math.max(0, curTop + (rafAfter - capturedBefore));
+              view.list.scrollTop = nextTop;
+              if (nextTop > 0) view.savedScrollTop = nextTop;
             }
           });
         }
       } else {
         view.list.scrollTop = prevScrollTop;
       }
-    } else if (scopeChanged && !(isFavCol && prevScrollTop > 0 && (Date.now() - (view.explicitChainSwitchAt || 0) > 1500))) {
+    } else if (scopeChanged && !((isFavCol || fk === 'track' || Boolean(sessionRestore)) && prevScrollTop > 0 && !explicitReset)) {
       view.list.scrollTop = 0;
-    } else if (!scopeChanged && isStream && prevScrollTop <= 20) {
+    } else if (!scopeChanged && isStream && prevScrollTop <= 20 && !(fk === 'track' && recentlyReparentedOrClicked && prevScrollTop > 0)) {
       view.list.scrollTop = 0;
     } else {
       view.list.scrollTop = prevScrollTop;
+    }
+    const finalTop = Number(view.list.scrollTop) || 0;
+    if (finalTop > 0 || explicitReset) {
+      view.savedScrollTop = finalTop;
     }
 
     if (!suppressUnread && newlyAddedCount > 0 && view.list.scrollTop > 20 && view.newPill) {
@@ -9126,18 +10549,29 @@
     }, true);
 
     list.addEventListener('pointerdown', e => {
-      if (e.target?.closest?.('[data-fav-actions], [data-fav-act]')) return;
-      view.lastUserInteractAt = Date.now();
+      if (e.target?.closest?.('[data-fav-actions], [data-fav-act], [data-fav-note-editor], [data-fav-note-line], input, button')) return;
+      const now = Date.now();
+      view.lastUserInteractAt = now;
       const anyRow = e.target?.closest?.('[data-xxbb-sb-part="row"]');
       if (anyRow) {
+        const liveTop = Number(list.scrollTop) || 0;
+        if (liveTop > 0) view.savedScrollTop = liveTop;
         view.pressedRowNode = anyRow;
-        view.pressedRowAt = Date.now();
+        view.pressedRowAt = now;
+        view.pressedRowKey = anyRow.dataset?.xxbbSbItemId || getStreamItemKey(anyRow._xxItem) || '';
+        view.pressedRowVisualTop = measureRowVisualOffset(list, anyRow);
+        const curColForPress = getCols().find(c => c.id === colId);
+        const curFk = curColForPress ? feedKeyForCol(curColForPress) : '';
+        if (curFk === 'track' || feedBaseKey(curFk) === 'twitter' || anyRow.dataset?.xxbbSbKind === 'track') {
+          view.lastTrackClickAt = now;
+        }
       }
       if (typeof e.button === 'number' && e.button !== 0) return;
       const curCol = getCols().find(c => c.id === colId);
       if (!curCol || curCol.collapsed || curCol.active !== 'fav') return;
       const row = e.target?.closest?.('a[data-xxbb-sb-kind="token"][data-fav-draggable="true"]');
       if (!row || row.parentElement !== list) return;
+      if (row.dataset?.favNoteEditing === 'true') return;
       if (dragState) cleanupDragListeners();
       dragState = {
         pointerId: e.pointerId,
@@ -9283,7 +10717,7 @@
       tabsRow, tabsWrap, trToggleBtn, trDrawerOpen: false, actionsWrap, cfgBtn, addBtn, refreshBtn, openLink,
       collapseBtn, closeBtn, expandBtn, configBox, cfgOrderRefs: null, trbar, sortbar, xbar, xbarStat: null, body, list, footer, newPill,
       rowMap: new Map(), lastSig: '', streamScope: '', unreadCount: 0,
-      renderedDataChain: '', stickyAutoTrackChain: '', pointerInside: false, lastUserInteractAt: 0, pressedRowNode: null, pressedRowAt: 0, anchorRafId: 0, anchorRafSeq: 0, favDragging: false, explicitChainSwitchAt: 0
+      renderedDataChain: '', stickyAutoTrackChain: '', pointerInside: false, lastUserInteractAt: 0, pressedRowNode: null, pressedRowAt: 0, pressedRowKey: '', pressedRowVisualTop: null, savedScrollTop: 0, lastDockReparentAt: 0, lastTrackClickAt: 0, lastWheelAt: 0, explicitTabSwitchAt: 0, reparentRestoreTimer: 0, reparentRestoreRafId: 0, anchorRafId: 0, anchorRafSeq: 0, favDragging: false, explicitChainSwitchAt: 0
     };
 
     trToggleBtn.addEventListener('click', e => {
@@ -9329,22 +10763,43 @@
       e.stopPropagation();
       view.unreadCount = 0;
       newPill.hidden = true;
+      view.savedScrollTop = 0;
+      view.pressedRowKey = '';
+      view.pressedRowVisualTop = null;
+      view.lastTrackClickAt = 0;
+      cancelReparentRestore(view);
       try { list.scrollTo({ top: 0, behavior: 'smooth' }); } catch { list.scrollTop = 0; }
     });
     if (typeof list.addEventListener === 'function') {
       list.addEventListener('pointerenter', () => { view.pointerInside = true; });
       list.addEventListener('pointerleave', () => { view.pointerInside = false; });
-      list.addEventListener('wheel', () => { view.lastUserInteractAt = Date.now(); }, { passive: true });
+      list.addEventListener('wheel', () => {
+        const now = Date.now();
+        view.lastWheelAt = now;
+        view.lastUserInteractAt = now;
+        cancelReparentRestore(view);
+      }, { passive: true });
     }
     attachFavDragReorder(view, col.id);
     list.addEventListener('scroll', () => {
-      if (list.scrollTop <= 18 && view.unreadCount > 0) {
-        view.unreadCount = 0;
-        newPill.hidden = true;
-      }
+      const connected = isDomConnected(list) && list.isConnected !== false;
+      if (!connected) return;
       const sh = Number(list.scrollHeight) || 0;
       const ch = Number(list.clientHeight) || 0;
       const stTop = Number(list.scrollTop) || 0;
+      const now = Date.now();
+      const notWheeling = now - (view.lastWheelAt || 0) > 250;
+      if (stTop === 0 && view.savedScrollTop > 0 && sh > ch && (now - (view.lastTrackClickAt || 0) < 1200) && notWheeling) {
+        list.scrollTop = view.savedScrollTop;
+        return;
+      }
+      const bogusZeroReset = stTop === 0 && (sh <= ch || ((now - (view.lastDockReparentAt || 0) < 900) && notWheeling));
+      if (bogusZeroReset) return;
+      view.savedScrollTop = stTop;
+      if (stTop <= 18 && view.unreadCount > 0) {
+        view.unreadCount = 0;
+        newPill.hidden = true;
+      }
       if (sh > ch && (sh - stTop - ch <= 80)) {
         const curCol = getCols().find(c => c.id === col.id);
         if (curCol && !curCol.collapsed) {
@@ -9375,6 +10830,11 @@
     view.stickyAutoTrackChain = '';
     view.renderedDataChain = '';
     view.explicitChainSwitchAt = Date.now();
+    view.savedScrollTop = 0;
+    view.pressedRowKey = '';
+    view.pressedRowVisualTop = null;
+    view.lastTrackClickAt = 0;
+    cancelReparentRestore(view);
     view.rowMap?.clear();
     if (view.newPill) view.newPill.hidden = true;
     mutateCol(colId, c => { c.chainFilter = nextFilter; });
@@ -9776,6 +11236,12 @@
           view.chainMenuOpen = false;
           view.chainMenu.hidden = true;
           if (key !== 'track') view.trDrawerOpen = false;
+          view.explicitTabSwitchAt = Date.now();
+          view.savedScrollTop = 0;
+          view.pressedRowKey = '';
+          view.pressedRowVisualTop = null;
+          view.lastTrackClickAt = 0;
+          cancelReparentRestore(view);
           mutateCol(col.id, c => {
             if (c.active !== key || key === 'recent' || key === 'trending') {
               c.tokSort = nativeDefaultTokSort(key);
@@ -10261,6 +11727,7 @@
   }
 
   async function triggerColFeedLoad(colOrKey, force = false, explicitChain = '', loadOpts = null) {
+    if (isBasedbotTapDisabled()) return;
     const col = typeof colOrKey === 'object' ? colOrKey : null;
     const fk = col ? feedKeyForCol(col) : String(colOrKey || 'trending');
     const base = feedBaseKey(fk);
@@ -10313,6 +11780,8 @@
           return;
         }
         if (res.ok && res.items.length) {
+          apiFailCountByScope.set(scopeKey, 0);
+          cleanupFeederFrame(base + ':' + (colChain || 'all'));
           feedEmptyMsg.delete(scopeKey);
           saveCache(colChain, fk, res.items);
           if (isDomConnected(dock)) syncViewsForScope(fk, colChain, res.items);
@@ -10320,10 +11789,16 @@
         }
         const domItems = readBasedbotTrendingDom(typeof document !== 'undefined' ? document : null, colChain);
         if (domItems.length) {
+          apiFailCountByScope.set(scopeKey, 0);
+          cleanupFeederFrame(base + ':' + (colChain || 'all'));
           feedEmptyMsg.delete(scopeKey);
           saveCache(colChain, fk, domItems);
           if (isDomConnected(dock)) syncViewsForScope(fk, colChain, domItems);
           return;
+        }
+        if (!res.ok) {
+          apiFailCountByScope.set(scopeKey, (apiFailCountByScope.get(scopeKey) || 0) + 1);
+          maybeScheduleFallbackFeederFrame(base, colChain, scopeKey);
         }
         const cached = getCache(colChain, fk);
         if (!cached?.length) {
@@ -10348,6 +11823,8 @@
       const p = fetchBasedbotMonitorApi(colChain).then(res => {
         loadingFeeds.delete(scopeKey);
         if (res.ok && res.items.length) {
+          apiFailCountByScope.set(scopeKey, 0);
+          cleanupFeederFrame(base + ':' + (colChain || 'all'));
           feedEmptyMsg.delete(scopeKey);
           const saveChain = res.allItems?.length ? 'all' : colChain;
           saveCache(saveChain, fk, res.items);
@@ -10360,6 +11837,8 @@
         }
         const domItems = readBasedbotMonitorDom(typeof document !== 'undefined' ? document : null, colChain);
         if (domItems.length) {
+          apiFailCountByScope.set(scopeKey, 0);
+          cleanupFeederFrame(base + ':' + (colChain || 'all'));
           feedEmptyMsg.delete(scopeKey);
           saveCache(colChain, fk, domItems);
           if (isDomConnected(dock)) syncViewsForScope(fk, colChain, domItems);
@@ -10368,6 +11847,10 @@
             if (isDomConnected(dock)) syncViewsForScope(fk, colChain, enriched);
           }).catch(() => {});
           return;
+        }
+        if (!res.ok) {
+          apiFailCountByScope.set(scopeKey, (apiFailCountByScope.get(scopeKey) || 0) + 1);
+          maybeScheduleFallbackFeederFrame(base, colChain, scopeKey);
         }
         const cachedMon = getCache(colChain, fk) || (colChain !== 'all' ? getCache('all', fk) : null);
         if (cachedMon?.length) {
@@ -10425,6 +11908,8 @@
         if (domItems.length) allIncoming.push(...domItems);
 
         if (allIncoming.length) {
+          apiFailCountByScope.set(scopeKey, 0);
+          cleanupFeederFrame(base + ':' + (colChain || 'all'));
           const prevAll = getCache('all', fk) || [];
           const { items: mergedAll, newKeys: allNewKeys } = mergeStreamItems(prevAll, allIncoming, cacheCapForFeed(fk), {});
           if (mergedAll.length) {
@@ -10450,6 +11935,10 @@
           if (isDomConnected(dock) && mergedAll.length) {
             syncViewsForScope(fk, 'all', mergedAll, '', allNewKeys);
           }
+        }
+        if (!res.ok && !allIncoming.length) {
+          apiFailCountByScope.set(scopeKey, (apiFailCountByScope.get(scopeKey) || 0) + 1);
+          maybeScheduleFallbackFeederFrame(base, colChain, scopeKey);
         }
         if (isDomConnected(dock)) {
           const hasWarm = Boolean(getCache(colChain, fk)?.length || (colChain !== 'all' && getCache('all', fk)?.length));
@@ -10543,6 +12032,8 @@
       const p = fetchBasedbotTwitterApi(subKey, '', { force }).then(res => {
         loadingFeeds.delete(twScope);
         if (res.ok && res.items.length) {
+          apiFailCountByScope.set(twScope, 0);
+          cleanupFeederFrame('twitter:all');
           if (subKey === 'mine') twitterMineRetryCount = 0;
           feedEmptyMsg.delete(twScope);
           const st = getLoadMoreState(twScope);
@@ -10564,6 +12055,8 @@
             } catch {}
           }
           if (domTw.length) {
+            apiFailCountByScope.set(twScope, 0);
+            cleanupFeederFrame('twitter:all');
             twitterMineRetryCount = 0;
             feedEmptyMsg.delete(twScope);
             const prev = getCache('all', fk) || [];
@@ -10628,6 +12121,10 @@
             }
           }
           return;
+        }
+        if (!res.ok) {
+          apiFailCountByScope.set(twScope, (apiFailCountByScope.get(twScope) || 0) + 1);
+          maybeScheduleFallbackFeederFrame('twitter', 'all', twScope);
         }
         if (isDomConnected(dock)) {
           const hasWarm = Boolean(getCache('all', fk)?.length);
@@ -10721,8 +12218,117 @@
     return true;
   }
 
+  function syncApiCachedWithLiveDom(base, fk, colChain, doc, apiCached) {
+    if (!Array.isArray(apiCached) || !apiCached.length) return false;
+    let domItems = FEEDS[base]?.read?.(doc, colChain, fk, { raw: true }) || [];
+    if (!domItems.length) {
+      const fbFrame = framesByUrl.get(base + ':' + (colChain || 'all'));
+      try {
+        if (fbFrame?.contentDocument) domItems = FEEDS[base]?.read?.(fbFrame.contentDocument, colChain, fk, { raw: true }) || [];
+      } catch {}
+    }
+    if (domItems.length) {
+      mergeDomScrapedItemsToMeta(domItems, base === 'monitor' ? 'mondom' : 'trenddom');
+    }
+    const domByKey = new Map();
+    for (const d of domItems) {
+      const k = String(d?.id || d?.href || '').toLowerCase();
+      if (k && !domByKey.has(k)) domByKey.set(k, d);
+    }
+    const domMergedForMeta = [];
+    const byId = new Map();
+    let changed = false;
+    const nextCached = apiCached.map(it => {
+      let en = enrichTokenItem(it);
+      if (
+        en.avatar !== it.avatar || en.fallbackAvatar !== it.fallbackAvatar
+        || en.launchpad !== it.launchpad || en.launchpadIcon !== it.launchpadIcon
+        || en.mc !== it.mc || en.price !== it.price
+        || en.pct24h !== it.pct24h || en.pct1h !== it.pct1h || en.pct5m !== it.pct5m
+        || en.pct !== it.pct || en.title !== it.title
+      ) {
+        changed = true;
+      }
+      const k = String(en.id || en.href || '').toLowerCase();
+      const domHit = k ? domByKey.get(k) : null;
+      if (domHit) {
+        const nextEn = { ...en };
+        let domChanged = false;
+        const applyField = (prop, numProp) => {
+          const val = domHit[prop];
+          if (isNonEmptyVal(val) && val !== en[prop]) {
+            nextEn[prop] = val;
+            if (numProp && Number.isFinite(domHit[numProp])) nextEn[numProp] = domHit[numProp];
+            domChanged = true;
+          }
+        };
+        applyField('mc', 'mcNum');
+        applyField('price', 'priceNum');
+        applyField('pct24h', 'pct24hNum');
+        applyField('pct1h', null);
+        applyField('pct5m', null);
+        applyField('pct', null);
+        if (Array.isArray(domHit.pcts) && domHit.pcts.length) {
+          const prevPcts = Array.isArray(en.pcts) ? en.pcts.join('|') : '';
+          if (domHit.pcts.join('|') !== prevPcts) {
+            nextEn.pcts = domHit.pcts.slice();
+            if (Array.isArray(domHit.pctNums)) nextEn.pctNums = domHit.pctNums.slice();
+            domChanged = true;
+          }
+        }
+        if (isNonEmptyVal(domHit.title) && (!en.title || en.title === shortAddr(en.id || '')) && domHit.title !== en.title) {
+          nextEn.title = domHit.title;
+          domChanged = true;
+        }
+        if (domChanged) {
+          const pctRef = String(nextEn.pct24h || nextEn.pct || '');
+          if (pctRef) nextEn.down = pctRef.startsWith('-');
+          en = nextEn;
+          domMergedForMeta.push({
+            chain: nextEn.chain,
+            addr: nextEn.addr,
+            title: nextEn.title,
+            mc: nextEn.mc,
+            price: nextEn.price,
+            ...(Number.isFinite(nextEn.priceNum) && nextEn.priceNum > 0 ? { priceNum: nextEn.priceNum } : {}),
+            pct24h: nextEn.pct24h,
+            ...(Number.isFinite(nextEn.pct24hNum) ? { pct24hNum: nextEn.pct24hNum } : {}),
+            pct1h: nextEn.pct1h,
+            pct5m: nextEn.pct5m,
+            pct: nextEn.pct
+          });
+          changed = true;
+        }
+      }
+      if (k) byId.set(k, en);
+      return en;
+    });
+    if (domMergedForMeta.length) {
+      mergeParsedIntoTokenMeta(domMergedForMeta, { includePct: true });
+    }
+    if (domItems.length) {
+      const newFromDom = [];
+      for (const d of domItems) {
+        const k = String(d?.id || d?.href || '').toLowerCase();
+        if (!k || byId.has(k)) continue;
+        byId.set(k, d);
+        newFromDom.push(d);
+      }
+      if (newFromDom.length) {
+        changed = true;
+        if (base === 'monitor') nextCached.unshift(...newFromDom);
+        else nextCached.push(...newFromDom);
+      }
+    }
+    if (changed) {
+      saveCache(colChain, fk, nextCached, { immediate: false });
+      if (isDomConnected(dock)) syncViewsForScope(fk, colChain, nextCached);
+    }
+    return changed;
+  }
+
   function syncFromLiveMainDom() {
-    if (typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return false;
+    if (isBasedbotTapDisabled() || typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return false;
     const doc = document;
     let changed = false;
 
@@ -10760,28 +12366,7 @@
         ? getCache(colChain, fk)
         : null;
       if (apiCached?.length) {
-        if (base === 'trending' && apiCached.some(it => !isNonEmptyVal(it.avatar) || !isNonEmptyVal(it.launchpadIcon) || isSynthesizedBasedbotUuidIcon(it.avatar))) {
-          let domTrend = readBasedbotTrendingDom(doc, colChain);
-          if (!domTrend.length) {
-            const trFrame = framesByUrl.get('trending:' + (colChain || 'all'));
-            try {
-              if (trFrame?.contentDocument) domTrend = readBasedbotTrendingDom(trFrame.contentDocument, colChain);
-            } catch {}
-          }
-          let visualUpgraded = false;
-          const nextCached = apiCached.map(it => {
-            const en = enrichTokenItem(it);
-            if (en.avatar !== it.avatar || en.fallbackAvatar !== it.fallbackAvatar || en.launchpad !== it.launchpad || en.launchpadIcon !== it.launchpadIcon) {
-              visualUpgraded = true;
-            }
-            return en;
-          });
-          if (visualUpgraded) {
-            saveCache(colChain, fk, nextCached, { immediate: false });
-            syncViewsForScope(fk, colChain, nextCached);
-            changed = true;
-          }
-        }
+        if (syncApiCachedWithLiveDom(base, fk, colChain, doc, apiCached)) changed = true;
         continue;
       }
       let domItems = FEEDS[base]?.read?.(doc, colChain, fk) || [];
@@ -10814,7 +12399,7 @@
   }
 
   function scheduleLiveMainDomSync() {
-    if (liveMainSyncTimer || typeof setTimeout !== 'function') return;
+    if (isBasedbotTapDisabled() || liveMainSyncTimer || typeof setTimeout !== 'function') return;
     liveMainSyncTimer = setTimeout(() => {
       liveMainSyncTimer = 0;
       syncFromLiveMainDom();
@@ -10823,11 +12408,10 @@
   }
 
   function pollAll(onlyBase = '') {
-    if (typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return;
+    if (isBasedbotTapDisabled() || typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return;
     const targetBase = typeof onlyBase === 'string' ? onlyBase : '';
     const doc = document;
     const now = Date.now();
-    syncBasedbotFeederFrames(getCols());
 
     if (!targetBase && syncDomHeaderMetaIfChanged(doc)) {
       refreshAllOpenTokenViews();
@@ -10893,26 +12477,8 @@
           try {
             if (f?.contentDocument) domItems = FEEDS[base]?.read?.(f.contentDocument, colChain, fk) || [];
           } catch {}
-        } else if (preserveApiRows && base === 'trending' && apiCached.some(it => !isNonEmptyVal(it.avatar) || !isNonEmptyVal(it.launchpadIcon) || isSynthesizedBasedbotUuidIcon(it.avatar))) {
-          let domTrend = readBasedbotTrendingDom(doc, colChain);
-          if (!domTrend.length) {
-            const trFrame = framesByUrl.get('trending:' + (colChain || 'all'));
-            try {
-              if (trFrame?.contentDocument) domTrend = readBasedbotTrendingDom(trFrame.contentDocument, colChain);
-            } catch {}
-          }
-          let visualUpgraded = false;
-          const nextCached = apiCached.map(it => {
-            const en = enrichTokenItem(it);
-            if (en.avatar !== it.avatar || en.fallbackAvatar !== it.fallbackAvatar || en.launchpad !== it.launchpad || en.launchpadIcon !== it.launchpadIcon) {
-              visualUpgraded = true;
-            }
-            return en;
-          });
-          if (visualUpgraded) {
-            saveCache(colChain, fk, nextCached, { immediate: false });
-            syncViewsForScope(fk, colChain, nextCached);
-          }
+        } else if (preserveApiRows) {
+          syncApiCachedWithLiveDom(base, fk, colChain, doc, apiCached);
         }
         if (base === 'track') {
           const historyAll = readNativeTrackerHistory('all');
@@ -10957,9 +12523,9 @@
     if (ageClock) { clearInterval(ageClock); ageClock = 0; }
   }
   function startAgeTimer() {
-    if (ageClock || typeof setInterval !== 'function') return;
+    if (isBasedbotTapDisabled() || ageClock || typeof setInterval !== 'function') return;
     ageClock = setInterval(() => {
-      if (typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return;
+      if (isBasedbotTapDisabled() || typeof document === 'undefined' || document.hidden || !isDomConnected(dock)) return;
       refreshVisibleAges();
     }, AGE_REFRESH_MS);
     if (typeof ageClock?.unref === 'function') ageClock.unref();
@@ -11086,13 +12652,43 @@
       dock.dataset.xxbbSbRoot = '';
     }
     if (dock.parentElement !== host || host.firstElementChild !== dock) {
+      const reparentAt = Date.now();
       const savedScrolls = [];
-      for (const v of colViews.values()) {
-        if (v?.list) savedScrolls.push([v.list, Number(v.list.scrollTop) || 0]);
+      for (const [, v] of colViews.entries()) {
+        if (!v?.list) continue;
+        cancelReparentRestore(v);
+        const top = (Number(v.list.scrollTop) || 0) || (Number(v.savedScrollTop) || 0);
+        v.lastDockReparentAt = reparentAt;
+        if (top > 0) v.savedScrollTop = top;
+        savedScrolls.push([v, top]);
       }
       host.insertBefore(dock, host.firstChild);
-      for (const [listEl, top] of savedScrolls) {
-        if (top > 0) listEl.scrollTop = top;
+      for (const [v, top] of savedScrolls) {
+        if (top <= 0) continue;
+        v.list.scrollTop = top;
+        const applyRestore = () => {
+          if (!isDomConnected(v.list) || (v.lastWheelAt || 0) > reparentAt || !v.savedScrollTop) return false;
+          if ((Number(v.list.scrollTop) || 0) !== v.savedScrollTop) {
+            v.list.scrollTop = v.savedScrollTop;
+          }
+          return true;
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          v.reparentRestoreRafId = requestAnimationFrame(() => {
+            v.reparentRestoreRafId = 0;
+            if (!applyRestore()) return;
+            v.reparentRestoreRafId = requestAnimationFrame(() => {
+              v.reparentRestoreRafId = 0;
+              applyRestore();
+            });
+          });
+        }
+        if (typeof setTimeout === 'function') {
+          v.reparentRestoreTimer = setTimeout(() => {
+            v.reparentRestoreTimer = 0;
+            applyRestore();
+          }, 80);
+        }
       }
     }
     return true;
@@ -11107,18 +12703,25 @@
     if (twitterMineRetryTimer) { clearTimeout(twitterMineRetryTimer); twitterMineRetryTimer = 0; }
     twitterMineRetryCount = 0;
     if (liveMainSyncTimer) { clearTimeout(liveMainSyncTimer); liveMainSyncTimer = 0; }
+    if (track24hEnrichTimer) { clearTimeout(track24hEnrichTimer); track24hEnrichTimer = 0; }
+    track24hEnrichInFlight = false;
+    track24hPendingItems.clear();
+    if (metricsEmitTimer) { clearTimeout(metricsEmitTimer); metricsEmitTimer = 0; }
+    metricsEmitPendingKeys.clear();
     if (wsRefreshRafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(wsRefreshRafId);
     }
     wsRefreshRafId = 0;
     pendingWsTouchedTokens.clear();
     if (cacheDirty) flushMemCacheNow();
+    else if (persistTimer) { clearTimeout(persistTimer); persistTimer = 0; }
     cleanupFeederFrames();
     closeAllTrDrawers();
     clearDockHostMarkers();
     dock?.remove();
     dock = null;
     for (const v of colViews.values()) {
+      cancelReparentRestore(v);
       if (v.anchorRafId && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(v.anchorRafId);
         v.anchorRafId = 0;
@@ -11127,19 +12730,31 @@
     colViews.clear();
   }
 
-  function unmount() {
+  function unmount(disconnectObs = false) {
     detachDock();
     activeChain = '';
     if (typeof document !== 'undefined' && document.documentElement?.hasAttribute?.('data-xxyy-basedbot-sidebar')) {
       document.documentElement.removeAttribute('data-xxyy-basedbot-sidebar');
     }
+    if (disconnectObs || isBasedbotTapDisabled()) {
+      if (routeObserver) {
+        try { routeObserver.disconnect?.(); } catch {}
+        routeObserver = null;
+      }
+      apiFailCountByScope.clear();
+      lastApiPollAt.clear();
+      lastLiveFeedAt.clear();
+      loadingFeeds.clear();
+    }
   }
 
   function ensureRouteObserver() {
+    if (isBasedbotTapDisabled()) return;
     if (routeObserver || typeof MutationObserver !== 'function' || typeof document === 'undefined') return;
     const rootTarget = document.getElementById?.('__next') || document.body || document.documentElement;
     if (!rootTarget) return;
     routeObserver = new MutationObserver(records => {
+      if (isBasedbotTapDisabled()) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       const curPath = typeof location !== 'undefined' ? (location.pathname + location.search) : '';
       const pathChanged = curPath !== lastObservedPath;
@@ -11170,10 +12785,14 @@
       return;
     }
     currentLang = lang === 'en' ? 'en' : 'zh';
+    const prevFavNotes = (on && currentOpts?.favNotes && typeof currentOpts.favNotes === 'object') ? currentOpts.favNotes : null;
     currentOpts = opts || {};
+    if (prevFavNotes && !('favNotes' in currentOpts)) {
+      currentOpts = { ...currentOpts, favNotes: prevFavNotes };
+    }
 
-    if (!on) {
-      unmount();
+    if (!on || currentOpts?.enabled === false || isBasedbotTapDisabled()) {
+      unmount(currentOpts?.enabled === false || isBasedbotTapDisabled());
       return;
     }
 
@@ -11257,7 +12876,6 @@
 
     ensureRouteObserver();
     syncDomHeaderMetaIfChanged(typeof document !== 'undefined' ? document : null);
-    syncBasedbotFeederFrames(cols);
     startAgeTimer();
     if (!clock) setTimer(2500);
   }
@@ -11325,6 +12943,9 @@
     buildPinnedTopFavOrder,
     pinFavItemToTop,
     unfavoriteFavItem,
+    getFavNoteKey,
+    getFavNoteForItem,
+    saveFavTokenNote,
     isFavTombstoned,
     clearFavTombstones,
     formatAgeFromTimestamp,
@@ -11380,6 +13001,7 @@
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('message', ev => {
+      if (isBasedbotTapDisabled()) return;
       const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
       if (!expectedOrigin || expectedOrigin === 'null' || !ev || !ev.origin || ev.origin !== expectedOrigin) return;
       handleBasedbotTapMessage(ev.data, ev.source, ev.origin);
@@ -11388,22 +13010,25 @@
       try { document.dispatchEvent(new CustomEvent('xxbb:tap-ready')); } catch {}
     }
     window.addEventListener('popstate', () => {
+      if (isBasedbotTapDisabled()) return;
       if (typeof document !== 'undefined' && document.documentElement?.hasAttribute?.('data-xxyy-basedbot-sidebar')) {
         renderBasedbotSidebar(true, currentLang, currentOpts);
       }
     });
     window.addEventListener('hashchange', () => {
+      if (isBasedbotTapDisabled()) return;
       if (typeof document !== 'undefined' && document.documentElement?.hasAttribute?.('data-xxyy-basedbot-sidebar')) {
         renderBasedbotSidebar(true, currentLang, currentOpts);
       }
     });
-    window.addEventListener('pagehide', unmount);
+    window.addEventListener('pagehide', () => unmount(true));
     window.addEventListener('xxbb:tok-metrics-updated', ev => {
-      if (!isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return;
+      if (isBasedbotTapDisabled() || !isDomConnected(dock) || (typeof document !== 'undefined' && document.hidden)) return;
       const keys = Array.isArray(ev?.detail?.keys) ? new Set(ev.detail.keys.filter(Boolean)) : null;
       syncOpenTrack24hCards(keys);
     });
     window.addEventListener('storage', ev => {
+      if (isBasedbotTapDisabled()) return;
       if (!ev || ev.key === null || (typeof ev.key === 'string' && (ev.key.startsWith('trackerBoot:w:') || ev.key.startsWith('trackerBoot:g:')))) {
         invalidateTrackedWalletsCache();
       }
@@ -11424,6 +13049,7 @@
       }
     });
     window.addEventListener('pageshow', () => {
+      if (isBasedbotTapDisabled()) return;
       if (typeof document !== 'undefined' && !document.hidden && document.documentElement?.hasAttribute?.('data-xxyy-basedbot-sidebar')) {
         renderBasedbotSidebar(true, currentLang, currentOpts);
       }
@@ -11432,6 +13058,7 @@
 
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('click', e => {
+      if (isBasedbotTapDisabled()) return;
       for (const v of colViews.values()) {
         if (v.chainMenuOpen) {
           v.chainMenuOpen = false;
@@ -11446,7 +13073,7 @@
       }
     });
     document.addEventListener('keydown', e => {
-      if (e?.key !== 'Escape') return;
+      if (isBasedbotTapDisabled() || e?.key !== 'Escape') return;
       for (const v of colViews.values()) {
         if (v.chainMenuOpen) {
           v.chainMenuOpen = false;
@@ -11461,6 +13088,7 @@
       }
     });
     document.addEventListener('visibilitychange', () => {
+      if (isBasedbotTapDisabled()) return;
       if (document.hidden) {
         stopTimer();
         cleanupFeederFrames();

@@ -877,9 +877,61 @@ async function runTests() {
     assert.equal(avImg?.src, 'https://storage.basedbot.app/token/orca123456/icon', '(g) onerror falls back to fallbackAvatar before collapsing to initials');
   }
 
+  // (h) v1.6.0: zero automatic idle feeder iframes + direct WS tradeRecords/monitorRecords (<16ms) + pool->token live sync + live DOM apiCached delta refresh
+  {
+    assert.equal(env.doc.querySelectorAll('iframe[data-xxbb-sb-frame]').length, 0, '(h) BasedBot spawns zero automatic idle feeder iframes');
+
+    // Open a second column on track and third on monitor
+    await env.ctx.xxBasedbotPrefs.setCols([
+      { id: 'c1', tabs: ['fav', 'trending', 'track'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+      { id: 'c2', tabs: ['track'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+      { id: 'c3', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } }
+    ]);
+    await tick(20);
+    assert.equal(env.doc.querySelectorAll('iframe[data-xxbb-sb-frame]').length, 0, '(h) adding track & monitor columns still spawns zero automatic idle feeder iframes');
+
+    const colsNow = rowHost.querySelectorAll('aside[data-xxbb-sb]');
+    const t0 = Date.now();
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'WALLET_TRADE',
+      body: {
+        type: 'WALLET_TRADE',
+        data: {
+          chain: 'solana',
+          token_address: 'SoRtTrack103',
+          symbol: 'RTTRK',
+          walletAddress: '0xWallet1',
+          side: 'buy',
+          amount: '1.8',
+          market_cap_usd: 330000,
+          tx_hash: 'txRt103'
+        }
+      }
+    }, env.ctx.window, 'https://basedbot.app');
+    const dt = Date.now() - t0;
+    assert.ok(dt < 50, `(h) direct WS WALLET_TRADE renders synchronously (${dt}ms)`);
+    assert.ok(colsNow[1].querySelector('[data-xxbb-sb-kind="track"]')?.textContent.includes('RTTRK'), '(h) direct WS WALLET_TRADE appears in track column');
+
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'MONITOR_UPDATE',
+      body: {
+        type: 'MONITOR_UPDATE',
+        data: {
+          chain: 'solana',
+          address: 'SoRtMon103',
+          symbol: 'RTMON',
+          market_cap_usd: 540000,
+          price_change_24h: 21.2,
+          wallets: [{ walletAddress: '0xWallet1', label: 'Alpha1', buyCount: 3, inflowUsd: 900 }]
+        }
+      }
+    }, env.ctx.window, 'https://basedbot.app');
+    assert.ok(colsNow[2].querySelector('[data-xxbb-sb-kind="monitor"]')?.textContent.includes('RTMON'), '(h) direct WS MONITOR_UPDATE appears in monitor column');
+  }
+
   // Tear down timers
   env.ctx.xxBasedbotSidebarSync(false);
-  console.log('PASS: rt_basedbot.mjs (300-entry batch, duplicate newest-wins, 1500ms tracked wallet memo, untouched-column skip + row reuse + rAF coalescing, pools & SWAP_BATCH_INSERT mapping, native avatars & DEX/launchpad badges)');
+  console.log('PASS: rt_basedbot.mjs (300-entry batch, duplicate newest-wins, 1500ms tracked wallet memo, untouched-column skip + row reuse + rAF coalescing, pools & SWAP_BATCH_INSERT mapping, native avatars & DEX/launchpad badges, v1.6.0 direct WS track/monitor & zero idle frames)');
 }
 
 runTests().catch(err => {

@@ -12,7 +12,7 @@
   }
 
   const root = document.documentElement;
-  const selector = 'iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"]';
+  const selector = 'iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"], #global-tv-chart-container iframe';
   const sessions = new Map();
 
   const frameCSS = `:root{
@@ -463,10 +463,41 @@
   const wantChartZoom = () => !forced.matches && root.dataset.xxyyDebotViewZoomChart === 'on' && getViewZoom() > 1;
   const isEnabled = () => wantPalette() || wantChartZoom();
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+  let tapDisabled = false;
+  let disabledCleaned = false;
+  let spaSyncTimer = 0;
+  let cachedChartPath = '';
+  let cachedChartFrames = [];
+  let lastChartScanAt = 0;
+  let cachedMetricsPath = '';
+  let cachedMetricsHost = null;
+  let lastMetricsFallbackAt = 0;
+
+  const isTapDisabled = () => tapDisabled || root?.getAttribute?.('data-xxyy-tap-disabled') === 'true';
+
   function stopTimer() {
     if (timer) {
       clearInterval(timer);
       timer = 0;
+    }
+  }
+
+  function teardownDisabled() {
+    stopTimer();
+    if (spaSyncTimer) {
+      clearTimeout(spaSyncTimer);
+      spaSyncTimer = 0;
+    }
+    for (const f of [...sessions.keys()]) drop(f);
+    if (!disabledCleaned) {
+      disabledCleaned = true;
+      try { root?.removeAttribute?.('data-xxdb-spa-nav-ack'); } catch {}
+      try {
+        for (const el of document.querySelectorAll?.('[data-xxdb-chart], [data-xxdb-preset-active]') || []) {
+          el.removeAttribute?.('data-xxdb-chart');
+          el.removeAttribute?.('data-xxdb-preset-active');
+        }
+      } catch {}
     }
   }
 
@@ -576,7 +607,14 @@
   }
 
   function syncDebotFiberMetrics(force = false) {
+    if (isTapDisabled()) return 0;
     const now = Date.now();
+    const curPath = String(location?.pathname || '');
+    if (cachedMetricsPath !== curPath) {
+      cachedMetricsPath = curPath;
+      cachedMetricsHost = null;
+      lastMetricsFallbackAt = 0;
+    }
     const req = root.dataset?.xxyyDbSyncMetrics || '';
     const reqChanged = Boolean(req && req !== lastDbFiberMetricsReq);
     if (reqChanged) lastDbFiberMetricsReq = req;
@@ -678,18 +716,9 @@
       return null;
     };
 
-    const seeds = [
-      document.querySelector?.('[data-xxdb-header-24h-host="true"]'),
-      document.querySelector?.('[data-xxdb-token-bar="true"]'),
-      document.querySelector?.('h1'),
-      document.querySelector?.('iframe[id^="tradingview_"], iframe[title="Financial Chart"]'),
-      document.querySelector?.('.page-wrapper'),
-      document.querySelector?.('main'),
-      document.getElementById?.('root'),
-      document.body?.firstElementChild
-    ].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 16);
-
-    for (const seed of seeds) {
+    const inspectSeed = seed => {
+      if (!seed) return false;
+      const beforeSize = extracted.size;
       inspectBag(findProps(seed), 0);
       let f = findFiber(seed);
       for (let hop = 0; f && hop < 40; hop++, f = f.return) {
@@ -706,6 +735,39 @@
         while (hook && typeof hook === 'object' && hookSteps++ < 16) {
           if (hook.memoizedState && typeof hook.memoizedState === 'object') inspectBag(hook.memoizedState, hop);
           hook = hook.next;
+        }
+      }
+      return extracted.size > beforeSize;
+    };
+
+    let usedCachedHost = false;
+    if (cachedMetricsHost && cachedMetricsHost.isConnected) {
+      usedCachedHost = inspectSeed(cachedMetricsHost);
+    } else {
+      cachedMetricsHost = null;
+    }
+
+    if (!usedCachedHost && (force || reqChanged || lastMetricsFallbackAt === 0 || now - lastMetricsFallbackAt >= 1500)) {
+      lastMetricsFallbackAt = now;
+      const seeds = [
+        document.querySelector?.('[data-xxdb-header-24h-host="true"]'),
+        document.querySelector?.('[data-horizontal-scroll-indicators="tokenHeader"]'),
+        document.querySelector?.('[data-xxdb-token-bar="true"]'),
+        document.querySelector?.('h1'),
+        document.querySelector?.('iframe[id^="tradingview_"], iframe[title="Financial Chart"], #global-tv-chart-container iframe'),
+        document.querySelector?.('.page-wrapper'),
+        document.querySelector?.('main'),
+        document.getElementById?.('root'),
+        document.body?.firstElementChild
+      ].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 16);
+
+      for (const seed of seeds) {
+        if (inspectSeed(seed) && !cachedMetricsHost) {
+          cachedMetricsHost = seed;
+        }
+        if (routeChain && routeNormAddr && extracted.has(routeChain + ':' + routeNormAddr)) {
+          cachedMetricsHost = seed;
+          break;
         }
       }
     }
@@ -746,6 +808,11 @@
   }
 
   function sync(arg) {
+    if (isTapDisabled()) {
+      teardownDisabled();
+      return;
+    }
+    disabledCleaned = false;
     const reqNow = root.dataset?.xxyyDbSyncMetrics || '';
     const forceFiber = arg === true || Boolean(reqNow && reqNow !== lastDbFiberMetricsReq);
     if (!isHidden() && root.getAttribute?.('data-xxyy-debot-mode') === 'xxyy') {
@@ -766,12 +833,33 @@
     }
     if (!timer) {
       timer = setInterval(() => {
+        if (isTapDisabled()) {
+          teardownDisabled();
+          return;
+        }
         if (!isHidden()) sync();
       }, 1800);
     }
 
+    const curPath = String(location?.pathname || '');
+    const now = Date.now();
+    if (cachedChartPath !== curPath) {
+      cachedChartPath = curPath;
+      cachedChartFrames = [];
+      lastChartScanAt = 0;
+    }
+    const hadConnected = cachedChartFrames.length > 0;
+    cachedChartFrames = cachedChartFrames.filter(f => f && f.isConnected);
+    if (
+      cachedChartFrames.length === 0
+      && (arg === true || hadConnected || lastChartScanAt === 0 || now - lastChartScanAt >= 900)
+    ) {
+      lastChartScanAt = now;
+      cachedChartFrames = Array.from(document.querySelectorAll(selector) || []);
+    }
+
     const palette = wantPalette();
-    for (const f of document.querySelectorAll(selector)) {
+    for (const f of cachedChartFrames) {
       try {
         const rawSrc = f.getAttribute('src') || '';
         const sameOrigin = !rawSrc
@@ -861,7 +949,11 @@
 
   let cachedSpaRoot = null;
   let cachedSpaNav = null;
+  let cachedSpaPath = '';
   let cachedSpaExhausted = false;
+  let cachedSpaFailRoot = null;
+  let cachedSpaFailPath = '';
+  let lastSpaFailAt = 0;
   let lastSpaHref = '';
   let lastSpaTs = 0;
 
@@ -886,15 +978,23 @@
   }
 
   function findDebotSpaNavigator() {
+    if (isTapDisabled()) return null;
     const appRoot = document.getElementById?.('root') || document.querySelector?.('#root') || null;
     if (!appRoot) return null;
+    const curPath = String(location?.pathname || '');
     if (
       cachedSpaRoot === appRoot
+      && cachedSpaRoot.isConnected !== false
+      && cachedSpaPath === curPath
       && cachedSpaNav
       && (cachedSpaNav.kind === 'router' || cachedSpaExhausted)
       && (typeof cachedSpaNav.ref?.push === 'function' || typeof cachedSpaNav.ref?.navigate === 'function')
     ) {
       return cachedSpaNav;
+    }
+    const now = Date.now();
+    if (cachedSpaFailRoot === appRoot && cachedSpaFailPath === curPath && lastSpaFailAt > 0 && now - lastSpaFailAt < 1200) {
+      return null;
     }
 
     const roots = [];
@@ -921,8 +1021,10 @@
       if (!hit) return null;
       if (hit.kind === 'router') {
         cachedSpaRoot = appRoot;
+        cachedSpaPath = curPath;
         cachedSpaNav = hit;
         cachedSpaExhausted = true;
+        cachedSpaFailRoot = null;
         return hit;
       }
       if (!bestNavigator) {
@@ -967,14 +1069,28 @@
 
     if (bestNavigator) {
       cachedSpaRoot = appRoot;
+      cachedSpaPath = curPath;
       cachedSpaNav = bestNavigator;
       cachedSpaExhausted = true;
+      cachedSpaFailRoot = null;
       return bestNavigator;
     }
+    cachedSpaFailRoot = appRoot;
+    cachedSpaFailPath = curPath;
+    lastSpaFailAt = now;
     return null;
   }
 
+  function scheduleSpaSync() {
+    if (spaSyncTimer) clearTimeout(spaSyncTimer);
+    spaSyncTimer = setTimeout(() => {
+      spaSyncTimer = 0;
+      sync();
+    }, 40);
+  }
+
   function spaNavigateDebot(rawHref) {
+    if (isTapDisabled()) return false;
     const raw = String(rawHref || '').trim();
     if (!raw) return false;
     let u;
@@ -1005,7 +1121,7 @@
         if (found.kind === 'router') found.ref.navigate(targetPath);
         else found.ref.push(targetPath);
         root.setAttribute?.('data-xxdb-spa-nav-ack', targetPath);
-        setTimeout(sync, 40);
+        scheduleSpaSync();
         return true;
       } catch {
         cachedSpaNav = null;
@@ -1047,11 +1163,12 @@
       } catch {}
     }
     root.setAttribute?.('data-xxdb-spa-nav-ack', targetPath);
-    setTimeout(sync, 40);
+    scheduleSpaSync();
     return true;
   }
 
   function onSpaNavEvent(ev) {
+    if (isTapDisabled()) return;
     const detailHref = typeof ev?.detail === 'string'
       ? ev.detail
       : (ev?.detail?.href || root.getAttribute?.('data-xxdb-spa-nav') || root.dataset?.xxdbSpaNav || '');
@@ -1059,6 +1176,11 @@
   }
 
   function handleRootMutation(records) {
+    if (isTapDisabled()) {
+      teardownDisabled();
+      return;
+    }
+    disabledCleaned = false;
     const navAttr = root.getAttribute?.('data-xxdb-spa-nav') || root.dataset?.xxdbSpaNav || '';
     if (navAttr) spaNavigateDebot(navAttr);
     else if (
@@ -1075,16 +1197,32 @@
 
   root.addEventListener?.('xxdb:spa-nav', onSpaNavEvent);
   window.addEventListener('xxdb:spa-nav', onSpaNavEvent);
+  document.addEventListener?.('xxyy:tap-enabled', ev => {
+    tapDisabled = ev?.detail?.enabled === false;
+    if (tapDisabled) teardownDisabled();
+    else {
+      disabledCleaned = false;
+      sync();
+    }
+  });
   new MutationObserver(handleRootMutation).observe(root, {
     attributes: true,
-    attributeFilter: ['data-xxyy-debot-mode', 'data-xxyy-debot-chart', 'data-xxyy-db-sync-metrics', 'data-xxyy-debot-view-zoom', 'data-xxyy-debot-view-zoom-chart', 'data-xxyy-debot-chart-density', 'data-xxyy-debot-trigger-preset', 'data-xxdb-spa-nav', 'class']
+    attributeFilter: ['data-xxyy-tap-disabled', 'data-xxyy-debot-mode', 'data-xxyy-debot-chart', 'data-xxyy-db-sync-metrics', 'data-xxyy-debot-view-zoom', 'data-xxyy-debot-view-zoom-chart', 'data-xxyy-debot-chart-density', 'data-xxyy-debot-trigger-preset', 'data-xxdb-spa-nav', 'class']
   });
   document.addEventListener?.('visibilitychange', () => {
+    if (isTapDisabled()) {
+      teardownDisabled();
+      return;
+    }
     if (isHidden()) stopTimer();
     else sync();
   });
   window.addEventListener('pagehide', () => {
     stopTimer();
+    if (spaSyncTimer) {
+      clearTimeout(spaSyncTimer);
+      spaSyncTimer = 0;
+    }
     for (const f of [...sessions.keys()]) drop(f);
   });
   window.addEventListener('pageshow', sync);
@@ -1092,59 +1230,187 @@
 
   const MAX_DB_TAP_BYTES = 3000000;
   const SKIP_DB_TAP_EVENTS = new Set(['ping', 'pong', 'heartbeat', 'hb', 'ack', 'connect', 'disconnect', 'auth', 'login', 'logout', 'session', 'subscribe', 'unsubscribe', 'ready']);
+  const sharedDbTextDecoder = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
+
+  function isDbTapObjectWithinBudget(obj, maxBytes = MAX_DB_TAP_BYTES) {
+    if (!obj || typeof obj !== 'object') return false;
+    const MAX_NODES = 64;
+    const MAX_DEPTH = 16;
+    const ancestors = new Set();
+    let nodes = 0;
+    let est = 0;
+    const walk = (val, mult, depth) => {
+      if (val === null || val === undefined) {
+        est += 4 * mult;
+        return est <= maxBytes;
+      }
+      const t = typeof val;
+      if (t === 'string') {
+        est += (val.length + 2) * mult;
+        return est <= maxBytes;
+      }
+      if (t === 'number' || t === 'boolean' || t === 'bigint') {
+        est += 16 * mult;
+        return est <= maxBytes;
+      }
+      if (t !== 'object') return true;
+      if (nodes >= MAX_NODES || depth > MAX_DEPTH || ancestors.has(val)) return true;
+      nodes++;
+      ancestors.add(val);
+      try {
+        if (Array.isArray(val)) {
+          const len = val.length;
+          est += 2 * mult;
+          if (est > maxBytes) return false;
+          if (len > 0) {
+            const sampleCount = Math.min(len, 8);
+            const step = len / sampleCount;
+            const childMult = mult * step;
+            for (let i = 0; i < sampleCount; i++) {
+              const idx = Math.min(len - 1, Math.floor(i * step));
+              if (!walk(val[idx], childMult, depth + 1)) return false;
+              if (nodes >= MAX_NODES) break;
+            }
+          }
+        } else {
+          let keys;
+          try { keys = Object.keys(val); } catch { return true; }
+          const len = keys.length;
+          est += 2 * mult;
+          if (est > maxBytes) return false;
+          if (len > 0) {
+            const sampleCount = Math.min(len, 12);
+            const step = len / sampleCount;
+            const childMult = mult * step;
+            for (let i = 0; i < sampleCount; i++) {
+              const k = keys[Math.min(len - 1, Math.floor(i * step))];
+              est += (k.length + 4) * childMult;
+              if (est > maxBytes) return false;
+              let child;
+              try { child = val[k]; } catch { continue; }
+              if (!walk(child, childMult, depth + 1)) return false;
+              if (nodes >= MAX_NODES) break;
+            }
+          }
+        }
+        return est <= maxBytes;
+      } finally {
+        ancestors.delete(val);
+      }
+    };
+    return walk(obj, 1, 0);
+  }
+
+  function decodeDbBinaryBytes(rawData) {
+    try {
+      if (!rawData || typeof rawData !== 'object') return '';
+      let uint8 = null;
+      const isArrBuf = (typeof ArrayBuffer !== 'undefined' && rawData instanceof ArrayBuffer)
+        || Object.prototype.toString.call(rawData) === '[object ArrayBuffer]';
+      if (isArrBuf) {
+        if (!(rawData.byteLength > 0 && rawData.byteLength <= MAX_DB_TAP_BYTES)) return '';
+        uint8 = new Uint8Array(rawData);
+      } else if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(rawData)) {
+        if (!(rawData.byteLength > 0 && rawData.byteLength <= MAX_DB_TAP_BYTES)) return '';
+        uint8 = new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+      } else {
+        return '';
+      }
+      let i = 0;
+      const len = uint8.length;
+      while (i < len) {
+        const b = uint8[i];
+        if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) break;
+        i++;
+      }
+      if (i >= len) return '';
+      const first = uint8[i];
+      if (first !== 0x7b && first !== 0x5b && (first < 0x30 || first > 0x39)) return '';
+      return sharedDbTextDecoder ? sharedDbTextDecoder.decode(uint8) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function parseSingleDebotStreamString(rawStr) {
+    const s = rawStr.trim();
+    if (!s || s.length > MAX_DB_TAP_BYTES) return null;
+    let jsonStr = '';
+    let isSocketIo = false;
+    if (s[0] === '{' || s[0] === '[') jsonStr = s;
+    else {
+      const m = s.match(/^\d+(?:\/[^,]*,)?(\[[\s\S]*\]|\{[\s\S]*\})$/);
+      if (!m) return null;
+      jsonStr = m[1];
+      isSocketIo = true;
+    }
+    let parsed;
+    try { parsed = JSON.parse(jsonStr); } catch { return null; }
+    if (!parsed || typeof parsed !== 'object') return null;
+    let event = '';
+    let body = parsed;
+    if (isSocketIo && Array.isArray(parsed) && typeof parsed[0] === 'string' && parsed[1] && typeof parsed[1] === 'object') {
+      event = parsed[0];
+      body = parsed[1];
+    } else if (!Array.isArray(parsed)) {
+      event = String(parsed.event || parsed.type || parsed.channel || parsed.topic || '');
+    }
+    if (SKIP_DB_TAP_EVENTS.has(event.toLowerCase())) return null;
+    if (Array.isArray(body) ? body.length === 0 : Object.keys(body).length === 0) return null;
+    return { event, body };
+  }
+
   function parseDebotStreamText(rawText) {
     if (typeof rawText === 'string') {
-      const s = rawText.trim();
-      if (!s || s.length > MAX_DB_TAP_BYTES) return null;
-      let jsonStr = '';
-      let isSocketIo = false;
-      if (s[0] === '{' || s[0] === '[') jsonStr = s;
-      else {
-        const m = s.match(/^\d+(?:\/[^,]*,)?(\[[\s\S]*\]|\{[\s\S]*\})$/);
-        if (!m) return null;
-        jsonStr = m[1];
-        isSocketIo = true;
-      }
-      let parsed;
-      try { parsed = JSON.parse(jsonStr); } catch { return null; }
-      if (!parsed || typeof parsed !== 'object') return null;
-      let event = '';
-      let body = parsed;
-      if (isSocketIo && Array.isArray(parsed) && typeof parsed[0] === 'string' && parsed[1] && typeof parsed[1] === 'object') {
-        event = parsed[0];
-        body = parsed[1];
-      } else if (!Array.isArray(parsed)) {
-        event = String(parsed.event || parsed.type || parsed.channel || parsed.topic || '');
-      }
-      if (SKIP_DB_TAP_EVENTS.has(event.toLowerCase())) return null;
-      if (Array.isArray(body) ? body.length === 0 : Object.keys(body).length === 0) return null;
-      return { event, body };
+      return parseSingleDebotStreamString(rawText);
     }
     if (!rawText || typeof rawText !== 'object') return null;
-    if (typeof ArrayBuffer !== 'undefined' && (rawText instanceof ArrayBuffer || ArrayBuffer.isView(rawText))) return null;
-    if (typeof Blob !== 'undefined' && rawText instanceof Blob) return null;
+    if (
+      (typeof ArrayBuffer !== 'undefined' && (rawText instanceof ArrayBuffer || ArrayBuffer.isView(rawText)))
+      || Object.prototype.toString.call(rawText) === '[object ArrayBuffer]'
+    ) return null;
+    if (
+      (typeof Blob !== 'undefined' && rawText instanceof Blob)
+      || Object.prototype.toString.call(rawText) === '[object Blob]'
+    ) return null;
     if (rawText.type === 'socket-event') {
       const event = String(rawText.event || '');
       if (SKIP_DB_TAP_EVENTS.has(event.toLowerCase())) return null;
       if (Array.isArray(rawText.args) && rawText.args.length === 0) return null;
-      try {
-        const serialized = JSON.stringify(rawText);
-        if (!serialized || serialized.length > MAX_DB_TAP_BYTES) return null;
-      } catch { return null; }
+      if (!isDbTapObjectWithinBudget(rawText)) return null;
       return { event, body: rawText };
     }
     const event = String(rawText.event || rawText.type || rawText.channel || rawText.topic || '');
     if (SKIP_DB_TAP_EVENTS.has(event.toLowerCase())) return null;
     if (Array.isArray(rawText) ? rawText.length === 0 : Object.keys(rawText).length === 0) return null;
-    try {
-      const serialized = JSON.stringify(rawText);
-      if (!serialized || serialized.length > MAX_DB_TAP_BYTES) return null;
-    } catch { return null; }
+    if (!isDbTapObjectWithinBudget(rawText)) return null;
     return { event, body: rawText };
+  }
+
+  function parseDebotStreamFrames(rawData) {
+    if (typeof rawData === 'string') {
+      const s = rawData.trim();
+      if (!s || s.length > MAX_DB_TAP_BYTES) return [];
+      const single = parseSingleDebotStreamString(s);
+      if (single) return [single];
+      if (!s.includes('\n')) return [];
+      const lines = s.split(/\r?\n/);
+      const out = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        const frame = parseSingleDebotStreamString(line);
+        if (frame) out.push(frame);
+      }
+      return out;
+    }
+    const singleObj = parseDebotStreamText(rawData);
+    return singleObj ? [singleObj] : [];
   }
 
   function emitDebotTap(u, body, transport, eventName) {
     try {
+      if (isTapDisabled()) return;
       const targetOrigin = location && typeof location.origin === 'string' ? location.origin : '';
       if (!targetOrigin || targetOrigin === 'null') return;
       window.postMessage({
@@ -1160,14 +1426,46 @@
     } catch {}
   }
 
+  function emitParsedDbFrames(u, transport, rawData) {
+    const frames = parseDebotStreamFrames(rawData);
+    for (let i = 0; i < frames.length; i++) {
+      emitDebotTap(u, frames[i].body, transport, frames[i].event);
+    }
+  }
+
   function attachDebotStreamTap(target, u, transport) {
     try {
       if (!target || typeof target.addEventListener !== 'function') return;
       target.addEventListener('message', ev => {
         try {
-          const parsed = parseDebotStreamText(ev?.data);
-          if (!parsed) return;
-          emitDebotTap(u, parsed.body, transport, parsed.event);
+          if (isTapDisabled()) return;
+          const rawData = ev?.data;
+          if (!rawData) return;
+          const isBlob = (typeof Blob !== 'undefined' && rawData instanceof Blob)
+            || (typeof rawData === 'object' && Object.prototype.toString.call(rawData) === '[object Blob]' && typeof rawData.text === 'function');
+          if (isBlob) {
+            if (!(rawData.size > 0 && rawData.size <= MAX_DB_TAP_BYTES) || typeof rawData.text !== 'function') return;
+            rawData.text().then(txt => {
+              try {
+                if (isTapDisabled()) return;
+                emitParsedDbFrames(u, transport, txt);
+              } catch {}
+            }, () => {});
+            return;
+          }
+          if (
+            typeof rawData === 'object'
+            && (
+              (typeof ArrayBuffer !== 'undefined' && (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData)))
+              || Object.prototype.toString.call(rawData) === '[object ArrayBuffer]'
+            )
+          ) {
+            const decoded = decodeDbBinaryBytes(rawData);
+            if (!decoded) return;
+            emitParsedDbFrames(u, transport, decoded);
+            return;
+          }
+          emitParsedDbFrames(u, transport, rawData);
         } catch {}
       });
     } catch {}

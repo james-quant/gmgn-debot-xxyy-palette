@@ -19,10 +19,25 @@
 
 ## Overview
 
-**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.5.2`) transforms [GMGN.AI](https://gmgn.ai), [DeBot](https://debot.ai), [BasedBot](https://basedbot.app), and [Ave.ai](https://ave.ai) with a cohesive XXYY dark liquid-glass trading terminal aesthetic, instant React/API-driven metrics, and a dockable multi-column live feed sidebar without adding external runtime dependencies.
+**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.6.0`) transforms [GMGN.AI](https://gmgn.ai), [DeBot](https://debot.ai), [BasedBot](https://basedbot.app), and [Ave.ai](https://ave.ai) with a cohesive XXYY dark liquid-glass trading terminal aesthetic, instant React/API-driven metrics, and a dockable multi-column live feed sidebar without adding external runtime dependencies.
+
+### Standalone Single-DEX Editions (`v1.6.0`)
+
+Prefer a lightweight extension scoped to just one trading terminal? Each single-platform edition bundles **only** that DEX's scripts, styles, and single-site `manifest.json` (`permissions: ["storage"]`) with zero cross-DEX files:
+
+| Platform | Standalone GitHub Repository | Release Archive |
+| :--- | :--- | :--- |
+| **GMGN.AI** | [`james-quant/gmgn-xxyy-palette`](https://github.com/james-quant/gmgn-xxyy-palette) | `gmgn-xxyy-palette-v1.6.0.zip` |
+| **DeBot.ai** | [`james-quant/debot-xxyy-palette`](https://github.com/james-quant/debot-xxyy-palette) | `debot-xxyy-palette-v1.6.0.zip` |
+| **BasedBot.app** | [`james-quant/basedbot-xxyy-palette`](https://github.com/james-quant/basedbot-xxyy-palette) | `basedbot-xxyy-palette-v1.6.0.zip` |
+| **Ave.ai** | [`james-quant/ave-xxyy-palette`](https://github.com/james-quant/ave-xxyy-palette) | `ave-xxyy-palette-v1.6.0.zip` |
 
 ### Core Features
 
+- **Per-DEX Master Enable/Disable Switch (`v1.6.0`, `enabled`)**: Toggle each terminal (`GMGN`, `DeBot`, `BasedBot`, `Ave`) independently on or off from the popup power bar. Disabling a platform performs a full zero-overhead teardown — disconnecting `MutationObserver`s, stopping timers and IDB polls, short-circuiting `MAIN`-world stream taps, stripping injected `data-xxyy-*` attributes, and unmounting Shadow DOM hosts & sidebars — and re-enabling resumes live without a page reload.
+- **BasedBot Real-Time Engine Fixes (`v1.6.0`)**: Fixed dropped `subscribed` worker events, added `\n`-delimited NDJSON multi-frame & binary `ArrayBuffer`/`Blob` UTF-8 decoding, passive `SharedWorker` and streaming `fetch` support, direct WS `tradeRecords` / `monitorRecords` ingestion into Track & Monitor feeds (zero HTTP-poll delay), `POOL_UPDATE`/`SWAP_INSERT` pool-to-token live sync across Watchlist/Trending/Header 24h %, live DOM metric refreshes on `apiCached` tabs, and Track click scroll-jump prevention.
+- **Native UI Smoothness & Zero-Idle-Iframe Optimization (`v1.6.0`)**: Eliminated automatic background feeder `<iframe>` spawns on boot/poll across the 4 terminals, replaced `JSON.stringify` size checks on parsed objects with an `O(1)` shallow budget estimator, cached dark-page detection & React/Vue Fiber lookups, batched DOM reads/writes via `requestAnimationFrame`, and patched row metrics in-place without rebuilding cards.
+- **Native Rich X / Twitter & Link-Preview Card Relocation (`v1.6.0`)**: Relocates sanitized native social/X cards directly into the docked sidebar and preserves full native push payloads — external **link preview cards** (`linkCard`/`card`/`urls`), multi-image & video poster media, nested `quotedTweet`/`replyTo` cards, translations, verified badges, and token callout pills.
 - **4-DEX Track Card 24h % & Single-Row Token Header Far-Right 24h % (`v1.5.2`, `trackToken24h` / `headerToken24h`)**: Displays real 24h change percentages next to **Track (`追踪`)** token pills (with `calc(100% - 62px)` anti-clipping pill layout) and as a single-row far-right badge (`order: 999`) inside each DEX's token detail info bar (including inline `RiskBar` coexistence on GMGN), backed by passive tap, React Fiber, and on-demand API enrichment with zero fabricated fallback data and independent switches across Popup, `Alt+X`, and sidebar `cfg` drawers.
 - **BasedBot Native Token Avatars & Launchpad/DEX Badges (`v1.5.2`)**: Preserves BasedBot's native token portraits and launchpad/DEX corner badges across **Watchlist (`自选`)**, **Trending (`热门`)**, **Recent (`最近`)**, QuickNav, and tap pipelines.
 
@@ -73,7 +88,7 @@ Planned next-milestone integration with the **xAI Grok API** on top of the exist
 ## Installation
 
 ### Option 1 — Download Pre-Packaged Release (Recommended)
-1. Download the latest `gmgn-debot-xxyy-palette-v1.5.2.zip` from [GitHub Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases).
+1. Download the latest `gmgn-debot-xxyy-palette-v1.6.0.zip` (or any single-DEX zip `gmgn-xxyy-palette-v1.6.0.zip`, `debot-xxyy-palette-v1.6.0.zip`, `basedbot-xxyy-palette-v1.6.0.zip`, `ave-xxyy-palette-v1.6.0.zip`) from [GitHub Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases).
 2. Extract the archive to a local folder.
 3. Open `chrome://extensions` in Chrome (or Chromium-based browser), enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
 
@@ -91,10 +106,13 @@ Requires **Node.js 20+** (tested on Node 22 in CI) with zero `npm install` neede
 
 ```bash
 # 1. Syntax check every extension script
-for f in *.js; do node --check "$f" || exit 1; done
+for f in *.js tests/*.mjs; do node --check "$f" || exit 1; done
 
-# 2. Run all automated VM & regression checks
+# 2. Run all automated VM, real-time & standalone packaging checks
 node tests/verify_extension.mjs
+node tests/rt_basedbot.mjs
+node tests/rt_ave_debot.mjs
+node tests/build_standalone_editions.mjs --verify
 ```
 
 ---
@@ -124,9 +142,10 @@ node tests/verify_extension.mjs
 ├── theme.css / font-faces.css / *reference.css
 ├── icons/                        # Extension icons (16..128px)
 ├── tests/
-│   ├── verify_extension.mjs      # Node VM regression & security test suite (96 checks)
+│   ├── verify_extension.mjs      # Node VM regression, DOM & security test suite
 │   ├── rt_basedbot.mjs           # Standalone BasedBot WS/Worker stream tests
 │   ├── rt_ave_debot.mjs          # Standalone Ave & DeBot real-time stream tests
+│   ├── build_standalone_editions.mjs # Single-DEX packager & --verify checker
 │   └── fixtures/gmgn_schemas.json
 └── .github/workflows/ci.yml      # GitHub Actions CI workflow
 ```
@@ -135,7 +154,23 @@ node tests/verify_extension.mjs
 
 ## 中文说明
 
-**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.5.2`) 是一款零第三方依赖的 Chrome Manifest V3 扩展，为 `gmgn.ai`、`debot.ai`、`basedbot.app` 与 `ave.ai` 四大交易终端提供 XXYY 暗黑液态玻璃配色、K 线标签、图下数据仪表盘、多栏侧边栏、自定义视图缩放（`1x–20x`）、独立分栏宽度与背景色调节（`200px–620px`）、字号自定义与快速预设（A/B）以及 `Alt+X` 快捷设置面板。
+**GMGN · DeBot · BasedBot · Ave · XXYY Palette** (`v1.6.0`) 是一款零第三方依赖的 Chrome Manifest V3 扩展，为 `gmgn.ai`、`debot.ai`、`basedbot.app` 与 `ave.ai` 四大交易终端提供 XXYY 暗黑液态玻璃配色、K 线标签、图下数据仪表盘、多栏侧边栏、自定义视图缩放（`1x–20x`）、独立分栏宽度与背景色调节（`200px–620px`）、字号自定义与快速预设（A/B）以及 `Alt+X` 快捷设置面板。
+
+### 独立单平台精简版仓库（`v1.6.0`）
+
+如果只需要某一个交易终端，可直接安装对应**独立单平台版**（仅打包该平台所需脚本、样式与 `manifest.json`，零跨平台冗余文件）：
+
+- **GMGN 独立版**：[`james-quant/gmgn-xxyy-palette`](https://github.com/james-quant/gmgn-xxyy-palette)（`gmgn-xxyy-palette-v1.6.0.zip`）
+- **DeBot 独立版**：[`james-quant/debot-xxyy-palette`](https://github.com/james-quant/debot-xxyy-palette)（`debot-xxyy-palette-v1.6.0.zip`）
+- **BasedBot 独立版**：[`james-quant/basedbot-xxyy-palette`](https://github.com/james-quant/basedbot-xxyy-palette)（`basedbot-xxyy-palette-v1.6.0.zip`）
+- **Ave 独立版**：[`james-quant/ave-xxyy-palette`](https://github.com/james-quant/ave-xxyy-palette)（`ave-xxyy-palette-v1.6.0.zip`）
+
+### `v1.6.0` 更新要点
+
+- **`v1.6.0` 四平台独立总开关（`enabled`）**：扩展弹窗顶部新增各平台独立启停开关；关闭任一平台后会立即执行零开销彻底卸载（断开所有 `MutationObserver`、停止定时器和 IDB 轮询、短路主世界旁路监听、清理 `data-xxyy-*` 属性并卸载 Shadow DOM 面板与侧边栏），重新开启时无需刷新页面即可实时热恢复。
+- **`v1.6.0` BasedBot 实时引擎全面修复**：修复 `subscribed` 事件被丢弃问题，新增 `\n` 多帧 NDJSON 与二进制 `ArrayBuffer`/`Blob` UTF-8 解码、被动 `SharedWorker` 与流式 `fetch` 监听；WS `tradeRecords` / `monitorRecords` 直接实时写入追踪与监控栏（无需等待 HTTP 轮询），`POOL_UPDATE`/`SWAP_INSERT` 通过池-币映射同步更新自选/热门/顶栏 24h 涨跌幅，解除 `apiCached` 状态下对实时 DOM 指标刷新的拦截，并保持追踪点击防跳顶锚定。
+- **`v1.6.0` 原生界面流畅度与零空闲 `iframe` 优化**：全面移除四端启动与常规轮询期间的自动后台 feeder `iframe`，将已解析对象的体积检查替换为 `O(1)` 浅层估算，缓存深色检测与 React/Vue Fiber 节点，采用 `requestAnimationFrame` 合并读写并原位更新行指标，显著降低主线程卡顿与重排。
+- **`v1.6.0` 原生推特 / 外链富文本卡片无损迁移**：在侧边栏推特监控中支持直接迁移清洗后的原生社交卡片子树，并在 WS/API 实时推送中完整保留多图、视频封面、外链预览卡片（Link Preview）、引用/回复卡片、翻译、认证徽章与代币胶囊。
 
 - **`v1.5.2` 四平台追踪卡片与详情页顶栏最右侧 24h 涨跌幅（含三端独立开关 `trackToken24h` / `headerToken24h`）**：
   - 在四家侧边栏**追踪（`track`）**卡片代币右侧新增真实 24h 涨跌幅角标（默认开启，胶囊限制 `calc(100% - 62px)` 防止长代币名挤压换行），打通实时成交、WebSocket、主世界被动监听与单币按需接口回填，无真实数据时自动隐藏、绝不伪造。
@@ -159,7 +194,7 @@ node tests/verify_extension.mjs
 - **主线程性能与工程保障**：`MutationObserver` 过滤扩展自身 DOM 变更、`document.hidden` 自动暂停后台定时器，并配备 96 项 Node.js `vm` 自动化测试与跨平台 GitHub Actions CI。
 - **路线图 — 接入 xAI Grok API 实时链上信号归纳**：基于现有四端无侵入实时流（`*-tap.js`）与多栏侧边栏（推特监控、钱包追踪、异动监控），规划接入 Grok API 结构化推理能力，实现实时 X 社媒叙事异动与多链聪明钱流入的交叉归因、催化剂摘要生成及噪音过滤；采用隔离存储的用户自有密钥调用，保持对交易站点 Cookie、请求头与钱包凭证的零触碰。
 
-**本地加载方法**：从 [Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases) 下载 `gmgn-debot-xxyy-palette-v1.5.2.zip` 解压后，打开 `chrome://extensions` 开启开发者模式，点击「加载已解压的扩展程序」选择目录即可。
+**本地加载方法**：从 [Releases](https://github.com/james-quant/gmgn-debot-xxyy-palette/releases) 下载 `gmgn-debot-xxyy-palette-v1.6.0.zip`（或任意单平台独立版 zip）解压后，打开 `chrome://extensions` 开启开发者模式，点击「加载已解压的扩展程序」选择目录即可。
 
 ---
 

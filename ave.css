@@ -516,6 +516,10 @@
     white-space: nowrap;
   }
 
+  [data-xxav-header-24h-host="true"]:has(> .flex-1) > [data-xxav-header-24h="true"] {
+    margin-left: 16px;
+  }
+
   [data-xxav-header-24h="true"] .xxav-hdr-24h-lbl {
     font-size: 10.5px;
     font-weight: 600;

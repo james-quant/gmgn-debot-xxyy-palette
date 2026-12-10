@@ -22,7 +22,7 @@
   }
   html[data-xxyy-surface="xxyy"],
   html[data-xxyy-surface="xxyy"] :is(body, header, main, footer) {
-    background-color: var(--xx-surface) !important;
+    background-color: var(--xx-surface, #111114) !important;
   }
   html[data-xxyy-surface="xxyy"] :is([data-sentry-component="WalletTrack"], [data-xxw-track-root]),
   html[data-xxyy-surface="xxyy"] :is([data-sentry-component="WalletTrack"], [data-xxw-track-root]) [data-theme] {

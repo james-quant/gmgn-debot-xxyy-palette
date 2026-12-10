@@ -5,6 +5,7 @@ globalThis.xxAvePrefs = (() => {
   const navPool = ['recent', 'hold', 'fav', 'hot', 'track', 'social', 'ai'];
   const defaultNavItems = ['recent', 'hold', 'fav', 'hot', 'track', 'social'];
   const defaults = {
+    enabled: true,
     forceDark: false,
     chartDensity: true,
     quickNav: false,
@@ -20,7 +21,10 @@ globalThis.xxAvePrefs = (() => {
   const SCOPES_KEY = 'ave_viewZoomScopes';
   const FAV_ORDER_KEY = 'ave_favOrder';
   const MAX_FAV_ORDER = 500;
-  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'favOrder', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
+  const FAV_NOTES_KEY = 'ave_favNotes';
+  const MAX_FAV_NOTES = 500;
+  const FAV_NOTE_MAX_LEN = 120;
+  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'favOrder', 'favNotes', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
   const LS_COLS_KEY = 'xxyy_ave_sidebar_cols_v1';
   const LS_PREFS_KEY = 'xxyy_ave_prefs_v1';
 
@@ -311,6 +315,26 @@ globalThis.xxAvePrefs = (() => {
     return out;
   }
 
+  function cleanFavNoteText(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/\s+/g, ' ').trim().slice(0, FAV_NOTE_MAX_LEN);
+  }
+
+  function cleanFavNotes(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(raw)) {
+      const k = typeof rawKey === 'string' ? rawKey.trim().slice(0, 128) : '';
+      if (!k) continue;
+      const v = cleanFavNoteText(rawVal);
+      if (!v) continue;
+      out[k] = v;
+      if (++count >= MAX_FAV_NOTES) break;
+    }
+    return out;
+  }
+
   function cleanNavItems(raw) {
     if (!Array.isArray(raw)) return [...defaultNavItems];
     const valid = [...new Set(raw.filter(k => navPool.includes(k)))];
@@ -361,6 +385,11 @@ globalThis.xxAvePrefs = (() => {
   let chromeFavOrderWriteChain = Promise.resolve();
   let latestFavOrderSnapshot = null;
   const pendingLocalFavOrderSigs = [];
+  let favNotesOpChain = Promise.resolve();
+  let chromeFavNotesWriteChain = Promise.resolve();
+  let latestFavNotesSnapshot = null;
+  const pendingLocalFavNotesSigs = [];
+  let latestEnabledSnapshot = null;
 
   function updateLatestColsSnapshot(cols, ts) {
     if (!Array.isArray(cols) || !cols.length) return;
@@ -407,6 +436,19 @@ globalThis.xxAvePrefs = (() => {
       if (patch) writePromise = persistFavOrderPatch(patch);
     });
     favOrderOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function enqueueFavNotesMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = favNotesOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavNotesPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavNotesPatch(patch);
+    });
+    favNotesOpChain = stateDone.catch(() => {});
     return stateDone.then(() => writePromise);
   }
 
@@ -554,6 +596,47 @@ globalThis.xxAvePrefs = (() => {
     return Promise.resolve();
   }
 
+  function persistFavNotesPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasFavNotes = Object.hasOwn(patch, FAV_NOTES_KEY);
+    const cleanedNotes = hasFavNotes ? cleanFavNotes(patch[FAV_NOTES_KEY]) : null;
+    if (cleanedNotes) {
+      latestFavNotesSnapshot = cleanedNotes;
+      patch = { ...patch, [FAV_NOTES_KEY]: cleanedNotes };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedNotes && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedNotes) : '';
+      if (trackEcho) pendingLocalFavNotesSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalFavNotesSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalFavNotesSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalFavNotesSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalFavNotesSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalFavNotesSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeFavNotesWriteChain.then(runWrite, runWrite);
+      chromeFavNotesWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
   function hasChromeStorage() {
     return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
   }
@@ -599,6 +682,9 @@ globalThis.xxAvePrefs = (() => {
     if (latestFavOrderSnapshot !== null && reqKeys.includes(FAV_ORDER_KEY)) {
       merged[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
     }
+    if (latestFavNotesSnapshot !== null && reqKeys.includes(FAV_NOTES_KEY)) {
+      merged[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
+    }
     return merged;
   }
 
@@ -628,6 +714,7 @@ globalThis.xxAvePrefs = (() => {
       opts.viewZoom = cleanViewZoom(srcState[ZOOM_KEY]);
       opts.viewZoomScopes = cleanViewZoomScopes(srcState[SCOPES_KEY]);
       opts.favOrder = cleanFavOrder(srcState[FAV_ORDER_KEY]);
+      opts.favNotes = cleanFavNotes(srcState[FAV_NOTES_KEY]);
       opts.sidebarCols = cleanCols(srcState.ave_sidebarCols, srcState.ave_sidebarCollapsed);
       opts.sidebarCollapsed = opts.sidebarCols.every(c => c.collapsed);
       const set = new Set(Object.values(modes));
@@ -702,6 +789,21 @@ globalThis.xxAvePrefs = (() => {
             }
             latestFavOrderSnapshot = cleanedOrder;
           }
+          if (key === FAV_NOTES_KEY) {
+            const cleanedNotes = cleanFavNotes(val);
+            const incomingSig = JSON.stringify(cleanedNotes);
+            const matchIdx = pendingLocalFavNotesSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalFavNotesSigs.splice(0, matchIdx + 1);
+              if (pendingLocalFavNotesSigs.length > 0) continue;
+            } else {
+              pendingLocalFavNotesSigs.length = 0;
+            }
+            latestFavNotesSnapshot = cleanedNotes;
+          }
+          if (key === 'ave_enabled') {
+            latestEnabledSnapshot = cleanOpt('enabled', val);
+          }
           state[key] = val;
           liveUpdates[key] = val;
           patchForLs[key] = val;
@@ -726,14 +828,18 @@ globalThis.xxAvePrefs = (() => {
     const lsAll = readLsJson(LS_PREFS_KEY);
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot !== null) {
+    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot !== null || latestFavNotesSnapshot !== null) {
       if (lsAll && typeof lsAll === 'object') {
         for (const k of keys) {
           if (k in lsAll) state[k] = lsAll[k];
         }
+        if (typeof lsAll.ave_enabled === 'boolean') {
+          latestEnabledSnapshot = lsAll.ave_enabled;
+        }
       }
       if (latestScopesSnapshot) state[SCOPES_KEY] = { ...latestScopesSnapshot };
       if (latestFavOrderSnapshot !== null) state[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+      if (latestFavNotesSnapshot !== null) state[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
       if (lsCols) {
         const curTs = Number(state.ave_sidebarColsTs) || 0;
         const hasCols = Array.isArray(state.ave_sidebarCols) && state.ave_sidebarCols.length > 0;
@@ -773,7 +879,11 @@ globalThis.xxAvePrefs = (() => {
       mergedState.ave_sidebarColsTs = state.ave_sidebarColsTs;
     }
     state = mergedState;
+    if (typeof state.ave_enabled === 'boolean') {
+      latestEnabledSnapshot = state.ave_enabled;
+    }
     if (latestFavOrderSnapshot !== null) state[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+    if (latestFavNotesSnapshot !== null) state[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
     if (Object.keys(state).length) writeLsPrefsPatch(state);
     ready = true;
     emit(!hadSyncEmit);
@@ -806,6 +916,9 @@ globalThis.xxAvePrefs = (() => {
   function setOpt(k, v) {
     if (!Object.hasOwn(defaults, k)) return Promise.resolve();
     const val = Boolean(v);
+    if (k === 'enabled') {
+      latestEnabledSnapshot = val;
+    }
     if (k === 'sidebarCollapsed') {
       return enqueueColMutation(async () => {
         const { cols, prevTs } = await readColsState();
@@ -1022,6 +1135,19 @@ globalThis.xxAvePrefs = (() => {
     return setOpt('headerToken24h', Boolean(enabled));
   }
 
+  function setEnabled(enabled) {
+    return setOpt('enabled', Boolean(enabled));
+  }
+
+  function isEnabled() {
+    if (typeof latestEnabledSnapshot === 'boolean') return latestEnabledSnapshot;
+    const ls = readLsJson(LS_PREFS_KEY);
+    if (ls && typeof ls === 'object' && typeof ls.ave_enabled === 'boolean') {
+      return ls.ave_enabled;
+    }
+    return defaults.enabled;
+  }
+
   function setFavOrder(nextOrder) {
     const next = cleanFavOrder(nextOrder);
     latestFavOrderSnapshot = next;
@@ -1029,10 +1155,38 @@ globalThis.xxAvePrefs = (() => {
     return enqueueFavOrderMutation(() => ({ [FAV_ORDER_KEY]: next }));
   }
 
+  function setFavNotes(nextNotes) {
+    const cleaned = cleanFavNotes(nextNotes);
+    latestFavNotesSnapshot = cleaned;
+    writeLsPrefsPatch({ [FAV_NOTES_KEY]: cleaned });
+    return enqueueFavNotesMutation(() => ({ [FAV_NOTES_KEY]: cleaned }));
+  }
+
+  function setFavNote(key, note) {
+    const cleanKey = typeof key === 'string' ? key.trim().slice(0, 128) : '';
+    if (!cleanKey) return Promise.resolve();
+    const seed = cleanFavNotes(latestFavNotesSnapshot ?? (readLsJson(LS_PREFS_KEY)?.[FAV_NOTES_KEY]) ?? {});
+    const cleanVal = cleanFavNoteText(note == null ? '' : String(note));
+    if (cleanVal) seed[cleanKey] = cleanVal;
+    else delete seed[cleanKey];
+    const next = cleanFavNotes(seed);
+    latestFavNotesSnapshot = next;
+    writeLsPrefsPatch({ [FAV_NOTES_KEY]: next });
+    return enqueueFavNotesMutation(() => {
+      const cur = cleanFavNotes(latestFavNotesSnapshot ?? next);
+      if (cleanVal) cur[cleanKey] = cleanVal;
+      else delete cur[cleanKey];
+      const finalMap = cleanFavNotes(cur);
+      latestFavNotesSnapshot = finalMap;
+      return { [FAV_NOTES_KEY]: finalMap };
+    });
+  }
+
   const setPart = (k, v) => parts.includes(k) && storageSet({ ['ave_' + k]: cleanMode(v) });
   const setMode = v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['ave_' + k, cleanMode(v)])));
   const setLanguage = v => storageSet({ language: v === 'zh' ? 'zh' : 'en' });
   const reset = () => enqueueColMutation(() => {
+    latestEnabledSnapshot = defaults.enabled;
     latestColsSnapshot = null;
     lastColsTs = 0;
     latestScopesSnapshot = null;
@@ -1041,6 +1195,9 @@ globalThis.xxAvePrefs = (() => {
     latestFavOrderSnapshot = [];
     favOrderOpChain = Promise.resolve();
     pendingLocalFavOrderSigs.length = 0;
+    latestFavNotesSnapshot = {};
+    favNotesOpChain = Promise.resolve();
+    pendingLocalFavNotesSigs.length = 0;
     return buildColsPatch(defaultCols(), 0, {
       ave_mode: 'xxyy',
       language: defaultLang(),
@@ -1049,7 +1206,8 @@ globalThis.xxAvePrefs = (() => {
       ave_navItems: [...defaultNavItems],
       [ZOOM_KEY]: VIEW_ZOOM_DEFAULT,
       [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES },
-      [FAV_ORDER_KEY]: []
+      [FAV_ORDER_KEY]: [],
+      [FAV_NOTES_KEY]: {}
     });
   });
 
@@ -1068,6 +1226,7 @@ globalThis.xxAvePrefs = (() => {
     BG_SWATCHES,
     cleanNavItems,
     cleanFavOrder,
+    cleanFavNotes,
     cleanCols,
     cleanWidth: clampWidth,
     clampWidth,
@@ -1102,7 +1261,11 @@ globalThis.xxAvePrefs = (() => {
     setTokenPriceTop,
     setTrackToken24h,
     setHeaderToken24h,
+    setEnabled,
+    isEnabled,
     setFavOrder,
+    setFavNotes,
+    setFavNote,
     part: setPart,
     setPart,
     mode: setMode,

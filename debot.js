@@ -53,6 +53,25 @@
   }
 
   let lastConfirmedDark = false;
+  let darkPageCache = null;
+
+  function invalidateDarkPageCache() {
+    if (darkPageCache) darkPageCache.valid = false;
+  }
+
+  function readThemeAttrSig(rootEl, bodyEl) {
+    const rCls = typeof rootEl?.className === 'string' ? rootEl.className : '';
+    const bCls = typeof bodyEl?.className === 'string' ? bodyEl.className : '';
+    const rTheme = rootEl?.dataset?.theme || rootEl?.getAttribute?.('data-theme') || rootEl?.dataset?.colorMode || rootEl?.getAttribute?.('data-color-mode') || '';
+    const bTheme = bodyEl?.dataset?.theme || bodyEl?.getAttribute?.('data-theme') || bodyEl?.dataset?.colorMode || bodyEl?.getAttribute?.('data-color-mode') || '';
+    return `${rTheme}|${bTheme}|${rCls}|${bCls}`;
+  }
+
+  function isElConnected(el) {
+    if (!el) return false;
+    if (typeof el.isConnected === 'boolean') return el.isConnected;
+    return Boolean(el.parentElement);
+  }
 
   function isDeBotDarkPage(forceDark = false) {
     if (forceDark) return true;
@@ -60,6 +79,7 @@
     const root = document.documentElement;
     if (!root) return false;
     const body = document.body;
+    const sig = readThemeAttrSig(root, body);
     const themeAttr = (
       root.dataset?.theme
       || root.getAttribute?.('data-theme')
@@ -71,11 +91,16 @@
 
     if (root.classList?.contains('light') || body?.classList?.contains('light') || /^(light|day)$/.test(themeAttr)) {
       lastConfirmedDark = false;
+      darkPageCache = { valid: true, sig, value: false };
       return false;
     }
     if (root.classList?.contains('dark') || body?.classList?.contains('dark') || /dark|night|black|dusk|obsidian/.test(themeAttr)) {
       lastConfirmedDark = true;
+      darkPageCache = { valid: true, sig, value: true };
       return true;
+    }
+    if (darkPageCache && darkPageCache.valid && darkPageCache.sig === sig) {
+      return darkPageCache.value;
     }
     const csFn = typeof getComputedStyle === 'function'
       ? getComputedStyle
@@ -86,10 +111,12 @@
         const scheme = rootCss.colorScheme || '';
         if (/\blight\b/i.test(scheme) && !/\bdark\b/i.test(scheme)) {
           lastConfirmedDark = false;
+          darkPageCache = { valid: true, sig, value: false };
           return false;
         }
         if (/\bdark\b/i.test(scheme)) {
           lastConfirmedDark = true;
+          darkPageCache = { valid: true, sig, value: true };
           return true;
         }
         const probe = body || root;
@@ -98,9 +125,11 @@
           const luma = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
           if (luma < 128) {
             lastConfirmedDark = true;
+            darkPageCache = { valid: true, sig, value: true };
             return true;
           }
           lastConfirmedDark = false;
+          darkPageCache = { valid: true, sig, value: false };
           return false;
         }
         const bgVar = (
@@ -116,10 +145,12 @@
             : [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
           const varDark = (n[0] * 0.299 + n[1] * 0.587 + n[2] * 0.114) < 128;
           lastConfirmedDark = varDark;
+          darkPageCache = { valid: true, sig, value: varDark };
           return varDark;
         }
       } catch {}
     }
+    darkPageCache = { valid: true, sig, value: lastConfirmedDark };
     return lastConfirmedDark;
   }
 
@@ -321,12 +352,1318 @@
     return target;
   }
 
+  const NP_TRACK_WIDTHS = Object.freeze(['auto', 'compact', 'normal', 'wide', 'custom']);
+  const NP_TRACK_FIELDS = Object.freeze(['pct24h', 'mc', 'amount', 'time', 'wallet', 'quickBuy']);
+  const DEFAULT_NP_OPTS = Object.freeze({
+    enabled: true,
+    bg: '',
+    cardBg: '',
+    textColor: '',
+    mutedColor: '',
+    trackTextColor: '',
+    remarkColor: '#ffffff',
+    remarkBold: true,
+    greenColor: '#25ad75',
+    greenBold: true,
+    redColor: '',
+    show24h: true,
+    trackBoxWidth: 'auto',
+    trackBoxPx: 220,
+    trackFields: Object.freeze({ pct24h: true, mc: true, amount: true, time: true, wallet: true, quickBuy: true }),
+    favPctTop: true,
+    favPctBold: true,
+    favMcPriceSwap: true,
+    dividers: true,
+    navDrawer: true
+  });
+  const NP_XXYY_PRESET = Object.freeze({
+    enabled: true,
+    bg: '#111114',
+    cardBg: '#18181a',
+    textColor: '#fdfbfc',
+    mutedColor: '#8d8f9e',
+    trackTextColor: '#fdfbfc',
+    remarkColor: '#ffffff',
+    remarkBold: true,
+    greenColor: '#25ad75',
+    greenBold: true,
+    redColor: '#f0616d',
+    show24h: true,
+    favPctTop: true,
+    favPctBold: true,
+    favMcPriceSwap: true,
+    dividers: true,
+    navDrawer: true
+  });
+  const NP_HEX_KEYS = Object.freeze(['bg', 'cardBg', 'textColor', 'mutedColor', 'trackTextColor', 'remarkColor', 'greenColor', 'redColor']);
+  const NP_METRICS_CACHE_KEY = 'xxdb_tok_metrics_v1';
+  const NP_METRICS_TTL_MS = 25000;
+  const NP_CHAIN_ALIASES = Object.freeze({
+    sol: 'solana', bnb: 'bsc', ethereum: 'eth', ely: 'elysium', lava: 'elysium',
+    hype: 'hyperevm', hyperliquid: 'hyperevm', hyper_evm: 'hyperevm', 'hyper-evm': 'hyperevm',
+    arb: 'arbitrum', okb: 'xlayer', 'x-layer': 'xlayer', x_layer: 'xlayer',
+    rbh: 'robinhood', mon: 'monad', pros: 'pharos', op: 'optimism',
+    matic: 'polygon', pol: 'polygon', avax: 'avalanche', trx: 'tron',
+    berachain: 'bera', mnt: 'mantle', zk: 'zksync'
+  });
+
+  function normNpChain(raw = '') {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return '';
+    return NP_CHAIN_ALIASES[s] || s;
+  }
+
+  function cleanNpHex(raw, fallback = '') {
+    if (typeof raw !== 'string') return fallback;
+    const s = raw.trim();
+    if (!s) return '';
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : fallback;
+  }
+
+  function clampNpTrackBoxPx(raw, fallback = DEFAULT_NP_OPTS.trackBoxPx) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return fallback;
+    const n = Math.round(Number(raw));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(120, Math.min(420, n));
+  }
+
+  function localCleanDeBotNativePane(raw) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const rawFields = src.trackFields && typeof src.trackFields === 'object' && !Array.isArray(src.trackFields) ? src.trackFields : {};
+    const trackFields = {};
+    for (const k of NP_TRACK_FIELDS) {
+      trackFields[k] = typeof rawFields[k] === 'boolean' ? rawFields[k] : DEFAULT_NP_OPTS.trackFields[k];
+    }
+    const rawW = typeof src.trackBoxWidth === 'string' ? src.trackBoxWidth.trim() : '';
+    return {
+      enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_NP_OPTS.enabled,
+      bg: Object.hasOwn(src, 'bg') ? cleanNpHex(src.bg, DEFAULT_NP_OPTS.bg) : DEFAULT_NP_OPTS.bg,
+      cardBg: Object.hasOwn(src, 'cardBg') ? cleanNpHex(src.cardBg, DEFAULT_NP_OPTS.cardBg) : DEFAULT_NP_OPTS.cardBg,
+      textColor: Object.hasOwn(src, 'textColor') ? cleanNpHex(src.textColor, DEFAULT_NP_OPTS.textColor) : DEFAULT_NP_OPTS.textColor,
+      mutedColor: Object.hasOwn(src, 'mutedColor') ? cleanNpHex(src.mutedColor, DEFAULT_NP_OPTS.mutedColor) : DEFAULT_NP_OPTS.mutedColor,
+      trackTextColor: Object.hasOwn(src, 'trackTextColor') ? cleanNpHex(src.trackTextColor, DEFAULT_NP_OPTS.trackTextColor) : DEFAULT_NP_OPTS.trackTextColor,
+      remarkColor: Object.hasOwn(src, 'remarkColor') ? cleanNpHex(src.remarkColor, DEFAULT_NP_OPTS.remarkColor) : DEFAULT_NP_OPTS.remarkColor,
+      remarkBold: typeof src.remarkBold === 'boolean' ? src.remarkBold : DEFAULT_NP_OPTS.remarkBold,
+      greenColor: Object.hasOwn(src, 'greenColor') ? cleanNpHex(src.greenColor, DEFAULT_NP_OPTS.greenColor) : DEFAULT_NP_OPTS.greenColor,
+      greenBold: typeof src.greenBold === 'boolean' ? src.greenBold : DEFAULT_NP_OPTS.greenBold,
+      redColor: Object.hasOwn(src, 'redColor') ? cleanNpHex(src.redColor, DEFAULT_NP_OPTS.redColor) : DEFAULT_NP_OPTS.redColor,
+      show24h: typeof src.show24h === 'boolean' ? src.show24h : DEFAULT_NP_OPTS.show24h,
+      trackBoxWidth: NP_TRACK_WIDTHS.includes(rawW) ? rawW : DEFAULT_NP_OPTS.trackBoxWidth,
+      trackBoxPx: clampNpTrackBoxPx(src.trackBoxPx, DEFAULT_NP_OPTS.trackBoxPx),
+      trackFields,
+      favPctTop: typeof src.favPctTop === 'boolean' ? src.favPctTop : DEFAULT_NP_OPTS.favPctTop,
+      favPctBold: typeof src.favPctBold === 'boolean' ? src.favPctBold : DEFAULT_NP_OPTS.favPctBold,
+      favMcPriceSwap: typeof src.favMcPriceSwap === 'boolean' ? src.favMcPriceSwap : DEFAULT_NP_OPTS.favMcPriceSwap,
+      dividers: typeof src.dividers === 'boolean' ? src.dividers : DEFAULT_NP_OPTS.dividers,
+      navDrawer: typeof src.navDrawer === 'boolean' ? src.navDrawer : DEFAULT_NP_OPTS.navDrawer
+    };
+  }
+
+  function resolveCleanDeBotNativePane(raw) {
+    const fn = globalThis.xxDebotPrefs?.cleanNativePane;
+    return typeof fn === 'function' ? fn(raw) : localCleanDeBotNativePane(raw);
+  }
+
+  function setNpAttrDiff(el, k, v) {
+    if (!el) return;
+    if (v === null || v === undefined || v === false) {
+      if (el.hasAttribute?.(k)) el.removeAttribute(k);
+      return;
+    }
+    const sv = String(v);
+    if (el.getAttribute?.(k) !== sv) el.setAttribute?.(k, sv);
+  }
+
+  function setNpStyleProp(el, prop, val) {
+    if (!el?.style) return;
+    if (val) {
+      if (typeof el.style.getPropertyValue !== 'function' || el.style.getPropertyValue(prop) !== val) {
+        el.style.setProperty?.(prop, val);
+      }
+    } else if (typeof el.style.getPropertyValue !== 'function' || el.style.getPropertyValue(prop)) {
+      el.style.removeProperty?.(prop);
+    }
+  }
+
+  function resolveDeBotNpTrackBoxWidth(np) {
+    switch (np?.trackBoxWidth) {
+      case 'compact': return '168px';
+      case 'normal': return '220px';
+      case 'wide': return '280px';
+      case 'custom': return clampNpTrackBoxPx(np.trackBoxPx) + 'px';
+      default: return '';
+    }
+  }
+
+  let lastAppliedDbNpCtx = { np: DEFAULT_NP_OPTS, active: true, lang: 'zh' };
+  let lastMatchedDbNpCount = 0;
+  const dbNpDrawerOpenMap = new WeakMap();
+  let cachedNativeSplitPanes = null;
+  let nativePaneDirty = true;
+
+  function invalidateNativeSplitPaneCache() {
+    cachedNativeSplitPanes = null;
+    nativePaneDirty = true;
+  }
+
+  function applyDeBotNativePaneStyles(npOpt, activeOpt, langOpt) {
+    const docRoot = typeof document !== 'undefined' ? document.documentElement : null;
+    if (!docRoot) return lastAppliedDbNpCtx;
+    const np = resolveCleanDeBotNativePane(npOpt);
+    const active = activeOpt === undefined ? (np.enabled !== false) : Boolean(activeOpt && np.enabled !== false);
+    const lang = langOpt === 'en' ? 'en' : 'zh';
+    lastAppliedDbNpCtx = { np, active, lang };
+
+    setNpAttrDiff(docRoot, 'data-xxyy-debot-native-pane', active ? 'on' : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-dividers', active ? (np.dividers ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-pct-top', active ? (np.favPctTop ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-pct-bold', active ? (np.favPctBold ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-mc-price-swap', active ? (np.favMcPriceSwap ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-green-bold', active ? (np.greenBold ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-remark-bold', active ? (np.remarkBold ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-show-24h', active ? (np.show24h ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-nav-drawer', active ? (np.navDrawer ? 'on' : 'off') : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-track-w', active ? np.trackBoxWidth : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-hide-pct24h', active && np.trackFields?.pct24h === false ? 'on' : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-hide-mc', active && np.trackFields?.mc === false ? 'on' : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-hide-amt', active && np.trackFields?.amount === false ? 'on' : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-hide-time', active && np.trackFields?.time === false ? 'on' : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-hide-wallet', active && np.trackFields?.wallet === false ? 'on' : null);
+    setNpAttrDiff(docRoot, 'data-xxdb-np-hide-quickbuy', active && np.trackFields?.quickBuy === false ? 'on' : null);
+
+    setNpStyleProp(docRoot, '--xxdb-np-bg', active ? np.bg : '');
+    setNpStyleProp(docRoot, '--xxdb-np-card-bg', active ? np.cardBg : '');
+    setNpStyleProp(docRoot, '--xxdb-np-text', active ? np.textColor : '');
+    setNpStyleProp(docRoot, '--xxdb-np-muted', active ? np.mutedColor : '');
+    setNpStyleProp(docRoot, '--xxdb-np-track-text', active ? np.trackTextColor : '');
+    setNpStyleProp(docRoot, '--xxdb-np-remark-color', active ? np.remarkColor : '');
+    setNpStyleProp(docRoot, '--xxdb-np-green', active ? np.greenColor : '');
+    setNpStyleProp(docRoot, '--xxdb-np-red', active ? np.redColor : '');
+    setNpStyleProp(docRoot, '--xxdb-np-divider', active && np.dividers ? 'rgba(255, 255, 255, 0.08)' : '');
+    setNpStyleProp(docRoot, '--xxdb-np-track-box-w', active ? resolveDeBotNpTrackBoxWidth(np) : '');
+    return lastAppliedDbNpCtx;
+  }
+
+  const DB_NP_EXCLUDE_SEL = '[data-xxdb-sb-dock], [data-xxdb-sb], [data-xxdb-dashboard], [data-xxdb-trade-pane], [data-xxdb-footer], header, header.MuiAppBar-root, footer, .favorite-bar-virtual-scroller, [role="dialog"], [aria-modal="true"], [data-xxdb-quicknav], [data-xxdb-quicknav-pop], [data-xxyy-debot-popover-host], [data-xxyy-debot-trigger], [data-xxyy-debot-chart-bar], .MuiDrawer-paper, .MuiDialog-paper, .MuiPopover-paper';
+  const DB_NP_BOUNDARY_SEL = 'iframe, #global-tv-chart-container, [data-xxdb-sb-dock], [data-xxdb-sb], [data-xxdb-dashboard], [data-xxdb-trade-pane], [data-xxdb-footer], header.MuiAppBar-root';
+  const DB_NP_TAB_RE = [
+    ['fav', /^(?:自选|观察|观察代币|watchlist|watch|favorites?)$/i],
+    ['trending', /^(?:热门|趋势|榜单|hot|trending)$/i],
+    ['holdings', /^(?:持仓|持有|holdings?|positions?)$/i],
+    ['track', /^(?:追踪|钱包追踪|track|tracker)$/i],
+    ['ai', /^(?:ai\s*信号|ai\s*signals?|signals?|信号)$/i]
+  ];
+
+  function isDbNpVisible(el) {
+    if (!el || el.nodeType !== 1 || el.hidden) return false;
+    if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return false;
+    if (typeof getComputedStyle === 'function') {
+      try {
+        const cs = getComputedStyle(el);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+      } catch {}
+    }
+    if (typeof el.getClientRects === 'function') {
+      try {
+        if (el.getClientRects().length === 0) return false;
+      } catch {}
+    }
+    return true;
+  }
+
+  function matchDbNpTabKey(el) {
+    if (!el) return '';
+    const id = String(el.getAttribute?.('id') || el.getAttribute?.('aria-controls') || '').toLowerCase();
+    if (/-favorite\b|fav$/i.test(id)) return 'fav';
+    if (/-trending\b|hot$/i.test(id)) return 'trending';
+    if (/-holding\b/i.test(id)) return 'holdings';
+    if (/-track\b/i.test(id)) return 'track';
+    const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!txt || txt.length > 24) return '';
+    for (const [k, re] of DB_NP_TAB_RE) {
+      if (re.test(txt)) return k;
+    }
+    return '';
+  }
+
+  function isDbNpActiveTab(el) {
+    return el?.getAttribute?.('aria-selected') === 'true'
+      || el?.getAttribute?.('data-state') === 'active'
+      || el?.getAttribute?.('data-active') === 'true';
+  }
+
+  function isDbNpListContainer(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.matches?.('[data-testid="virtuoso-scroller"], .dt-market-card-table, [class*="_compact-table_"], table')) return true;
+    return Boolean(el.querySelector?.('[data-testid="virtuoso-scroller"], .dt-market-card-table, [class*="_compact-table_"], [class*="_card_"], [data-token-detail-press="true"], a[href*="/token/"], div[href*="/token/"], [class*="_row-content_"], .MuiTableBody-root'));
+  }
+
+  function looksLikeDbNpLoginWall(el) {
+    const txt = String(el?.textContent || '').trim();
+    if (!txt || txt.length > 200) return false;
+    return /(?:尚未登录|请先登录|sign\s*in|log\s*in)/i.test(txt) && Boolean(el.querySelector?.('button'));
+  }
+
+  function isDbNpToolbarNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hasAttribute?.('data-xxdb-np-tabbar') || el.querySelector?.('[data-xxdb-np-tabbar="true"]')) return false;
+    if (el.matches?.('[data-testid="virtuoso-scroller"], .dt-market-card-table, [class*="_compact-table_"], table')) return false;
+    const styleAttr = String(el.getAttribute?.('style') || '');
+    if (/track-header/i.test(styleAttr) || el.style?.containerName === 'track-header') return true;
+    if (el.querySelector?.('[style*="track-header"]')) {
+      const scroller = el.querySelector?.('[data-testid="virtuoso-scroller"]');
+      if (!scroller || !el.contains(scroller)) return true;
+    }
+    if (el.querySelector?.('a[href*="/token/"], div[href*="/token/"], [class*="_card_"], [data-token-detail-press="true"], [data-testid="virtuoso-item-list"], .dt-protable-row')) return false;
+    if (el.querySelector?.('button[aria-label="筛选"], button[aria-label="自定义"], button[aria-label="选择链"], button[aria-label="声音"], button[aria-label="卡片"], button[aria-label="Filter"], button[aria-label="Custom"]')) return true;
+    const periodBtns = [...(el.querySelectorAll?.('button, [role="tab"]') || [])];
+    const hasPeriod = periodBtns.some(b => /^(?:1m|5m|1h|6h|24h)$/i.test(String(b.textContent || '').trim()));
+    if (hasPeriod && periodBtns.length >= 2) return true;
+    return false;
+  }
+
+  function collectDbNpToolbars(pane, tabBar) {
+    const out = [];
+    const pushUnique = el => {
+      if (!el || el === pane || el === tabBar || tabBar?.contains?.(el) || el.contains?.(tabBar)) return;
+      if (out.some(x => x === el || x.contains(el) || el.contains(x))) return;
+      out.push(el);
+    };
+    const trackHdr = pane.querySelector?.('[style*="track-header"]') || null;
+    if (trackHdr && !trackHdr.querySelector?.('[data-testid="virtuoso-scroller"], a[href*="/token/"], [class*="_card_"]')) {
+      pushUnique(trackHdr);
+    }
+    const contentSibling = tabBar
+      ? ([...(pane.children || [])].find(ch => ch !== tabBar && !ch.contains?.(tabBar)) || pane)
+      : pane;
+    const stack = contentSibling ? [contentSibling] : [];
+    let steps = 0;
+    while (stack.length && steps++ < 12) {
+      const cur = stack.shift();
+      const kids = [...(cur?.children || [])].filter(c => c && c.nodeType === 1);
+      if (kids.length >= 2) {
+        const listIdx = kids.findIndex(k => isDbNpListContainer(k) || looksLikeDbNpLoginWall(k) || Boolean(k.querySelector?.('[data-testid="virtuoso-scroller"], .dt-market-card-table, [class*="_compact-table_"]')));
+        if (listIdx > 0) {
+          for (let i = 0; i < listIdx; i++) {
+            if (isDbNpToolbarNode(kids[i])) pushUnique(kids[i]);
+          }
+          break;
+        }
+        for (const k of kids) {
+          if (isDbNpToolbarNode(k)) pushUnique(k);
+        }
+        if (out.length) break;
+      }
+      if (kids.length === 1 && !isDbNpToolbarNode(kids[0])) {
+        stack.push(kids[0]);
+      }
+    }
+    return out;
+  }
+
+  function findDeBotNativeSplitPanes(docOverride, opts = null) {
+    const doc = docOverride || (typeof document !== 'undefined' ? document : null);
+    const rootEl = doc?.documentElement || null;
+    const bodyEl = doc?.body || null;
+    const host = bodyEl || rootEl;
+    if (!host?.querySelectorAll) return [];
+    const curPath = String(doc?.location?.pathname ?? (typeof location !== 'undefined' ? location.pathname : '') ?? '');
+    if (
+      opts?.useCache
+      && cachedNativeSplitPanes
+      && cachedNativeSplitPanes.doc === doc
+      && cachedNativeSplitPanes.pathname === curPath
+      && cachedNativeSplitPanes.items.length > 0
+      && cachedNativeSplitPanes.items.every(item => (
+        isElConnected(item.pane)
+        && !item.pane.hidden
+        && (!item.tabBar || isElConnected(item.tabBar))
+      ))
+    ) {
+      for (const item of cachedNativeSplitPanes.items) {
+        if (Array.isArray(item.tabs) && item.tabs.length) {
+          const detectedTab = item.tabs.find(tab => isDbNpActiveTab(tab.el))?.key;
+          if (detectedTab) item.activeTab = detectedTab;
+        }
+      }
+      return cachedNativeSplitPanes.items;
+    }
+    const vw = (typeof window !== 'undefined' && Number(window.innerWidth) > 0) ? Number(window.innerWidth) : 1440;
+
+    const results = [];
+    const seenPanes = new Set();
+
+    // Strategy A: Tablist with >=2 native split-pane tabs (自选/热门/持仓/追踪)
+    const tabLists = [...(host.querySelectorAll('[role="tablist"]') || [])];
+    const groups = [];
+    for (const tl of tabLists) {
+      if (!tl || tl.closest?.(DB_NP_EXCLUDE_SEL) || !isDbNpVisible(tl)) continue;
+      const tabEls = [...(tl.querySelectorAll?.('[role="tab"], button') || [])];
+      const matched = [];
+      const keys = new Set();
+      for (const tab of tabEls) {
+        const k = matchDbNpTabKey(tab);
+        if (k) {
+          matched.push({ el: tab, key: k });
+          keys.add(k);
+        }
+      }
+      if (keys.size >= 2) {
+        groups.push({ tl, matched });
+      }
+    }
+
+    for (const { tl, matched } of groups) {
+      // Skip small period sub-tablists (1m/5m/1h/24h matched none anyway, extra safety if nested)
+      let tabBar = tl;
+      let cur = tl.parentElement;
+      let pane = null;
+      let depth = 0;
+      while (cur && depth < 6 && cur !== bodyEl && cur !== rootEl) {
+        if (cur.closest?.(DB_NP_EXCLUDE_SEL)) break;
+        if (cur.querySelector?.(DB_NP_BOUNDARY_SEL)) break;
+        const multiTabGroups = groups.filter(g => cur.contains?.(g.tl)).length;
+        if (multiTabGroups > 1) break;
+        const siblings = [...(cur.children || [])].filter(c => c && c.nodeType === 1);
+        const listSib = siblings.find(c => c !== tabBar && !c.contains?.(tabBar) && (isDbNpListContainer(c) || looksLikeDbNpLoginWall(c) || isDbNpToolbarNode(c)));
+        if (listSib) {
+          const rect = cur.getBoundingClientRect?.();
+          if (!rect || !rect.width || rect.width < vw * 0.72) {
+            pane = cur;
+            break;
+          }
+        }
+        tabBar = cur;
+        cur = cur.parentElement;
+        depth++;
+      }
+      if (!pane || seenPanes.has(pane) || !isDbNpVisible(pane)) continue;
+      if ([...seenPanes].some(p => p.contains?.(pane) || pane.contains?.(p))) continue;
+      seenPanes.add(pane);
+
+      let activeTab = matched.find(t => isDbNpActiveTab(t.el))?.key || '';
+      if (!activeTab) {
+        if (pane.querySelector?.('[data-testid="virtuoso-scroller"], [class*="_card_"], [data-token-detail-press="true"], [style*="track-header"]')) activeTab = 'track';
+        else if (pane.querySelector?.('.dt-market-card-table')) activeTab = 'trending';
+        else if (pane.querySelector?.('[class*="_compact-table_"]')) activeTab = 'fav';
+      }
+      const toolbars = collectDbNpToolbars(pane, tabBar);
+      results.push({ pane, tabBar, toolbars, activeTab, tabs: matched });
+    }
+
+    // Strategy B: Detached / popout native Track, Trending, or Watchlist pane without multi-tab header
+    for (const marker of host.querySelectorAll?.('[style*="track-header"], .dt-market-card-table, [class*="_compact-table_"]') || []) {
+      if (!marker || marker.closest?.(DB_NP_EXCLUDE_SEL) || !isDbNpVisible(marker)) continue;
+      if ([...seenPanes].some(p => p.contains?.(marker))) continue;
+      let cur = marker.parentElement;
+      let pane = marker;
+      let depth = 0;
+      while (cur && depth < 4 && cur !== bodyEl && cur !== rootEl) {
+        if (cur.closest?.(DB_NP_EXCLUDE_SEL) || cur.querySelector?.(DB_NP_BOUNDARY_SEL)) break;
+        if ([...seenPanes].some(p => p.contains?.(cur) || cur.contains?.(p))) break;
+        const rect = cur.getBoundingClientRect?.();
+        if (rect && rect.width && rect.width >= vw * 0.72) break;
+        pane = cur;
+        if (cur.querySelector?.('[data-testid="virtuoso-scroller"], .dt-market-card-table, [class*="_compact-table_"]') && cur.querySelector?.('[style*="track-header"], button[aria-label="筛选"]')) {
+          break;
+        }
+        cur = cur.parentElement;
+        depth++;
+      }
+      if (!pane || seenPanes.has(pane) || pane.querySelector?.(DB_NP_BOUNDARY_SEL) || !isDbNpVisible(pane)) continue;
+      const rect = pane.getBoundingClientRect?.();
+      if (rect && rect.width && rect.width >= vw * 0.72) continue;
+      seenPanes.add(pane);
+      let activeTab = 'trending';
+      if (pane.querySelector?.('[data-testid="virtuoso-scroller"], [class*="_card_"], [data-token-detail-press="true"], [style*="track-header"]')) activeTab = 'track';
+      else if (pane.querySelector?.('[class*="_compact-table_"]')) activeTab = 'fav';
+      const toolbars = collectDbNpToolbars(pane, null);
+      results.push({ pane, tabBar: null, toolbars, activeTab, tabs: [] });
+    }
+
+    if (results.length > 0) {
+      cachedNativeSplitPanes = { doc, pathname: curPath, items: results, ts: Date.now() };
+      nativePaneDirty = false;
+    } else {
+      cachedNativeSplitPanes = null;
+    }
+    return results;
+  }
+
+  function hasDbNpActiveFilterIndicator(toolbars) {
+    for (const tb of toolbars || []) {
+      for (const inp of tb.querySelectorAll?.('input') || []) {
+        if (String(inp.value || '').trim()) return true;
+      }
+      const filterBtn = tb.querySelector?.('button[aria-label="筛选"], button[aria-label="Filter"]');
+      if (filterBtn) {
+        for (const ch of filterBtn.querySelectorAll?.('div, span, i') || []) {
+          if (ch.tagName !== 'SVG') return true;
+        }
+      }
+      for (const el of tb.querySelectorAll?.('button, [role="button"], div, span') || []) {
+        const aria = String(el.getAttribute?.('aria-label') || '');
+        if (/^(?:卡片|列表|card|list)$/i.test(aria)) continue;
+        if (el.getAttribute?.('aria-pressed') === 'true' || el.getAttribute?.('data-active') === 'true') return true;
+        const st = String(el.getAttribute?.('style') || '');
+        const cls = typeof el.className === 'string' ? el.className : '';
+        if (/--yellow|#f9df43|#f59e0b|\b(?:bg-yellow|bg-amber|text-yellow)\b/i.test(st + ' ' + cls)) return true;
+      }
+    }
+    return false;
+  }
+
+  function syncDeBotNativePaneDrawer(pane, tabBar, toolbars, np, active, lang) {
+    const doc = pane?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    const existingToggle = (tabBar?.querySelector?.('[data-xxdb-np-drawer-toggle="true"]'))
+      || (pane?.querySelector?.('[data-xxdb-np-drawer-toggle="true"]'))
+      || null;
+    if (!active || np.navDrawer === false || !toolbars || toolbars.length === 0 || !tabBar) {
+      if (existingToggle) existingToggle.remove?.();
+      setNpAttrDiff(pane, 'data-xxdb-np-drawer', null);
+      return;
+    }
+    if (!dbNpDrawerOpenMap.has(pane)) {
+      dbNpDrawerOpenMap.set(pane, false);
+    }
+    const isOpen = Boolean(dbNpDrawerOpenMap.get(pane));
+    setNpAttrDiff(pane, 'data-xxdb-np-drawer', isOpen ? 'open' : 'collapsed');
+
+    let btn = existingToggle;
+    if (!btn && doc?.createElement) {
+      btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-xxdb-np-drawer-toggle', 'true');
+      btn.addEventListener('click', e => {
+        if (e?.isTrusted === false) return;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        const cur = Boolean(dbNpDrawerOpenMap.get(pane));
+        dbNpDrawerOpenMap.set(pane, !cur);
+        syncDeBotNativePaneDrawer(pane, tabBar, toolbars, lastAppliedDbNpCtx.np, lastAppliedDbNpCtx.active, lastAppliedDbNpCtx.lang);
+      });
+    }
+    if (!btn) return;
+
+    const plusBtn = tabBar.querySelector?.('button[aria-label="新增"], button[aria-label="Add"]') || null;
+    const plusWrap = plusBtn && plusBtn.parentElement && plusBtn.parentElement !== tabBar && tabBar.contains(plusBtn.parentElement)
+      ? plusBtn.parentElement
+      : plusBtn;
+    if (btn.parentElement !== tabBar) {
+      if (plusWrap && plusWrap.parentElement === tabBar) {
+        tabBar.insertBefore(btn, plusWrap);
+      } else {
+        tabBar.append?.(btn);
+      }
+    }
+    const zh = lang !== 'en';
+    const label = zh ? (isOpen ? '筛选 ▴' : '筛选 ▾') : (isOpen ? 'Filters ▴' : 'Filters ▾');
+    if (btn.textContent !== label) btn.textContent = label;
+    setNpAttrDiff(btn, 'aria-expanded', String(isOpen));
+    setNpAttrDiff(btn, 'data-active-filters', hasDbNpActiveFilterIndicator(toolbars) ? 'true' : null);
+  }
+
+  function findDeBotNpRows(pane, tabBar, toolbars) {
+    const excludeSet = new Set([tabBar, ...(toolbars || [])].filter(Boolean));
+    const inHeader = el => {
+      if (!el) return false;
+      for (const h of excludeSet) {
+        if (el === h || h.contains?.(el) || el.contains?.(h)) return true;
+      }
+      return Boolean(el.closest?.('[data-xxdb-np-tabbar="true"], [data-xxdb-np-toolbar="true"], thead'));
+    };
+    const rows = [];
+    const seen = new Set();
+    const addRow = el => {
+      if (!el || seen.has(el) || inHeader(el)) return;
+      if (el.querySelector?.('[role="tablist"]')) return;
+      const txt = String(el.textContent || '').trim();
+      if (!txt) return;
+      seen.add(el);
+      rows.push(el);
+    };
+    for (const card of pane.querySelectorAll?.('[data-token-detail-press="true"], [class*="_card_"]') || []) {
+      addRow(card);
+    }
+    for (const tr of pane.querySelectorAll?.('tr.dt-protable-row, .MuiTableBody-root > tr.MuiTableRow-root, [class*="_compact-table_"] .MuiTableBody-root > tr') || []) {
+      addRow(tr);
+    }
+    if (rows.length === 0) {
+      for (const rowEl of pane.querySelectorAll?.('[class*="_row-content_"], div[href*="/token/"]') || []) {
+        if (!rows.some(r => r.contains?.(rowEl) || rowEl.contains?.(r))) addRow(rowEl);
+      }
+    }
+    const vList = pane.querySelector?.('[data-testid="virtuoso-item-list"]');
+    if (vList && rows.length === 0) {
+      for (const item of vList.children || []) {
+        if (item.nodeType === 1) addRow(item);
+      }
+    }
+    return rows;
+  }
+
+  function parseDbCssRgb(str) {
+    if (typeof str !== 'string' || !str) return null;
+    const rgb = str.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i);
+    if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    const hexM = str.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (!hexM) return null;
+    const h = hexM[1];
+    return h.length === 3
+      ? [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)]
+      : [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+
+  function isDbYellowishColor(colorStr) {
+    if (!colorStr) return false;
+    if (/var\(--(?:text-brand|yellow|brand|amber|warning)\)/i.test(colorStr)) return true;
+    const c = parseDbCssRgb(colorStr);
+    if (!c) return false;
+    return c[0] >= 180 && c[1] >= 130 && c[2] <= 125;
+  }
+
+  function classifyDeBotNpGreenRed(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const cls = typeof el.className === 'string' ? el.className : (el.getAttribute?.('class') || '');
+    const st = String(el.getAttribute?.('style') || '');
+    const inlineColor = String(el.style?.color || '');
+    if (/--success-10|--dt-buy-base-ink|\btext-success\b|\bbuy\b/i.test(inlineColor + ' ' + st + ' ' + cls)) return 'green';
+    if (/--error-10|--dt-sell-base-ink|\btext-error\b|\bsell\b/i.test(inlineColor + ' ' + st + ' ' + cls)) return 'red';
+    const rgb = parseDbCssRgb(inlineColor);
+    if (rgb) {
+      if (rgb[1] > rgb[0] + 20 && rgb[1] > rgb[2] + 10) return 'green';
+      if (rgb[0] > rgb[1] + 20 && rgb[0] > rgb[2] + 10) return 'red';
+    }
+    if ((el.children?.length || 0) === 0) {
+      const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt && txt.length <= 32) {
+        if (/^(?:\+[\d.,]+%|买入|加仓|建仓|buy(?:\s*more)?|bought)$/i.test(txt)) return 'green';
+        if (/^(?:-[\d.,]+%|卖出|减仓|清仓|sell(?:\s*all)?|sold)$/i.test(txt)) return 'red';
+      }
+    }
+    return '';
+  }
+
+  function extractDbNpRowToken(row) {
+    const candidates = [row, ...(row.querySelectorAll?.('a[href*="/token/"], [href*="/token/"]') || [])];
+    for (const el of candidates) {
+      const href = el?.getAttribute?.('href') || '';
+      const m = href.match(/\/token\/([a-z0-9_-]{2,20})\/([^/?#]+)/i) || href.match(/^\/([a-z0-9_-]{2,20})\/token\/([^/?#]+)/i);
+      if (m) {
+        try {
+          const chain = normNpChain(decodeURIComponent(m[1]));
+          const addr = decodeURIComponent(m[2]).trim().replace(/^\d+_/, '');
+          if (chain && addr) return { chain, addr };
+        } catch {}
+      }
+    }
+    const img = row.querySelector?.('img[src*="/token/"], img[src*="solana"], img[src*="bsc"], img[src*="base"], img[src*="eth"]') || null;
+    const src = img?.getAttribute?.('src') || '';
+    const im = src.match(/\/(?:solana|bsc|base|eth|arbitrum|hyperevm|xlayer)\/([A-Za-z0-9]{20,64})/i);
+    if (im) {
+      const chMatch = src.match(/\/(solana|bsc|base|eth|arbitrum|hyperevm|xlayer)\//i);
+      if (chMatch) return { chain: normNpChain(chMatch[1]), addr: im[1] };
+    }
+    const ch = normNpChain(row?.getAttribute?.('data-chain') || row?.dataset?.chain || '');
+    const addr = String(row?.getAttribute?.('data-token') || row?.getAttribute?.('data-address') || row?.dataset?.token || row?.dataset?.address || '').trim().replace(/^\d+_/, '');
+    return addr && ch ? { chain: ch, addr } : null;
+  }
+
+  const debotTokenQuoteMap = new Map();
+
+  function expandDbNpSubscript(raw) {
+    return String(raw || '').replace(/0\.0([\u2080-\u2089]+)(\d+)/g, (_, sub, tail) => {
+      const n = Number(sub.replace(/[\u2080-\u2089]/g, ch => String(ch.charCodeAt(0) - 0x2080)));
+      return Number.isFinite(n) && n >= 0 && n <= 30 ? ('0.' + '0'.repeat(n) + tail) : ('0.0' + sub + tail);
+    });
+  }
+
+  function parseDbNpPositiveNum(raw) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+    if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : null;
+    const s = expandDbNpSubscript(String(raw)).replace(/^\$/, '').replace(/,/g, '').trim();
+    if (!s || /^(?:--|—|-|null|undefined|nan|infinity)$/i.test(s)) return null;
+    const m = s.match(/^([\d.]+)\s*([KMBT])$/i);
+    if (m) {
+      const base = Number(m[1]);
+      if (!Number.isFinite(base) || base <= 0) return null;
+      const mult = { K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[m[2].toUpperCase()] || 1;
+      return base * mult;
+    }
+    const n = Number(s);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  function toDbNpPlainDecimal(n) {
+    const s = String(n);
+    if (!/[eE]/.test(s)) return s;
+    const m = s.match(/^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/);
+    if (!m) return n.toFixed(18);
+    const intPart = m[1];
+    const fracPart = m[2] || '';
+    const exp = Number(m[3]);
+    const digits = intPart + fracPart;
+    if (exp < 0) {
+      const zeros = -exp - intPart.length;
+      if (zeros >= 0) return '0.' + '0'.repeat(zeros) + digits;
+      const pos = intPart.length + exp;
+      return digits.slice(0, pos) + '.' + digits.slice(pos);
+    }
+    const pad = exp - fracPart.length;
+    if (pad >= 0) return digits + '0'.repeat(pad);
+    const pos = intPart.length + exp;
+    return digits.slice(0, pos) + '.' + digits.slice(pos);
+  }
+
+  function formatDbNpCompactPriceUsd(val) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) return '';
+      if (/^\$0\.0[\u2080-\u2089]+\d+$/.test(trimmed) || /^\$[\d.,]+\s*[KMBT]$/i.test(trimmed)) return trimmed;
+    }
+    const n = parseDbNpPositiveNum(val);
+    if (n === null) return '';
+    const trim = s => s.replace(/(\.\d*[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    if (n >= 1e3) return formatDbNpCompactUsd(n);
+    if (n >= 1) return '$' + n.toFixed(2).replace(/\.00$/, '');
+    if (n >= 0.01) return '$' + trim(n.toFixed(4));
+    const sigNum = Number(n.toPrecision(3));
+    const dec = trim(toDbNpPlainDecimal(sigNum));
+    const m = dec.match(/^0\.(0*)([1-9]\d*)$/);
+    if (!m) return '$' + dec;
+    const zeros = m[1].length;
+    const sigDigits = m[2].replace(/0+$/, '') || m[2];
+    if (zeros >= 3) {
+      const sub = String(zeros).replace(/\d/g, d => String.fromCharCode(0x2080 + Number(d)));
+      return '$0.0' + sub + sigDigits;
+    }
+    return '$' + dec;
+  }
+
+  function formatDbNpCompactUsd(val) {
+    const n = parseDbNpPositiveNum(val);
+    if (n === null) return '';
+    const trim = s => s.replace(/(\.\d*[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    if (n >= 1e12) return '$' + trim((n / 1e12).toFixed(n / 1e12 >= 100 ? 0 : 2)) + 'T';
+    if (n >= 1e9) return '$' + trim((n / 1e9).toFixed(n / 1e9 >= 100 ? 0 : 2)) + 'B';
+    if (n >= 1e6) return '$' + trim((n / 1e6).toFixed(n / 1e6 >= 100 ? 0 : 2)) + 'M';
+    if (n >= 1e3) return '$' + trim((n / 1e3).toFixed(n / 1e3 >= 100 ? 0 : 1)) + 'K';
+    if (n >= 1) return '$' + trim(n.toFixed(2));
+    return formatDbNpCompactPriceUsd(n);
+  }
+
+  function normalizeDbNpQuoteRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const priceNum = parseDbNpPositiveNum(raw.priceNum ?? raw.price ?? raw.priceText) || 0;
+    const rawPriceStr = typeof raw.priceText === 'string' && raw.priceText.trim()
+      ? raw.priceText.trim()
+      : (typeof raw.price === 'string' && /^\$/.test(raw.price.trim()) ? raw.price.trim() : '');
+    const price = priceNum > 0 ? formatDbNpCompactPriceUsd(priceNum) : (rawPriceStr ? formatDbNpCompactPriceUsd(rawPriceStr) : '');
+    const mcNum = parseDbNpPositiveNum(raw.mcNum ?? raw.mc ?? raw.mkt_cap ?? raw.market_cap) || 0;
+    const rawMcStr = typeof raw.mc === 'string' && /^\$/.test(raw.mc.trim()) ? raw.mc.trim() : '';
+    const mc = mcNum > 0 ? formatDbNpCompactUsd(mcNum) : (rawMcStr ? formatDbNpCompactUsd(rawMcStr) : '');
+    if (!(priceNum > 0 || mcNum > 0 || price || mc)) return null;
+    return { price, priceNum, mc, mcNum };
+  }
+
+  function readDeBotNpTokenQuote(chain, addr) {
+    const uihFn = globalThis.xxDebotUiHelpers?.readDeBotNpTokenQuote;
+    if (typeof uihFn === 'function' && uihFn !== readDeBotNpTokenQuote) {
+      const uihHit = normalizeDbNpQuoteRecord(uihFn(chain, addr));
+      if (uihHit) return uihHit;
+    }
+    const normCh = normNpChain(chain);
+    const cleanAddr = String(addr || '').trim().replace(/^\d+_/, '');
+    if (!normCh || !cleanAddr) return null;
+    const key = normCh + ':' + (/^0x/i.test(cleanAddr) ? cleanAddr.toLowerCase() : cleanAddr);
+    const now = Date.now();
+    const memHit = debotTokenQuoteMap.get(key);
+    if (memHit && (!memHit.ts || now - (Number(memHit.ts) || 0) < NP_METRICS_TTL_MS)) {
+      const normMem = normalizeDbNpQuoteRecord(memHit);
+      if (normMem) return normMem;
+    }
+    for (const st of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null
+    ]) {
+      if (!st || typeof st.getItem !== 'function') continue;
+      try {
+        const raw = st.getItem(NP_METRICS_CACHE_KEY);
+        if (!raw) continue;
+        const hit = JSON.parse(raw)?.[key];
+        if (!hit || typeof hit !== 'object') continue;
+        if (hit.ts && now - (Number(hit.ts) || 0) >= NP_METRICS_TTL_MS) continue;
+        const normLs = normalizeDbNpQuoteRecord(hit);
+        if (normLs) return normLs;
+      } catch {}
+    }
+    const sbh = globalThis.xxDebotSidebarHelpers;
+    const sbRaw = sbh?.getTokenQuote?.(chain, addr) || sbh?.getCachedTokenMetrics?.(chain, addr) || sbh?.getTokenMetrics?.(chain, addr);
+    return normalizeDbNpQuoteRecord(sbRaw);
+  }
+
+  function readDeBotNpCached24h(chain, addr) {
+    const uih = globalThis.xxDebotUiHelpers?.readDeBotToken24hPct?.(chain, addr);
+    if (uih && typeof uih.pct === 'string' && uih.pct && Number.isFinite(uih.pctNum)) {
+      return {
+        pct: uih.pct,
+        pctNum: uih.pctNum,
+        dir: uih.pctNum > 0 ? 'up' : (uih.pctNum < 0 ? 'down' : 'flat'),
+        down: Boolean(uih.down)
+      };
+    }
+    const helperHit = globalThis.xxDebotSidebarHelpers?.getToken24hPct?.(chain, addr);
+    if (helperHit && typeof helperHit.pct === 'string' && helperHit.pct && Number.isFinite(helperHit.pctNum)) {
+      return {
+        pct: helperHit.pct,
+        pctNum: helperHit.pctNum,
+        dir: helperHit.pctNum > 0 ? 'up' : (helperHit.pctNum < 0 ? 'down' : 'flat'),
+        down: Boolean(helperHit.down)
+      };
+    }
+    const normCh = normNpChain(chain);
+    const cleanAddr = String(addr || '').trim().replace(/^\d+_/, '');
+    if (!normCh || !cleanAddr) return null;
+    const key = normCh + ':' + (/^0x/i.test(cleanAddr) ? cleanAddr.toLowerCase() : cleanAddr);
+    const now = Date.now();
+    for (const st of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null
+    ]) {
+      if (!st || typeof st.getItem !== 'function') continue;
+      try {
+        const raw = st.getItem(NP_METRICS_CACHE_KEY);
+        if (!raw) continue;
+        const hit = JSON.parse(raw)?.[key];
+        if (!hit || typeof hit !== 'object') continue;
+        if (hit.ts && now - (Number(hit.ts) || 0) >= NP_METRICS_TTL_MS) continue;
+        const num = Number.isFinite(hit.pct24hNum) ? hit.pct24hNum : Number(String(hit.pct24h || '').replace(/%/g, ''));
+        if (!Number.isFinite(num)) continue;
+        const pct = (typeof hit.pct24h === 'string' && hit.pct24h.trim())
+          ? hit.pct24h.trim()
+          : ((num > 0 ? '+' : '') + num.toFixed(2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1') + '%');
+        return { pct, pctNum: num, dir: num > 0 ? 'up' : (num < 0 ? 'down' : 'flat'), down: num < 0 };
+      } catch {}
+    }
+    return null;
+  }
+
+  function findDeBotTrackBox(row) {
+    const sym = row.querySelector?.('[class*="_symbol_"]') || null;
+    if (sym) {
+      const grow = sym.closest?.('[class*="_grow_"]') || sym.parentElement;
+      if (grow && grow !== row) return grow;
+    }
+    const detailLink = row.querySelector?.('[class*="_detail-link_"], a[href*="/token/"]') || null;
+    if (detailLink && detailLink !== row) {
+      const grow = detailLink.closest?.('[class*="_grow_"]');
+      if (grow && grow !== row) return grow;
+      return detailLink;
+    }
+    const betweens = [...(row.querySelectorAll?.('[class*="_between_"]') || [])];
+    if (betweens.length >= 2) {
+      const g2 = betweens[1].querySelector?.('[class*="_grow_"]');
+      if (g2) return g2;
+    }
+    return null;
+  }
+
+  function tagDeBotTrackRowDetails(row, trackBox, tagged) {
+    // 1. Wallet remark & wallet container
+    const walletWrap = row.querySelector?.('[class*="_wallet_"]') || null;
+    if (walletWrap && (!trackBox || !trackBox.contains?.(walletWrap))) {
+      tagged.fields.set(walletWrap, 'wallet');
+    }
+    const remarkNodes = [
+      ...(row.querySelectorAll?.('[class*="_wallet-name_"], [class*="_wallet-address_"], [data-testid*="remark"], [data-testid*="alias"], .remark, .alias') || [])
+    ].filter(el => !trackBox || trackBox === row || !trackBox.contains?.(el));
+    if (remarkNodes.length === 0) {
+      const searchScope = walletWrap || row;
+      for (const el of searchScope.querySelectorAll?.('a[href*="/address/"], a[href*="/wallet/"], span, div, a, p') || []) {
+        if (el.hasAttribute?.('data-xxdb-np-24h') || (trackBox && trackBox !== row && trackBox.contains?.(el))) continue;
+        if ((el.children?.length || 0) > 0 && ![...(el.children || [])].every(ch => ch.tagName === 'SVG')) continue;
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 42) continue;
+        if (/^(?:买入|卖出|加仓|减仓|建仓|清仓|平仓|buy|sell|mc|市值)$/i.test(txt)) continue;
+        const inlineC = String(el.style?.color || el.getAttribute?.('style') || '');
+        let csColor = '';
+        if (typeof getComputedStyle === 'function') {
+          try { csColor = getComputedStyle(el)?.color || ''; } catch {}
+        }
+        if (walletWrap || el.matches?.('a[href*="/address/"], a[href*="/wallet/"]') || isDbYellowishColor(inlineC) || isDbYellowishColor(csColor)) {
+          remarkNodes.push(el);
+          if (!walletWrap) break;
+        }
+      }
+    }
+    for (const r of remarkNodes) tagged.remarks.add(r);
+
+    // 2. Market cap, amount, quickBuy, time
+    for (const mcNode of row.querySelectorAll?.('[class*="_market-cap_"]') || []) {
+      tagged.fields.set(mcNode, 'mc');
+    }
+    for (const amtNode of row.querySelectorAll?.('[class*="_amount_"], [class*="_table-amount_"], [class*="_native-amount_"]') || []) {
+      if (!tagged.fields.has(amtNode)) tagged.fields.set(amtNode, 'amount');
+    }
+    for (const qbNode of row.querySelectorAll?.('[class*="_fastbuy_"], .favorite-fastbuy-button-box') || []) {
+      tagged.fields.set(qbNode, 'quickBuy');
+    }
+    for (const el of row.querySelectorAll?.('button, time, span, div, a') || []) {
+      if (el === row || el === trackBox || el.hasAttribute?.('data-xxdb-np-24h') || tagged.remarks.has(el) || tagged.fields.has(el)) continue;
+      if (el.closest?.('.favorite-fastbuy-button-box, [class*="_fastbuy_"]')) continue;
+      const aria = String(el.getAttribute?.('aria-label') || '') + ' ' + String(el.getAttribute?.('title') || '');
+      const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (el.tagName === 'BUTTON' && /快买|quick\s*buy|⚡/i.test(txt + ' ' + aria)) {
+        tagged.fields.set(el, 'quickBuy');
+        continue;
+      }
+      if ((el.children?.length || 0) > 0 && el.tagName !== 'TIME') continue;
+      if (!txt || txt.length > 40) continue;
+      if (el.tagName === 'TIME' || (/^(?:\d+\s*(?:s|sec|m|min|h|hr|d|w|秒|分|小时|天)(?:前|ago)?|just\s*now|刚刚)$/i.test(txt) && (!trackBox || !trackBox.contains?.(el) || el.closest?.('[class*="_fixed_"]')))) {
+        tagged.fields.set(el, 'time');
+      } else if (!tagged.fields.has(el) && /^(?:MC\s*:?\s*)?\$[\d.,₀₁₂₃₄₅₆₇₈₉]+\s*[KMBT]?$/i.test(txt)) {
+        if (![...tagged.fields.keys()].some(k => tagged.fields.get(k) === 'mc' && k.contains?.(el))) {
+          tagged.fields.set(el, 'mc');
+        }
+      } else if (!tagged.fields.has(el) && /^[+-]?\s*\$?[\d.,₀₁₂₃₄₅₆₇₈₉]+\s*(?:SOL|ETH|BNB|USDC|USDT|OKB|HYPE)$/i.test(txt)) {
+        if (![...tagged.fields.keys()].some(k => tagged.fields.get(k) === 'amount' && k.contains?.(el))) {
+          tagged.fields.set(el, 'amount');
+        }
+      }
+    }
+  }
+
+  function findDbLca(a, b, boundary) {
+    if (!a || !b || !boundary) return null;
+    const ancA = [];
+    let cur = a;
+    while (cur && cur !== boundary.parentElement) {
+      ancA.push(cur);
+      if (cur === boundary) break;
+      cur = cur.parentElement;
+    }
+    cur = b;
+    while (cur && cur !== boundary.parentElement) {
+      if (ancA.includes(cur)) return cur;
+      if (cur === boundary) break;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  function hasDbNpAncestor(el, boundary, reClass, reTag, attrCheck) {
+    let cur = el;
+    while (cur && cur !== boundary) {
+      const cls = typeof cur.className === 'string' ? cur.className : '';
+      if (reClass && reClass.test(cls)) return true;
+      if (reTag && reTag.test(String(cur.tagName || ''))) return true;
+      if (attrCheck && attrCheck(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function tagDeBotMetricRowDetails(row, tagged) {
+    const colCand = row.querySelector?.('[class*="_valueCell_"], [class*="_price_"]') || null;
+    const scope = colCand || row;
+    const pctCands = [];
+    const mcCands = [];
+    for (const el of scope.querySelectorAll?.('span, div, p, b, strong') || []) {
+      if ((el.children?.length || 0) > 0) continue;
+      if (
+        el.hasAttribute?.('data-xxdb-np-24h')
+        || el.hasAttribute?.('data-xxdb-np-price')
+        || el.hasAttribute?.('data-xxdb-np-mc-sub')
+        || hasDbNpAncestor(el, scope, /(?:favorite-fastbuy-button-box|_fastbuy_)/)
+      ) continue;
+      if (!colCand && hasDbNpAncestor(el, row, /(?:_tokenVolume_|_volume_|_volume-row_|_left-cell_|_token-text_)/, null, c => c.tagName === 'TD' && c.getAttribute?.('data-column') === 'tokenAddress')) continue;
+      const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 32) continue;
+      if (/^[+-]?\s*\d+(?:\.\d+)?%$/.test(txt)) pctCands.push(el);
+      else if (/^(?:(?:MC|Mkt\s*Cap|市值|Price|价格)\s*:?\s*)?\$[\d.,₀₁₂₃₄₅₆₇₈₉]+\s*[KMBT]?$/i.test(txt)) mcCands.push(el);
+    }
+    const pctEl = pctCands[0] || null;
+    const mcEl = mcCands[0] || null;
+    let metricCol = colCand;
+    if (!metricCol && pctEl && mcEl) {
+      const lca = findDbLca(pctEl, mcEl, row);
+      if (lca && lca !== row && !lca.querySelector?.('img, [class*="_symbol_"], [class*="_tokenTitle_"]')) {
+        metricCol = lca;
+      }
+    }
+    if (!metricCol && mcEl) {
+      const td = mcEl.closest?.('td:not([data-column="tokenAddress"])');
+      if (td && td !== row && !td.querySelector?.('img, [class*="_symbol_"], [class*="_tokenTitle_"]')) {
+        metricCol = td;
+      }
+    }
+    if (metricCol) tagged.metricCols.add(metricCol);
+    if (pctEl) tagged.pcts.add(pctEl);
+    if (mcEl) tagged.mcs.add(mcEl);
+    return { metricCol, pctEl, mcEl };
+  }
+
+  function syncDeBotNp24hBadgeForRow(row, targetHost, metric, showBadge) {
+    const existing = row.querySelector?.('[data-xxdb-np-24h="true"]') || null;
+    if (!showBadge || !metric) {
+      if (existing) existing.remove?.();
+      return;
+    }
+    const doc = row.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    const host = targetHost || row;
+    let badge = existing;
+    if (!badge && doc?.createElement) {
+      badge = doc.createElement('span');
+      badge.setAttribute('data-xxdb-np-24h', 'true');
+      badge.className = 'xxdb-np-24h';
+    }
+    if (!badge) return;
+    setNpAttrDiff(badge, 'data-dir', metric.dir);
+    setNpAttrDiff(badge, 'data-down', String(metric.down));
+    if (badge.textContent !== metric.pct) badge.textContent = metric.pct;
+    if (badge.parentElement !== host) {
+      const qb = host.querySelector?.('[data-xxdb-np-field="quickBuy"], [class*="_fastbuy_"], .favorite-fastbuy-button-box');
+      if (qb && qb.parentElement === host) host.insertBefore(badge, qb);
+      else host.append?.(badge);
+    }
+  }
+
+  function syncDeBotSetManagedAttr(doc, attrName, targetSet, attrVal = 'true') {
+    for (const el of doc.querySelectorAll?.('[' + attrName + ']') || []) {
+      if (!targetSet.has(el)) el.removeAttribute(attrName);
+    }
+    for (const el of targetSet) {
+      setNpAttrDiff(el, attrName, attrVal);
+    }
+  }
+
+  function findDbNpRowVolumeEl(row, metricCol, mcEl) {
+    const tokenVol = row.querySelector?.('[class*="_tokenVolume_"]');
+    if (tokenVol) {
+      for (const ch of tokenVol.children || []) {
+        if (ch.nodeType !== 1) continue;
+        const tag = String(ch.tagName || '').toUpperCase();
+        if (tag !== 'DIV' && tag !== 'SPAN') continue;
+        if (ch.hasAttribute?.('data-xxdb-np-mc-sub')) continue;
+        if (ch.matches?.('.MuiStack-root, [class*="_root_"]')) continue;
+        if (ch.querySelector?.('svg, img')) continue;
+        return ch;
+      }
+      if ((tokenVol.children?.length || 0) === 0 && !tokenVol.hasAttribute?.('data-xxdb-np-mc-sub')) {
+        const vt = String(tokenVol.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^\$?[\d.,]+\s*[KMBT]?$/i.test(vt)) return tokenVol;
+      }
+    }
+    const volRow = row.querySelector?.('[class*="_volume-row_"]');
+    const volCand = (volRow ? volRow.querySelector?.('[class*="_volume_"]') : null)
+      || row.querySelector?.('[class*="_volume_"]');
+    if (
+      volCand
+      && !volCand.hasAttribute?.('data-xxdb-np-mc-sub')
+      && !volCand.querySelector?.('svg, img')
+      && (!metricCol || !metricCol.contains?.(volCand))
+    ) {
+      return volCand;
+    }
+    const leftScopes = [...(row.querySelectorAll?.('td[data-column="tokenAddress"], [class*="_left-cell_"], [class*="_token-text_"]') || [])];
+    const scopes = leftScopes.length ? leftScopes : [row];
+    let bareCand = null;
+    for (const sc of scopes) {
+      for (const el of sc.querySelectorAll?.('span, div, p, b, strong') || []) {
+        if (el === row || el === mcEl || (el.children?.length || 0) > 0) continue;
+        if (metricCol && (el === metricCol || metricCol.contains?.(el))) continue;
+        if (
+          el.hasAttribute?.('data-xxdb-np-mc-sub')
+          || el.hasAttribute?.('data-xxdb-np-price')
+          || el.hasAttribute?.('data-xxdb-np-24h')
+          || hasDbNpAncestor(el, sc, /(?:favorite-fastbuy-button-box|_fastbuy_|_symbol_|_tokenTitle_)/, /^(?:TIME|BUTTON)$/i)
+        ) continue;
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 24) continue;
+        if (/^\$[\d.,]+\s*[KMBT]?$/i.test(txt)) return el;
+        if (!bareCand && /^\$?[\d.,]+\s*[KMBT]?$/i.test(txt)) bareCand = el;
+      }
+    }
+    return bareCand;
+  }
+
+  function syncDeBotFavHotMcPriceSwap(row, metricCol, mcEl, tok, swapOn, tagged, missingTokens) {
+    if (!row) return;
+    if (!swapOn) {
+      for (const el of row.querySelectorAll?.('[data-xxdb-np-mc-sub], [data-xxdb-np-price]') || []) {
+        el.remove?.();
+      }
+      return;
+    }
+    const doc = row.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    const quote = (tok && tok.chain && tok.addr) ? readDeBotNpTokenQuote(tok.chain, tok.addr) : null;
+
+    let mcText = quote?.mcNum > 0
+      ? formatDbNpCompactUsd(quote.mcNum)
+      : (quote?.mc ? formatDbNpCompactUsd(quote.mc) : '');
+    if (!mcText && mcEl) {
+      const rawMc = String(mcEl.textContent || '').replace(/\s+/g, ' ').trim();
+      const stripped = rawMc.replace(/^(?:MC|Mkt\s*Cap|市值)\s*:?\s*/i, '').trim();
+      if (/\$[\d.,]+\s*[KMBT]\b/i.test(stripped)) {
+        mcText = formatDbNpCompactUsd(stripped);
+      } else if (/^\$/.test(stripped)) {
+        const mcNum = parseDbNpPositiveNum(stripped);
+        if (mcNum !== null && mcNum >= 100) mcText = formatDbNpCompactUsd(mcNum);
+      }
+    }
+
+    const volEl = findDbNpRowVolumeEl(row, metricCol, mcEl);
+    const volParent = volEl?.parentElement || null;
+    if (volEl && volParent && mcText) {
+      tagged.volHidden.add(volEl);
+      let mcSub = row.querySelector?.('[data-xxdb-np-mc-sub="true"]') || null;
+      if (!mcSub && doc?.createElement) {
+        mcSub = doc.createElement('span');
+        mcSub.className = 'xxdb-np-mc-sub';
+        mcSub.setAttribute('data-xxdb-np-mc-sub', 'true');
+      }
+      if (mcSub) {
+        if (mcSub.textContent !== mcText) mcSub.textContent = mcText;
+        const ch = volParent.children;
+        const idxMc = ch ? Array.prototype.indexOf.call(ch, mcSub) : -1;
+        const idxVol = ch ? Array.prototype.indexOf.call(ch, volEl) : -1;
+        if (mcSub.parentElement !== volParent || idxMc < 0 || idxVol < 0 || idxMc !== idxVol - 1) {
+          volParent.insertBefore(mcSub, volEl);
+        }
+      }
+    } else {
+      for (const stale of row.querySelectorAll?.('[data-xxdb-np-mc-sub]') || []) {
+        stale.remove?.();
+      }
+    }
+
+    const priceRaw = quote?.priceNum > 0 ? quote.priceNum : quote?.price;
+    const priceText = priceRaw ? formatDbNpCompactPriceUsd(priceRaw) : '';
+    if (!priceText && tok && tok.chain && tok.addr) {
+      missingTokens.push(tok);
+    }
+    if (metricCol && priceText) {
+      if (mcEl) tagged.mcReplaced.add(mcEl);
+      let priceEl = metricCol.querySelector?.('[data-xxdb-np-price="true"]')
+        || row.querySelector?.('[data-xxdb-np-price="true"]');
+      if (!priceEl && doc?.createElement) {
+        priceEl = doc.createElement('span');
+        priceEl.className = 'xxdb-np-price';
+        priceEl.setAttribute('data-xxdb-np-price', 'true');
+      }
+      if (priceEl) {
+        if (priceEl.textContent !== priceText) priceEl.textContent = priceText;
+        if (priceEl.parentElement !== metricCol) {
+          if (mcEl && mcEl.parentElement === metricCol) {
+            metricCol.insertBefore(priceEl, mcEl.nextSibling || null);
+          } else {
+            metricCol.append?.(priceEl);
+          }
+        }
+      }
+    } else {
+      for (const stale of row.querySelectorAll?.('[data-xxdb-np-price]') || []) {
+        stale.remove?.();
+      }
+    }
+  }
+
+  function clearDeBotNativePaneState(docOverride) {
+    const doc = docOverride || (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
+    for (const b of doc.querySelectorAll?.('[data-xxdb-np-24h], [data-xxdb-np-drawer-toggle], [data-xxdb-np-mc-sub], [data-xxdb-np-price]') || []) {
+      b.remove?.();
+    }
+    for (const attr of [
+      'data-xxdb-native-pane', 'data-xxdb-np-tab', 'data-xxdb-np-drawer',
+      'data-xxdb-np-tabbar', 'data-xxdb-np-toolbar', 'data-xxdb-np-row',
+      'data-xxdb-np-green', 'data-xxdb-np-red', 'data-xxdb-np-metric-col',
+      'data-xxdb-np-pct', 'data-xxdb-np-mc', 'data-xxdb-np-remark',
+      'data-xxdb-np-track-box', 'data-xxdb-np-field',
+      'data-xxdb-np-vol-hidden', 'data-xxdb-np-mc-replaced'
+    ]) {
+      for (const el of doc.querySelectorAll?.('[' + attr + ']') || []) {
+        el.removeAttribute(attr);
+      }
+    }
+  }
+
+  function syncDeBotNativeSplitPanes(optsArg) {
+    const doc = optsArg?.doc || (typeof document !== 'undefined' ? document : null);
+    if (!doc?.querySelectorAll) return [];
+    const np = optsArg?.np ? resolveCleanDeBotNativePane(optsArg.np) : lastAppliedDbNpCtx.np;
+    const active = optsArg && 'active' in optsArg ? Boolean(optsArg.active && np.enabled !== false) : lastAppliedDbNpCtx.active;
+    const lang = optsArg?.lang || lastAppliedDbNpCtx.lang || 'zh';
+
+    const tagged = {
+      panes: new Map(),
+      tabBars: new Set(),
+      toolbars: new Set(),
+      rows: new Set(),
+      greens: new Set(),
+      reds: new Set(),
+      metricCols: new Set(),
+      pcts: new Set(),
+      mcs: new Set(),
+      remarks: new Set(),
+      trackBoxes: new Set(),
+      fields: new Map(),
+      volHidden: new Set(),
+      mcReplaced: new Set()
+    };
+
+    const detected = active ? findDeBotNativeSplitPanes(doc, { useCache: Boolean(optsArg?.useCache && !nativePaneDirty) }) : [];
+    lastMatchedDbNpCount = detected.length;
+    const missingTokens = [];
+
+    if (!active) {
+      clearDeBotNativePaneState(doc);
+      return detected;
+    }
+
+    for (const item of detected) {
+      const { pane, tabBar, toolbars, activeTab } = item;
+      tagged.panes.set(pane, activeTab);
+      if (tabBar) tagged.tabBars.add(tabBar);
+      for (const tb of toolbars) tagged.toolbars.add(tb);
+      syncDeBotNativePaneDrawer(pane, tabBar, toolbars, np, active, lang);
+
+      const rows = findDeBotNpRows(pane, tabBar, toolbars);
+      for (const row of rows) {
+        tagged.rows.add(row);
+        const trackBox = activeTab === 'track'
+          ? findDeBotTrackBox(row)
+          : (row.matches?.('[data-token-detail-press="true"], [class*="_card_"]') ? findDeBotTrackBox(row) : null);
+        const isTrackRow = activeTab === 'track' || Boolean(trackBox);
+
+        let metricRes = null;
+        if (isTrackRow) {
+          if (trackBox) tagged.trackBoxes.add(trackBox);
+          tagDeBotTrackRowDetails(row, trackBox, tagged);
+        } else {
+          metricRes = tagDeBotMetricRowDetails(row, tagged);
+        }
+
+        for (const el of row.querySelectorAll?.('span, div, p, b, strong, em, a') || []) {
+          if (
+            el.hasAttribute?.('data-xxdb-np-24h')
+            || el.hasAttribute?.('data-xxdb-np-price')
+            || el.hasAttribute?.('data-xxdb-np-mc-sub')
+            || tagged.remarks.has(el)
+            || [...tagged.remarks].some(r => r.contains?.(el))
+          ) continue;
+          if (el.closest?.('.favorite-fastbuy-button-box, [class*="_fastbuy_"]')) continue;
+          const kind = classifyDeBotNpGreenRed(el);
+          if (kind === 'green') tagged.greens.add(el);
+          else if (kind === 'red') tagged.reds.add(el);
+        }
+        for (const el of [...tagged.greens]) {
+          if ([...tagged.greens].some(other => other !== el && el.contains?.(other))) tagged.greens.delete(el);
+        }
+        for (const el of [...tagged.reds]) {
+          if ([...tagged.reds].some(other => other !== el && el.contains?.(other))) tagged.reds.delete(el);
+        }
+
+        const tok = extractDbNpRowToken(row);
+        const allowRow24h = np.show24h !== false && (!isTrackRow || np.trackFields?.pct24h !== false);
+        const hasExistingPct = !isTrackRow && (
+          [...tagged.pcts].some(p => row.contains?.(p))
+          || [...(row.querySelectorAll?.('span, div, p, b, strong') || [])].some(el => (
+            !el.hasAttribute?.('data-xxdb-np-24h')
+            && !el.hasAttribute?.('data-xxdb-np-price')
+            && !el.hasAttribute?.('data-xxdb-np-mc-sub')
+            && (el.children?.length || 0) === 0
+            && /^[+-]?\s*\d+(?:\.\d+)?%$/.test(String(el.textContent || '').trim())
+          ))
+        );
+        if (!allowRow24h || hasExistingPct) {
+          syncDeBotNp24hBadgeForRow(row, null, null, false);
+        } else {
+          const metric = tok ? readDeBotNpCached24h(tok.chain, tok.addr) : null;
+          if (metric) {
+            const targetHost = isTrackRow
+              ? (trackBox || row)
+              : ([...tagged.metricCols].find(mc => row.contains?.(mc)) || row);
+            syncDeBotNp24hBadgeForRow(row, targetHost, metric, true);
+          } else {
+            syncDeBotNp24hBadgeForRow(row, null, null, false);
+            if (tok && tok.chain && tok.addr) missingTokens.push(tok);
+          }
+        }
+
+        if (!isTrackRow) {
+          syncDeBotFavHotMcPriceSwap(
+            row,
+            metricRes?.metricCol || null,
+            metricRes?.mcEl || null,
+            tok,
+            np.favMcPriceSwap !== false,
+            tagged,
+            missingTokens
+          );
+        } else {
+          for (const el of row.querySelectorAll?.('[data-xxdb-np-mc-sub], [data-xxdb-np-price]') || []) {
+            el.remove?.();
+          }
+        }
+      }
+    }
+
+    for (const el of doc.querySelectorAll?.('[data-xxdb-native-pane]') || []) {
+      if (!tagged.panes.has(el)) {
+        el.removeAttribute('data-xxdb-native-pane');
+        el.removeAttribute('data-xxdb-np-tab');
+        el.removeAttribute('data-xxdb-np-drawer');
+      }
+    }
+    for (const [pane, tab] of tagged.panes.entries()) {
+      setNpAttrDiff(pane, 'data-xxdb-native-pane', 'true');
+      setNpAttrDiff(pane, 'data-xxdb-np-tab', tab || null);
+    }
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-tabbar', tagged.tabBars);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-toolbar', tagged.toolbars);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-row', tagged.rows);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-green', tagged.greens);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-red', tagged.reds);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-metric-col', tagged.metricCols);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-pct', tagged.pcts);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-mc', tagged.mcs);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-remark', tagged.remarks);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-track-box', tagged.trackBoxes);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-vol-hidden', tagged.volHidden);
+    syncDeBotSetManagedAttr(doc, 'data-xxdb-np-mc-replaced', tagged.mcReplaced);
+
+    for (const el of doc.querySelectorAll?.('[data-xxdb-np-field]') || []) {
+      if (!tagged.fields.has(el)) el.removeAttribute('data-xxdb-np-field');
+    }
+    for (const [el, fType] of tagged.fields.entries()) {
+      setNpAttrDiff(el, 'data-xxdb-np-field', fType);
+    }
+
+    if (active && missingTokens.length > 0 && typeof globalThis.xxDebotUiHelpers?.scheduleDeBotNativePane24hFetch === 'function') {
+      globalThis.xxDebotUiHelpers.scheduleDeBotNativePane24hFetch(missingTokens);
+    }
+    return detected;
+  }
+
   globalThis.xxDebotHelpers = {
     classifyActivityRow,
     isDeBotDarkPage,
     readDeBotRecentHistory,
     findSecondaryTopStrip,
-    syncTopStrip
+    syncTopStrip,
+    DEFAULT_NATIVE_PANE: DEFAULT_NP_OPTS,
+    NATIVE_PANE_XXYY_PRESET: NP_XXYY_PRESET,
+    NATIVE_PANE_TRACK_WIDTHS: NP_TRACK_WIDTHS,
+    NATIVE_PANE_TRACK_FIELDS: NP_TRACK_FIELDS,
+    cleanNativePane: localCleanDeBotNativePane,
+    applyDeBotNativePaneStyles,
+    findDeBotNativeSplitPanes,
+    syncDeBotNativeSplitPanes,
+    clearDeBotNativePaneState,
+    formatDbNpCompactUsd,
+    formatDbNpCompactPriceUsd,
+    readDeBotNpTokenQuote
   };
 
   const isDebotHost = typeof location !== 'undefined'
@@ -335,7 +1672,7 @@
   if (!isDebotHost || globalThis.xxDebotSync) return;
 
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.2';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.6.0';
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
   const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
   const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
@@ -452,13 +1789,90 @@
     mode: 'xxyy',
     language: 'zh',
     parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false, trackToken24h: true, headerToken24h: true }) },
+    opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, nativePane: resolveCleanDeBotNativePane(globalThis.xxDebotPrefs?.DEFAULT_NATIVE_PANE), ...(globalThis.xxDebotPrefs?.defaults || { enabled: true, forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false, trackToken24h: true, headerToken24h: true }) },
     allowed: true
   };
+  function getDeBotNativePanePrefs() {
+    return resolveCleanDeBotNativePane(state.opts?.nativePane);
+  }
+  function isDeBotNativePaneActive(np = getDeBotNativePanePrefs()) {
+    return Boolean(state.allowed && state.mode !== 'native' && np.enabled !== false);
+  }
+  function commitNativePane(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    const p = globalThis.xxDebotPrefs;
+    const cur = getDeBotNativePanePrefs();
+    const merged = resolveCleanDeBotNativePane({
+      ...cur,
+      ...patch,
+      trackFields: patch.trackFields ? { ...cur.trackFields, ...patch.trackFields } : cur.trackFields
+    });
+    state.opts = { ...(state.opts || {}), nativePane: merged };
+    const active = isDeBotNativePaneActive(merged);
+    applyDeBotNativePaneStyles(merged, active, state.language);
+    if (typeof root.getAttribute === 'function') lastAppliedRootStyleAttr = root.getAttribute('style') || '';
+    syncDeBotNativeSplitPanes({ np: merged, active, lang: state.language });
+    if (typeof p?.setNativePane === 'function') return p.setNativePane(patch);
+  }
+  function commitNativePaneXxyyPreset() {
+    const p = globalThis.xxDebotPrefs;
+    const cur = getDeBotNativePanePrefs();
+    const merged = resolveCleanDeBotNativePane({
+      ...cur,
+      ...NP_XXYY_PRESET,
+      trackBoxWidth: cur.trackBoxWidth,
+      trackBoxPx: cur.trackBoxPx,
+      trackFields: cur.trackFields
+    });
+    state.opts = { ...(state.opts || {}), nativePane: merged };
+    const active = isDeBotNativePaneActive(merged);
+    applyDeBotNativePaneStyles(merged, active, state.language);
+    if (typeof root.getAttribute === 'function') lastAppliedRootStyleAttr = root.getAttribute('style') || '';
+    syncDeBotNativeSplitPanes({ np: merged, active, lang: state.language });
+    if (typeof p?.applyNativePaneXxyyPreset === 'function') return p.applyNativePaneXxyyPreset();
+    if (typeof p?.setNativePane === 'function') return p.setNativePane(merged);
+  }
+  function commitNativePaneReset() {
+    const p = globalThis.xxDebotPrefs;
+    const defNp = resolveCleanDeBotNativePane(p?.DEFAULT_NATIVE_PANE || DEFAULT_NP_OPTS);
+    state.opts = { ...(state.opts || {}), nativePane: defNp };
+    const active = isDeBotNativePaneActive(defNp);
+    applyDeBotNativePaneStyles(defNp, active, state.language);
+    if (typeof root.getAttribute === 'function') lastAppliedRootStyleAttr = root.getAttribute('style') || '';
+    syncDeBotNativeSplitPanes({ np: defNp, active, lang: state.language });
+    if (typeof p?.resetNativePane === 'function') return p.resetNativePane();
+    if (typeof p?.setNativePane === 'function') return p.setNativePane(defNp);
+  }
   let ready = false;
   let lastHref = location.href;
   let scanTimer = 0;
+  let scanRafId = 0;
+  let lastScanRunAt = 0;
+  let presetSyncTimer = 0;
+  let dbNpBatchTimer = 0;
   let observedBody = null;
+  let observersConnected = false;
+  let isDisabledState = false;
+  let lastTapEnabledEmitted = null;
+  let lastAppliedRootStyleAttr = '';
+  let cachedTokenHeaderBar = null;
+  let structureCache = null;
+  let structureCacheDirty = true;
+  let triggerHeaderDirty = true;
+  let chartLayoutDirty = true;
+  let chartParentPosCache = new WeakMap();
+
+  function invalidateTokenHeaderBarCache() {
+    cachedTokenHeaderBar = null;
+  }
+
+  function invalidateStructureCaches(markNativeDirty = true) {
+    structureCacheDirty = true;
+    triggerHeaderDirty = true;
+    chartLayoutDirty = true;
+    invalidateTokenHeaderBarCache();
+    if (markNativeDirty) invalidateNativeSplitPaneCache();
+  }
 
   let triggerHost, triggerRefs, floatingMode = false, floatBottom = 52, rejectedHeader = null;
   let popoverHost, popoverShadow, popoverBox, popoverOpen = false, lastAnchor = null, lastPopoverHtml = '', pointerDownInPopover = false;
@@ -703,7 +2117,7 @@
     if (typeof p.setCols === 'function') return p.setCols(nextCols);
   }
 
-  const OWN_MUT_SEL = '[data-xxyy-debot-trigger],[data-xxyy-debot-popover-host],[data-xxyy-debot-chart-bar],[data-xxdb-quicknav],[data-xxdb-quicknav-pop],[data-xxdb-sb-dock],[data-xxdb-sb],[data-xxdb-sb-frame],[data-xxdb-spa-temp],[data-xxdb-header-24h]';
+  const OWN_MUT_SEL = '[data-xxyy-debot-trigger],[data-xxyy-debot-popover-host],[data-xxyy-debot-chart-bar],[data-xxdb-quicknav],[data-xxdb-quicknav-pop],[data-xxdb-sb-dock],[data-xxdb-sb],[data-xxdb-sb-frame],[data-xxdb-spa-temp],[data-xxdb-header-24h],[data-xxdb-np-drawer-toggle],[data-xxdb-np-24h],[data-xxdb-np-mc-sub],[data-xxdb-np-price]';
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
   const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
   function isOwnEl(n) {
@@ -1077,7 +2491,7 @@
 
   function findChartFrame() {
     return document.querySelector('iframe[data-xxdb-chart="xxyy"]')
-      || document.querySelector('iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"]');
+      || document.querySelector('iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"], #global-tv-chart-container iframe');
   }
 
   function findTradePane(wrapper) {
@@ -1173,22 +2587,58 @@
   }
 
   function tagStructure() {
-    const wrapper = findPageWrapper();
+    const curPath = typeof location !== 'undefined' ? (location.pathname || '') : '';
     const wantSurface = state.allowed && state.parts.surface === 'xxyy';
     const wantDashboard = state.allowed && state.parts.dashboard === 'xxyy';
     const wantPanels = state.allowed && state.parts.panels === 'xxyy';
-
-    const tradePane = findTradePane(wrapper);
-    const footerBar = wantPanels ? findFooterBar(wrapper) : null;
-    const dash = wantDashboard ? findDashboardContainer(wrapper, tradePane) : null;
     const shouldHideTopStrip = Boolean(
       state.allowed
       && state.mode !== 'native'
       && (state.parts.sidebar === 'xxyy' || !state.opts.quickNav)
     );
-    let topStripTarget = shouldHideTopStrip ? findSecondaryTopStrip(document) : null;
-    if (topStripTarget && (topStripTarget === tradePane || topStripTarget === dash)) {
-      topStripTarget = null;
+
+    const canUseStructureCache = Boolean(
+      !structureCacheDirty
+      && structureCache
+      && structureCache.pathname === curPath
+      && structureCache.wantPanels === wantPanels
+      && structureCache.wantDashboard === wantDashboard
+      && structureCache.shouldHideTopStrip === shouldHideTopStrip
+      && (!structureCache.tradePane || isElConnected(structureCache.tradePane))
+      && (!structureCache.footerBar || isElConnected(structureCache.footerBar))
+      && (!structureCache.dash || isElConnected(structureCache.dash))
+      && (!structureCache.topStripTarget || isElConnected(structureCache.topStripTarget))
+    );
+
+    let tradePane;
+    let footerBar;
+    let dash;
+    let topStripTarget;
+    if (canUseStructureCache) {
+      tradePane = structureCache.tradePane;
+      footerBar = structureCache.footerBar;
+      dash = structureCache.dash;
+      topStripTarget = structureCache.topStripTarget;
+    } else {
+      const wrapper = findPageWrapper();
+      tradePane = findTradePane(wrapper);
+      footerBar = wantPanels ? findFooterBar(wrapper) : null;
+      dash = wantDashboard ? findDashboardContainer(wrapper, tradePane) : null;
+      topStripTarget = shouldHideTopStrip ? findSecondaryTopStrip(document) : null;
+      if (topStripTarget && (topStripTarget === tradePane || topStripTarget === dash)) {
+        topStripTarget = null;
+      }
+      structureCache = {
+        pathname: curPath,
+        wantPanels,
+        wantDashboard,
+        shouldHideTopStrip,
+        tradePane,
+        footerBar,
+        dash,
+        topStripTarget
+      };
+      structureCacheDirty = false;
     }
 
     lastFooterEl = syncStructureAttr('data-xxdb-footer', wantPanels ? footerBar : null, lastFooterEl);
@@ -1201,6 +2651,8 @@
     lastWantSurface = wantSurface;
 
     syncTopStrip(document, shouldHideTopStrip, topStripTarget);
+    const np = getDeBotNativePanePrefs();
+    syncDeBotNativeSplitPanes({ np, active: isDeBotNativePaneActive(np), lang: state.language, useCache: !nativePaneDirty });
   }
 
   function statusTone() {
@@ -1210,8 +2662,13 @@
   }
 
   function triggerPreset() {
+    if (state.opts?.enabled === false) return;
     root.dataset.xxyyDebotTriggerPreset = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6);
-    setTimeout(syncChartStateUI, 90);
+    if (presetSyncTimer) clearTimeout(presetSyncTimer);
+    presetSyncTimer = setTimeout(() => {
+      presetSyncTimer = 0;
+      if (state.opts?.enabled !== false) syncChartStateUI();
+    }, 90);
   }
 
   const HEADER_METRICS_CACHE_KEY = 'xxdb_tok_metrics_v1';
@@ -1291,6 +2748,27 @@
   const header24hFetchCooldown = new Map();
   const header24hFetchInFlight = new Set();
 
+  function writeDeBotMetricsStorage(key, patchFields, now) {
+    if (!key || !patchFields || typeof patchFields !== 'object') return;
+    for (const st of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null
+    ]) {
+      if (!st || typeof st.getItem !== 'function' || typeof st.setItem !== 'function') continue;
+      try {
+        let map = JSON.parse(st.getItem(HEADER_METRICS_CACHE_KEY) || '{}');
+        if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
+        map[key] = { ...(map[key] || {}), ...patchFields, ts: now };
+        const entries = Object.entries(map);
+        if (entries.length > 260) {
+          entries.sort((a, b) => (Number(b[1]?.ts) || 0) - (Number(a[1]?.ts) || 0));
+          map = Object.fromEntries(entries.slice(0, 260));
+        }
+        st.setItem(HEADER_METRICS_CACHE_KEY, JSON.stringify(map));
+      } catch {}
+    }
+  }
+
   function rememberDeBotHeader24h(chain, addr, pctNum, persistLs = true) {
     const normCh = normalizeHeaderChain(chain);
     const cleanAddr = String(addr || '').trim().replace(/^\d+_/, '');
@@ -1302,23 +2780,44 @@
     const rec = { pct, pctNum, down: pctNum < 0, ts: now };
     header24hMemMap.set(key, rec);
     if (persistLs) {
-      for (const st of [
-        typeof localStorage !== 'undefined' ? localStorage : null,
-        typeof sessionStorage !== 'undefined' ? sessionStorage : null
-      ]) {
-        if (!st || typeof st.getItem !== 'function' || typeof st.setItem !== 'function') continue;
-        try {
-          let map = JSON.parse(st.getItem(HEADER_METRICS_CACHE_KEY) || '{}');
-          if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
-          map[key] = { ...(map[key] || {}), pct24h: pct, pct24hNum: pctNum, ts: now };
-          const entries = Object.entries(map);
-          if (entries.length > 260) {
-            entries.sort((a, b) => (Number(b[1]?.ts) || 0) - (Number(a[1]?.ts) || 0));
-            map = Object.fromEntries(entries.slice(0, 260));
-          }
-          st.setItem(HEADER_METRICS_CACHE_KEY, JSON.stringify(map));
-        } catch {}
+      writeDeBotMetricsStorage(key, { pct24h: pct, pct24hNum: pctNum }, now);
+    }
+    return rec;
+  }
+
+  function rememberDeBotHeaderQuote(chain, addr, quote, persistLs = true) {
+    const normCh = normalizeHeaderChain(chain);
+    const cleanAddr = String(addr || '').trim().replace(/^\d+_/, '');
+    if (!normCh || !cleanAddr) return null;
+    const normQuote = normalizeDbNpQuoteRecord(quote);
+    if (!normQuote) return null;
+    const key = normCh + ':' + (/^0x/i.test(cleanAddr) ? cleanAddr.toLowerCase() : cleanAddr);
+    const now = Date.now();
+    const prev = debotTokenQuoteMap.get(key);
+    const freshPrev = (prev && (!prev.ts || now - (Number(prev.ts) || 0) < HEADER_METRICS_TTL_MS)) ? prev : null;
+    const priceNum = normQuote.priceNum > 0 ? normQuote.priceNum : (freshPrev?.priceNum || 0);
+    const price = normQuote.price ? normQuote.price : (freshPrev?.price || '');
+    const mcNum = normQuote.mcNum > 0 ? normQuote.mcNum : (freshPrev?.mcNum || 0);
+    const mc = normQuote.mc ? normQuote.mc : (freshPrev?.mc || '');
+    if (!(priceNum > 0 || mcNum > 0 || price || mc)) return null;
+    const rec = { price, priceNum, mc, mcNum, ts: now };
+    debotTokenQuoteMap.set(key, rec);
+    if (persistLs) {
+      const patch = {};
+      if (priceNum > 0 && price) {
+        patch.price = priceNum;
+        patch.priceNum = priceNum;
+        patch.priceText = price;
+      } else if (price) {
+        patch.priceText = price;
       }
+      if (mcNum > 0 && mc) {
+        patch.mc = mc;
+        patch.mcNum = mcNum;
+      } else if (mc) {
+        patch.mc = mc;
+      }
+      if (Object.keys(patch).length > 0) writeDeBotMetricsStorage(key, patch, now);
     }
     return rec;
   }
@@ -1394,6 +2893,43 @@
     return null;
   }
 
+  function extractDeBotQuoteFromNode(node) {
+    if (!node || typeof node !== 'object') return null;
+    const sources = [node];
+    for (const sub of ['token', 'baseToken', 'base_token', 'token_info', 'tokenInfo', 'market_info', 'marketInfo', 'pair', 'stats', 'metrics']) {
+      if (node[sub] && typeof node[sub] === 'object' && !Array.isArray(node[sub])) sources.push(node[sub]);
+    }
+    let priceNum = 0;
+    let mcNum = 0;
+    for (const s of sources) {
+      if (priceNum <= 0) {
+        for (const pk of ['price', 'price_usd', 'priceUsd', 'uprice', 'token_price', 'current_price_usd', 'usd_price']) {
+          if (s[pk] !== undefined && s[pk] !== null && s[pk] !== '') {
+            const p = parseDbNpPositiveNum(s[pk]);
+            if (p !== null) {
+              priceNum = p;
+              break;
+            }
+          }
+        }
+      }
+      if (mcNum <= 0) {
+        for (const mk of ['mkt_cap', 'market_cap', 'mc', 'fdv', 'marketCap']) {
+          if (s[mk] !== undefined && s[mk] !== null && s[mk] !== '') {
+            const m = parseDbNpPositiveNum(s[mk]);
+            if (m !== null) {
+              mcNum = m;
+              break;
+            }
+          }
+        }
+      }
+      if (priceNum > 0 && mcNum > 0) break;
+    }
+    if (priceNum <= 0 && mcNum <= 0) return null;
+    return { priceNum, mcNum };
+  }
+
   function ingestDeBotHeaderTapPayload(body, chainHint = '', targetAddr = '') {
     if (!body || typeof body !== 'object') return false;
     const normChainHint = normalizeHeaderChain(chainHint);
@@ -1419,11 +2955,21 @@
       const addr = rawAddr || ((node === body || node === body.data) && cleanTarget ? cleanTarget : '');
       if (addr) {
         const normA = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
+        const ch = normalizeHeaderChain(
+          node.chain || node.chain_id || node.chainId
+          || node.token?.chain || node.token_info?.chain || node.market_info?.chain || node.pair?.chain
+          || normChainHint
+        );
+        const persistLs = !normTarget || normA === normTarget;
         const pctNum = extractDeBot24hPctNumFromNode(node);
         if (pctNum !== null && Number.isFinite(pctNum)) {
-          const ch = normalizeHeaderChain(node.chain || node.chain_id || node.chainId || node.token?.chain || normChainHint);
-          if (ch) rememberDeBotHeader24h(ch, addr, pctNum, !normTarget || normA === normTarget);
-          if (!normTarget || normA === normTarget) matched = true;
+          if (ch) rememberDeBotHeader24h(ch, addr, pctNum, persistLs);
+          if (persistLs) matched = true;
+        }
+        const quote = extractDeBotQuoteFromNode(node);
+        if (quote && (quote.priceNum > 0 || quote.mcNum > 0)) {
+          if (ch) rememberDeBotHeaderQuote(ch, addr, quote, persistLs);
+          if (persistLs) matched = true;
         }
       }
       for (const k of ['data', 'token', 'token_info', 'market_info', 'tokens', 'list', 'items', 'rows', 'rank', 'result', 'args']) {
@@ -1462,8 +3008,8 @@
     return '';
   }
 
-  function scheduleDeBotHeader24hFetch(chain, addr) {
-    if (typeof fetch !== 'function' || isHidden()) return;
+  function scheduleDeBotHeader24hFetch(chain, addr, onFound) {
+    if (typeof fetch !== 'function' || isHidden() || state.opts?.enabled === false) return;
     const normCh = normalizeHeaderChain(chain);
     const cleanAddr = String(addr || '').trim().replace(/^\d+_/, '');
     if (!normCh || !cleanAddr) return;
@@ -1480,9 +3026,10 @@
     const qsBasic = new URLSearchParams({ chain: normCh, token: cleanAddr });
     const endpoints = [
       '/api/dashboard/token/market/metrics?' + qsMetrics.toString(),
+      '/api/dashboard/token/detail?' + qsBasic.toString(),
+      '/api/market/token/info?' + qsBasic.toString(),
       '/api/dashboard/token/info?' + qsBasic.toString(),
-      '/api/dashboard/token/pool/info?' + qsBasic.toString(),
-      '/api/dashboard/token/detail?' + qsBasic.toString()
+      '/api/dashboard/token/pool/info?' + qsBasic.toString()
     ];
 
     Promise.resolve().then(async () => {
@@ -1498,7 +3045,10 @@
             const json = await res.json();
             if (json && typeof json.code === 'number' && json.code !== 0) continue;
             if (ingestDeBotHeaderTapPayload(json, normCh, cleanAddr)) {
-              if (!isHidden()) syncHeaderToken24h();
+              if (!isHidden()) {
+                syncHeaderToken24h();
+                if (typeof onFound === 'function') onFound();
+              }
               return;
             }
           } catch {}
@@ -1507,6 +3057,34 @@
     }).finally(() => {
       header24hFetchInFlight.delete(key);
     });
+  }
+
+  let dbNpBatchScheduled = false;
+  const dbNpPendingTokens = new Map();
+
+  function scheduleDeBotNativePane24hFetch(tokens) {
+    if (!Array.isArray(tokens) || !tokens.length || isHidden() || state.opts?.enabled === false) return;
+    for (const item of tokens) {
+      const ch = normalizeHeaderChain(item?.chain);
+      const addr = String(item?.addr || '').trim().replace(/^\d+_/, '');
+      if (!ch || !addr) continue;
+      const key = ch + ':' + (/^0x/i.test(addr) ? addr.toLowerCase() : addr);
+      if (!dbNpPendingTokens.has(key)) dbNpPendingTokens.set(key, { chain: ch, addr });
+    }
+    if (dbNpBatchScheduled || !dbNpPendingTokens.size) return;
+    dbNpBatchScheduled = true;
+    dbNpBatchTimer = setTimeout(() => {
+      dbNpBatchTimer = 0;
+      dbNpBatchScheduled = false;
+      if (isHidden() || state.opts?.enabled === false) return;
+      const batch = [...dbNpPendingTokens.values()].slice(0, 6);
+      dbNpPendingTokens.clear();
+      for (const tok of batch) {
+        scheduleDeBotHeader24hFetch(tok.chain, tok.addr, () => {
+          syncDeBotNativeSplitPanes({ useCache: true });
+        });
+      }
+    }, 25);
   }
 
   function isHeaderBarCandidateValid(el, scope, hasLayout, chartRect, allowColumn = false) {
@@ -1538,15 +3116,28 @@
 
   function findDeBotTokenHeaderBar(doc = document) {
     if (!doc?.querySelector) return null;
+    const curPath = String(doc.location?.pathname ?? (typeof location !== 'undefined' ? location.pathname : '') ?? '');
+    if (
+      cachedTokenHeaderBar
+      && cachedTokenHeaderBar.doc === doc
+      && cachedTokenHeaderBar.pathname === curPath
+      && isElConnected(cachedTokenHeaderBar.el)
+      && !cachedTokenHeaderBar.el.hidden
+    ) {
+      return cachedTokenHeaderBar.el;
+    }
     const scope = doc.querySelector('.page-wrapper') || doc.querySelector('main') || doc.body || doc;
     if (!scope) return null;
     let bodyRect = null;
     try { bodyRect = doc.body?.getBoundingClientRect?.() || null; } catch {}
     const hasLayout = Boolean(bodyRect && bodyRect.width > 0 && bodyRect.height > 0);
-    const chartFrame = scope.querySelector('iframe[data-xxdb-chart="xxyy"], iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"]');
+    const chartFrame = scope.querySelector('iframe[data-xxdb-chart="xxyy"], iframe[id^="tradingview_"], iframe[title="Financial Chart"], iframe[src*="tradingview"], #global-tv-chart-container iframe')
+      || doc.querySelector?.('#global-tv-chart-container iframe');
+    const chartAnchor = scope.querySelector('#chart_anchor_container_main') || doc.getElementById?.('chart_anchor_container_main') || null;
     let chartRect = null;
-    if (chartFrame && hasLayout && typeof chartFrame.getBoundingClientRect === 'function') {
-      try { chartRect = chartFrame.getBoundingClientRect(); } catch {}
+    const rectEl = (chartFrame && typeof chartFrame.getBoundingClientRect === 'function') ? chartFrame : chartAnchor;
+    if (rectEl && hasLayout && typeof rectEl.getBoundingClientRect === 'function') {
+      try { chartRect = rectEl.getBoundingClientRect(); } catch {}
     }
 
     const TOKEN_BAR_STRONG_RE = /(?:\$[\d.,]|MC|Mcap|Market\s*Cap|市值|Liq|池子|流动性)/i;
@@ -1612,11 +3203,12 @@
       return bestInner;
     };
 
-    if (chartFrame) {
-      let cur = chartFrame;
+    const walkChartSibs = startEl => {
+      if (!startEl) return null;
+      let cur = startEl;
       let bestSib = null;
       let bestScore = -1;
-      for (let depth = 0; depth < 6 && cur && cur !== scope && cur !== doc.body && cur !== root; depth++) {
+      for (let depth = 0; depth < 12 && cur && cur !== scope && cur !== doc.body && cur !== root; depth++) {
         const parent = cur.parentElement;
         if (!parent) break;
         const siblings = [...(parent.children || [])];
@@ -1628,23 +3220,35 @@
           if (!isHeaderBarCandidateValid(sib, scope, hasLayout, chartRect, true)) continue;
           const picked = pickHorizontalInner(sib);
           if (!picked) continue;
-          const sc = scoreCand(picked, 100 - depth * 6);
+          const sc = scoreCand(picked, 100 - depth * 4);
           if (sc > bestScore) { bestScore = sc; bestSib = picked; }
         }
         cur = parent;
       }
-      if (bestSib && bestScore > 0) return bestSib;
+      return (bestSib && bestScore > 0) ? bestSib : null;
+    };
+
+    const fromAnchor = chartAnchor ? walkChartSibs(chartAnchor) : null;
+    if (fromAnchor) {
+      cachedTokenHeaderBar = { doc, pathname: curPath, el: fromAnchor };
+      return fromAnchor;
+    }
+    const fromFrame = chartFrame ? walkChartSibs(chartFrame) : null;
+    if (fromFrame) {
+      cachedTokenHeaderBar = { doc, pathname: curPath, el: fromFrame };
+      return fromFrame;
     }
 
     const explicitBar = scope.querySelector('[data-xxdb-token-bar="true"]');
     if (explicitBar && isHeaderBarCandidateValid(explicitBar, scope, hasLayout, chartRect, false)) {
+      cachedTokenHeaderBar = { doc, pathname: curPath, el: explicitBar };
       return explicitBar;
     }
 
     const candPool = new Set();
     for (const h1El of scope.querySelectorAll?.('h1, .token-name, [class*="token-symbol"]') || []) {
       let p = h1El.parentElement;
-      for (let d = 0; d < 4 && p && p !== scope && p !== doc.body && p !== root; d++, p = p.parentElement) candPool.add(p);
+      for (let d = 0; d < 10 && p && p !== scope && p !== doc.body && p !== root; d++, p = p.parentElement) candPool.add(p);
     }
     let inspected = 0;
     for (const el of scope.querySelectorAll?.('div, section') || []) {
@@ -1672,6 +3276,9 @@
         bestCand = el;
       }
     }
+    if (bestCand) {
+      cachedTokenHeaderBar = { doc, pathname: curPath, el: bestCand };
+    }
     return bestCand;
   }
 
@@ -1681,7 +3288,11 @@
       if (el !== keepEl) el.remove();
     }
     for (const hostEl of doc.querySelectorAll('[data-xxdb-header-24h-host]')) {
-      if (hostEl !== keepHost) hostEl.removeAttribute('data-xxdb-header-24h-host');
+      if (hostEl !== keepHost) {
+        hostEl.removeAttribute('data-xxdb-header-24h-host');
+        hostEl.removeAttribute('data-xxdb-header-24h-sb');
+        hostEl.removeAttribute('data-xxdb-header-24h-scroll');
+      }
     }
   }
 
@@ -1709,11 +3320,38 @@
       removeAllHeaderToken24hBadges(doc);
       return null;
     }
+    // Batch all DOM/style reads before any attribute or child mutations
     let badge = bar.querySelector('[data-xxdb-header-24h="true"]');
+    const nonBadgeChildren = [...(bar.children || [])].filter(c => c !== badge).length;
+    let isSpaceBetween = false;
+    let isScrollHost = false;
+    if (
+      cachedTokenHeaderBar
+      && cachedTokenHeaderBar.el === bar
+      && typeof cachedTokenHeaderBar.isSpaceBetween === 'boolean'
+      && typeof cachedTokenHeaderBar.isScrollHost === 'boolean'
+    ) {
+      isSpaceBetween = cachedTokenHeaderBar.isSpaceBetween;
+      isScrollHost = cachedTokenHeaderBar.isScrollHost;
+    } else if (typeof getComputedStyle === 'function') {
+      try {
+        const barCs = getComputedStyle(bar);
+        isSpaceBetween = nonBadgeChildren >= 2 && barCs?.justifyContent === 'space-between';
+        const pCs = bar.parentElement ? getComputedStyle(bar.parentElement) : null;
+        isScrollHost = Boolean(pCs && (pCs.overflowX === 'auto' || pCs.overflowX === 'scroll'));
+        if (cachedTokenHeaderBar && cachedTokenHeaderBar.el === bar) {
+          cachedTokenHeaderBar.isSpaceBetween = isSpaceBetween;
+          cachedTokenHeaderBar.isScrollHost = isScrollHost;
+        }
+      } catch {}
+    }
+
     removeAllHeaderToken24hBadges(doc, badge, bar);
     if (bar.getAttribute?.('data-xxdb-header-24h-host') !== 'true') {
       bar.setAttribute?.('data-xxdb-header-24h-host', 'true');
     }
+    attr(bar, 'data-xxdb-header-24h-sb', isSpaceBetween ? 'true' : null);
+    attr(bar, 'data-xxdb-header-24h-scroll', isScrollHost ? 'true' : null);
     if (!badge) {
       badge = doc.createElement('span');
       badge.className = 'xxdb-header-24h';
@@ -1744,7 +3382,15 @@
     syncHeaderToken24h,
     findDeBotTokenHeaderBar,
     parseDeBotTokenPage,
-    readDeBotToken24hPct
+    readDeBotToken24hPct,
+    rememberDeBotHeaderQuote,
+    readDeBotNpTokenQuote,
+    formatDbNpCompactUsd,
+    formatDbNpCompactPriceUsd,
+    scheduleDeBotNativePane24hFetch,
+    findDeBotNativeSplitPanes,
+    syncDeBotNativeSplitPanes,
+    applyDeBotNativePaneStyles
   };
 
   function syncChartStateUI() {
@@ -1764,18 +3410,31 @@
   }
 
   function ensureTrigger() {
+    if (state.opts?.enabled === false) return;
     let header = null;
-    for (const h of document.querySelectorAll('header.MuiAppBar-root, header')) {
-      if (h === rejectedHeader) continue;
-      const r = h.getBoundingClientRect();
-      if (r.height >= 24 && r.width >= 200) { header = h; break; }
+    let toolbar = null;
+    let lastChild = null;
+    let targetParent = root;
+    let wantFloating = true;
+
+    const alreadyMounted = Boolean(triggerHost && isElConnected(triggerHost) && triggerHost.parentElement);
+    if (!triggerHeaderDirty && alreadyMounted) {
+      wantFloating = floatingMode;
+      targetParent = triggerHost.parentElement;
+    } else {
+      for (const h of document.querySelectorAll('header.MuiAppBar-root, header')) {
+        if (h === rejectedHeader) continue;
+        const r = h.getBoundingClientRect();
+        if (r.height >= 24 && r.width >= 200) { header = h; break; }
+      }
+      toolbar = header?.querySelector('.MuiToolbar-root') || header;
+      lastChild = toolbar?.lastElementChild;
+      targetParent = toolbar
+        ? (lastChild && String(getComputedStyle(lastChild)?.display || '').includes('flex') ? lastChild : toolbar)
+        : root;
+      wantFloating = !header;
+      triggerHeaderDirty = false;
     }
-    const toolbar = header?.querySelector('.MuiToolbar-root') || header;
-    const lastChild = toolbar?.lastElementChild;
-    const targetParent = toolbar
-      ? (lastChild && String(getComputedStyle(lastChild)?.display || '').includes('flex') ? lastChild : toolbar)
-      : root;
-    const wantFloating = !header;
 
     if (!triggerHost) {
       triggerHost = document.createElement('div');
@@ -1883,14 +3542,37 @@
   }
 
   function ensureChartBar() {
-    const show = Boolean(state.allowed && state.parts.chart === 'xxyy');
-    const f = show ? findChartFrame() : null;
-    const parent = f?.parentElement;
-    const box = (show && f && parent) ? f.getBoundingClientRect() : null;
-    const canMount = Boolean(
-      box && box.width >= 260 && box.height >= 160
-      && getComputedStyle(parent).position !== 'static'
-    );
+    const show = Boolean(state.opts?.enabled !== false && state.allowed && state.parts.chart === 'xxyy');
+    let f = null;
+    let parent = null;
+    let canMount = false;
+
+    if (show) {
+      const reusedFrame = !chartLayoutDirty
+        && chartFrameRef
+        && isElConnected(chartFrameRef)
+        && chartBarHost
+        && isElConnected(chartBarHost)
+        && chartBarHost.parentElement === chartFrameRef.parentElement;
+      if (reusedFrame) {
+        f = chartFrameRef;
+        parent = f.parentElement;
+        canMount = true;
+      } else {
+        f = findChartFrame();
+        parent = f?.parentElement || null;
+        if (f && parent) {
+          const box = f.getBoundingClientRect();
+          let parentPositioned = chartParentPosCache.get(parent);
+          if (parentPositioned === undefined) {
+            parentPositioned = getComputedStyle(parent).position !== 'static';
+            chartParentPosCache.set(parent, parentPositioned);
+          }
+          canMount = Boolean(box && box.width >= 260 && box.height >= 160 && parentPositioned);
+          chartLayoutDirty = false;
+        }
+      }
+    }
 
     if (!canMount) {
       chartBarHost?.remove();
@@ -2068,6 +3750,33 @@
       .view-zoom-scope{display:inline-flex;align-items:center;gap:5px;min-width:0;font-size:11px;color:#a5a7b1;cursor:pointer;user-select:none}
       .view-zoom-scope input[type="checkbox"]{margin:0;width:13px;height:13px;accent-color:#568afa;cursor:pointer;flex:none}
       .view-zoom-scope span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .np-mod{display:flex;flex-direction:column;gap:6px}
+      .np-mod[data-disabled="true"] .np-body{opacity:.52}
+      .np-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+      .np-head-left{display:inline-flex;align-items:center;gap:5px;min-width:0}
+      .np-count{padding:1px 5px;border-radius:4px;border:1px solid rgba(86,138,250,.35);background:rgba(86,138,250,.14);color:#cbd5ff;font:500 10px/14px ${FONT_MONO};white-space:nowrap}
+      .np-count[data-zero="true"]{border-color:#2c2d35;background:#18181a;color:#8d8f9e}
+      .np-hint{padding:4px 7px;border-radius:5px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#f5ce82;font-size:10.5px;line-height:1.35}
+      .np-actions{display:grid;grid-template-columns:1fr auto;gap:4px}
+      .np-actions .chip{font-size:10.5px;padding:3px 7px;text-align:center}
+      .np-colors{display:flex;flex-direction:column;gap:5px;padding-top:5px;border-top:1px dashed rgba(255,255,255,.08)}
+      .np-color-row{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:20px}
+      .np-color-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:#a5a7b1}
+      .np-color-ctrl{display:inline-flex;align-items:center;gap:3px;flex:none}
+      .np-swatch{width:13px;height:13px;padding:0;border-radius:50%;border:1.5px solid rgba(255,255,255,.22);flex:none}
+      .np-swatch[aria-pressed="true"]{border-color:#568afa;box-shadow:0 0 0 1.5px rgba(86,138,250,.48)}
+      .np-swatch:disabled{opacity:.42;cursor:not-allowed}
+      .np-color-picker{width:20px;height:18px;padding:0;border-radius:4px;border:1px solid #2c2d35;background:#18181a;cursor:pointer;-webkit-appearance:none;appearance:none}
+      .np-color-picker::-webkit-color-swatch-wrapper{padding:2px}
+      .np-color-picker::-webkit-color-swatch{border:0;border-radius:2px}
+      .np-color-picker:disabled{opacity:.45;cursor:not-allowed}
+      .np-bold-btn{padding:1px 5px;font-size:10px;line-height:15px;font-weight:700}
+      .np-sub-label{font-size:10.5px;color:#a5a7b1;margin-top:2px}
+      .np-width-pills{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}
+      .np-width-pills .chip{font-size:10px;padding:2px 0;text-align:center}
+      .np-px-row{display:flex;align-items:center;gap:5px}
+      .np-px-row[hidden]{display:none}
+      .np-fields-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 6px}
       .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#8d8f9e;font-size:11px}
     `;
     popoverBox = document.createElement('section');
@@ -2154,6 +3863,42 @@
         syncPopoverMetricOrderControls(next);
         commitTokenPriceTop(next);
       }
+      else if (action === 'npXxyyPreset') {
+        commitNativePaneXxyyPreset();
+      }
+      else if (action === 'npReset') {
+        commitNativePaneReset();
+      }
+      else if (action === 'npToggle') {
+        const key = btn.dataset.npKey;
+        if (key) {
+          const cur = getDeBotNativePanePrefs();
+          if (Object.hasOwn(DEFAULT_NP_OPTS, key) && typeof DEFAULT_NP_OPTS[key] === 'boolean') {
+            commitNativePane({ [key]: !cur[key] });
+          }
+        }
+      }
+      else if (action === 'npColorSwatch') {
+        const key = btn.dataset.npKey;
+        const hex = cleanNpHex(btn.dataset.hex ?? btn.getAttribute?.('data-hex') ?? '', '');
+        if (key && NP_HEX_KEYS.includes(key)) {
+          syncPopoverNpColorControls(key, hex);
+          commitNativePane({ [key]: hex });
+        }
+      }
+      else if (action === 'npColorClear') {
+        const key = btn.dataset.npKey;
+        if (key && NP_HEX_KEYS.includes(key)) {
+          syncPopoverNpColorControls(key, '');
+          commitNativePane({ [key]: '' });
+        }
+      }
+      else if (action === 'npTrackWidth') {
+        const w = String(btn.dataset.npTrackW || '').trim();
+        if (NP_TRACK_WIDTHS.includes(w)) {
+          commitNativePane({ trackBoxWidth: w });
+        }
+      }
       else if (action === 'forceDark') globalThis.xxDebotPrefs?.opt('forceDark', true);
       else if (action === 'preset1m') triggerPreset();
       else if (action === 'reset') globalThis.xxDebotPrefs?.reset();
@@ -2175,6 +3920,23 @@
         const w = clampColWidth(range.value);
         syncPopoverWidthInputs(colId, w, range);
         commitColWidth(colId, w);
+        return;
+      }
+      const npPxRange = e.target?.closest?.('[data-np-track-px-range]');
+      if (npPxRange) {
+        const px = clampNpTrackBoxPx(npPxRange.value);
+        syncPopoverNpPxInputs(px, npPxRange);
+        commitNativePane({ trackBoxWidth: 'custom', trackBoxPx: px });
+        return;
+      }
+      const npColorPicker = e.target?.closest?.('[data-np-color]');
+      if (npColorPicker) {
+        const key = npColorPicker.dataset.npColor || npColorPicker.getAttribute?.('data-np-color');
+        if (key && NP_HEX_KEYS.includes(key)) {
+          const hex = cleanNpHex(npColorPicker.value, '');
+          syncPopoverNpColorControls(key, hex, npColorPicker);
+          commitNativePane({ [key]: hex });
+        }
         return;
       }
       const picker = e.target?.closest?.('[data-col-bg-picker]');
@@ -2219,6 +3981,40 @@
         commitPopoverNumberInput(num);
         return;
       }
+      const npPxRange = e.target?.closest?.('[data-np-track-px-range]');
+      if (npPxRange) {
+        const px = clampNpTrackBoxPx(npPxRange.value);
+        syncPopoverNpPxInputs(px, npPxRange);
+        commitNativePane({ trackBoxWidth: 'custom', trackBoxPx: px });
+        return;
+      }
+      const npPxNum = e.target?.closest?.('[data-np-track-px-num]');
+      if (npPxNum) {
+        const px = clampNpTrackBoxPx(npPxNum.value);
+        npPxNum.value = String(px);
+        syncPopoverNpPxInputs(px, npPxNum);
+        commitNativePane({ trackBoxWidth: 'custom', trackBoxPx: px });
+        return;
+      }
+      const npFieldCb = e.target?.closest?.('[data-np-track-field]');
+      if (npFieldCb) {
+        const fk = npFieldCb.dataset?.npTrackField ?? npFieldCb.getAttribute?.('data-np-track-field') ?? '';
+        if (NP_TRACK_FIELDS.includes(fk)) {
+          const cur = getDeBotNativePanePrefs();
+          commitNativePane({ trackFields: { ...cur.trackFields, [fk]: Boolean(npFieldCb.checked) } });
+        }
+        return;
+      }
+      const npColorPicker = e.target?.closest?.('[data-np-color]');
+      if (npColorPicker) {
+        const key = npColorPicker.dataset.npColor || npColorPicker.getAttribute?.('data-np-color');
+        if (key && NP_HEX_KEYS.includes(key)) {
+          const hex = cleanNpHex(npColorPicker.value, '');
+          syncPopoverNpColorControls(key, hex, npColorPicker);
+          commitNativePane({ [key]: hex });
+        }
+        return;
+      }
       const picker = e.target?.closest?.('[data-col-bg-picker]');
       if (picker) {
         const colId = picker.dataset.colId || picker.dataset.colBgPicker;
@@ -2232,9 +4028,19 @@
     popoverBox.addEventListener('keydown', e => {
       if (!e.isTrusted || e.key !== 'Enter') return;
       const num = e.target?.closest?.('[data-col-width-num]');
-      if (!num) return;
-      e.preventDefault?.();
-      commitPopoverNumberInput(num);
+      if (num) {
+        e.preventDefault?.();
+        commitPopoverNumberInput(num);
+        return;
+      }
+      const npPxNum = e.target?.closest?.('[data-np-track-px-num]');
+      if (npPxNum) {
+        e.preventDefault?.();
+        const px = clampNpTrackBoxPx(npPxNum.value);
+        npPxNum.value = String(px);
+        syncPopoverNpPxInputs(px, npPxNum);
+        commitNativePane({ trackBoxWidth: 'custom', trackBoxPx: px });
+      }
     });
 
     popoverBox.addEventListener('dblclick', e => {
@@ -2256,6 +4062,13 @@
     popoverBox.addEventListener('focusout', e => {
       const num = e.target?.closest?.('[data-col-width-num]');
       if (num && e.isTrusted) commitPopoverNumberInput(num);
+      const npPxNum = e.target?.closest?.('[data-np-track-px-num]');
+      if (npPxNum && e.isTrusted) {
+        const px = clampNpTrackBoxPx(npPxNum.value);
+        npPxNum.value = String(px);
+        syncPopoverNpPxInputs(px, npPxNum);
+        commitNativePane({ trackBoxWidth: 'custom', trackBoxPx: px });
+      }
       if (popoverOpen && !pointerDownInPopover) {
         setTimeout(() => {
           if (popoverOpen && !pointerDownInPopover && !getActivePopoverInput() && renderPopover()) {
@@ -2472,6 +4285,138 @@
     commitColWidth(colId, w);
   }
 
+  function getDeBotNativePaneMatchedCount() {
+    if (typeof document !== 'undefined' && document.querySelectorAll) {
+      const tagged = document.querySelectorAll('[data-xxdb-native-pane="true"]').length;
+      if (tagged > 0) return tagged;
+    }
+    return lastMatchedDbNpCount || 0;
+  }
+
+  function syncPopoverNpColorControls(key, hex, sourceEl = null) {
+    if (!popoverBox?.querySelectorAll) return;
+    const meta = DB_NP_COLOR_META.find(m => m.key === key);
+    const fb = meta?.fallback || '#18181a';
+    for (const el of popoverBox.querySelectorAll('[data-np-color="' + key + '"]') || []) {
+      if (el !== sourceEl) el.value = hex || fb;
+    }
+    for (const el of popoverBox.querySelectorAll('[data-action="npColorSwatch"][data-np-key="' + key + '"]') || []) {
+      const swHex = cleanNpHex(el.dataset?.hex ?? el.getAttribute?.('data-hex') ?? '', '');
+      el.setAttribute?.('aria-pressed', String(swHex === hex));
+    }
+  }
+
+  function syncPopoverNpPxInputs(px, sourceEl = null) {
+    if (!popoverBox?.querySelectorAll) return;
+    for (const el of popoverBox.querySelectorAll('[data-np-track-px-range],[data-np-track-px-num]') || []) {
+      if (el !== sourceEl) el.value = String(px);
+    }
+  }
+
+  function syncPopoverNativePaneControlsInPlace(activeInput) {
+    if (!popoverBox?.querySelectorAll) return;
+    const np = getDeBotNativePanePrefs();
+    const masterOn = state.mode !== 'native';
+    const npActive = masterOn && np.enabled !== false;
+    const wrap = popoverBox.querySelector?.('[data-part="native-pane"]');
+    if (wrap) {
+      if (wrap.dataset) wrap.dataset.disabled = String(!npActive);
+      wrap.setAttribute?.('data-disabled', String(!npActive));
+    }
+    const countEl = popoverBox.querySelector?.('[data-np-count="true"]');
+    if (countEl) {
+      const zh = state.language === 'zh';
+      const cnt = getDeBotNativePaneMatchedCount();
+      countEl.textContent = zh ? `已命中 ${cnt} 个` : `Matched ${cnt}`;
+      countEl.setAttribute?.('data-zero', String(cnt === 0));
+    }
+    for (const k of NP_HEX_KEYS) {
+      const picker = popoverBox.querySelector?.('[data-np-color="' + k + '"]');
+      if (picker) {
+        picker.disabled = !npActive;
+        if (picker !== activeInput && np[k]) picker.value = np[k];
+      }
+    }
+    syncPopoverNpPxInputs(clampNpTrackBoxPx(np.trackBoxPx), activeInput);
+    for (const el of popoverBox.querySelectorAll('[data-np-track-px-range],[data-np-track-px-num]') || []) {
+      el.disabled = !npActive;
+    }
+    for (const el of popoverBox.querySelectorAll('[data-np-track-field]') || []) {
+      const fk = el.dataset?.npTrackField ?? el.getAttribute?.('data-np-track-field') ?? '';
+      el.disabled = !npActive;
+      if (el !== activeInput && NP_TRACK_FIELDS.includes(fk)) {
+        el.checked = np.trackFields?.[fk] !== false;
+      }
+    }
+  }
+
+  const DB_NP_COLOR_META = Object.freeze([
+    { key: 'bg', zh: '背景色', en: 'Background', fallback: '#111114', swatches: ['', '#111114', '#09090b', '#0d1520'] },
+    { key: 'cardBg', zh: '卡片底色', en: 'Card bg', fallback: '#18181a', swatches: ['', '#18181a', '#141519', '#1e1f26'] },
+    { key: 'textColor', zh: '常规字色', en: 'Text', fallback: '#fdfbfc', swatches: ['', '#fdfbfc', '#e4e4e7'] },
+    { key: 'mutedColor', zh: '次要字色', en: 'Muted', fallback: '#8d8f9e', swatches: ['', '#8d8f9e', '#a1a1aa'] },
+    { key: 'trackTextColor', zh: '追踪字色', en: 'Track text', fallback: '#fdfbfc', swatches: ['', '#fdfbfc', '#d4d4d8'] },
+    { key: 'remarkColor', zh: '地址备注色', en: 'Remark', fallback: '#ffffff', swatches: ['', '#ffffff', '#f5ce82', '#93c5fd'], boldKey: 'remarkBold' },
+    { key: 'greenColor', zh: '绿色涨色', en: 'Green', fallback: '#25ad75', swatches: ['', '#25ad75', '#22c55e', '#10b981'], boldKey: 'greenBold' },
+    { key: 'redColor', zh: '红色跌色', en: 'Red', fallback: '#f0616d', swatches: ['', '#f0616d', '#ef4444', '#f43f5e'] }
+  ]);
+  const DB_NP_WIDTH_META = Object.freeze([
+    { key: 'auto', zh: '自动', en: 'Auto' },
+    { key: 'compact', zh: '紧凑', en: 'Compact' },
+    { key: 'normal', zh: '标准', en: 'Normal' },
+    { key: 'wide', zh: '宽', en: 'Wide' },
+    { key: 'custom', zh: '自定义', en: 'Custom' }
+  ]);
+  const DB_NP_FIELD_META = Object.freeze([
+    { key: 'pct24h', zh: '24h涨幅', en: '24h%' },
+    { key: 'mc', zh: '市值', en: 'MC' },
+    { key: 'amount', zh: '金额', en: 'Amount' },
+    { key: 'time', zh: '时间', en: 'Time' },
+    { key: 'wallet', zh: '钱包', en: 'Wallet' },
+    { key: 'quickBuy', zh: '快买', en: 'Buy' }
+  ]);
+
+  function buildNativePanePopoverHtml(zh) {
+    const np = getDeBotNativePanePrefs();
+    const masterOn = state.mode !== 'native';
+    const npActive = masterOn && np.enabled !== false;
+    const npCount = getDeBotNativePaneMatchedCount();
+    const title = escHtml(zh ? '原生分栏增强' : 'Native Split Panel');
+    const countLabel = escHtml(zh ? `已命中 ${npCount} 个` : `Matched ${npCount}`);
+    const enableLabel = escHtml(zh ? '已启用' : 'Enabled');
+    const alignLabel = escHtml(zh ? '一键对齐 XXYY 配色' : 'Align XXYY Colors');
+    const resetLabel = escHtml(zh ? '恢复默认' : 'Reset');
+    const nativeHintHtml = !masterOn
+      ? `<div class="np-hint" data-np-hint="master-native">${escHtml(zh ? '总开关为原版时不会生效；请将总开关切为 XXYY（并可保留 侧边栏: DeBot）以启用原生分栏增强。' : 'Master mode is Native — switch master to XXYY (with Sidebar: DeBot) to enable.')}</div>`
+      : '';
+    const colorsHtml = DB_NP_COLOR_META.map(item => {
+      const curHex = cleanNpHex(np[item.key], '');
+      const pickerVal = curHex || item.fallback;
+      const lbl = escHtml(zh ? item.zh : item.en);
+      const swHtml = item.swatches.map(sw => {
+        const bgStyle = sw || 'linear-gradient(135deg,#27272b 45%,#52525b 55%)';
+        const tip = sw || (zh ? '默认' : 'Default');
+        return `<button type="button" class="np-swatch" data-action="npColorSwatch" data-np-key="${item.key}" data-hex="${sw}" aria-pressed="${curHex === sw}" title="${escHtml(tip)}" aria-label="${lbl} ${escHtml(tip)}" style="background:${bgStyle}" ${npActive ? '' : 'disabled'}></button>`;
+      }).join('');
+      const boldHtml = item.boldKey
+        ? `<button type="button" class="chip np-bold-btn" data-action="npToggle" data-np-key="${item.boldKey}" aria-pressed="${Boolean(np[item.boldKey])}" title="${escHtml(zh ? '加粗' : 'Bold')}" ${npActive ? '' : 'disabled'}>B</button>`
+        : '';
+      return `<div class="np-color-row"><span class="np-color-label">${lbl}</span><div class="np-color-ctrl">${swHtml}<input type="color" class="np-color-picker" data-np-color="${item.key}" value="${pickerVal}" aria-label="${lbl}" ${npActive ? '' : 'disabled'}>${boldHtml}<button type="button" class="col-bg-reset" data-action="npColorClear" data-np-key="${item.key}" title="${resetLabel}" aria-label="${lbl} ${resetLabel}" ${npActive ? '' : 'disabled'}>↺</button></div></div>`;
+    }).join('');
+    const toggles = [
+      ['show24h', zh ? '显示 24h 涨幅' : 'Show 24h %'],
+      ['favPctTop', zh ? '自选/热门涨幅在上' : 'Pct on top'],
+      ['favPctBold', zh ? '涨幅字体加粗' : 'Bold pct'],
+      ['favMcPriceSwap', zh ? '自选/热门: 交易量→市值·市值→价格' : 'Watch/Hot: Vol→MC · MC→Price'],
+      ['dividers', zh ? '行间分割线' : 'Dividers'],
+      ['navDrawer', zh ? '原生导航抽屉' : 'Nav drawer']
+    ].map(([k, txt]) => `<button type="button" class="chip" data-action="npToggle" data-np-key="${k}" aria-pressed="${Boolean(np[k])}" ${npActive ? '' : 'disabled'}>${escHtml(txt)}</button>`).join('');
+    const widthPillsHtml = DB_NP_WIDTH_META.map(w => `<button type="button" class="chip" data-action="npTrackWidth" data-np-track-w="${w.key}" aria-pressed="${np.trackBoxWidth === w.key}" ${npActive ? '' : 'disabled'}>${escHtml(zh ? w.zh : w.en)}</button>`).join('');
+    const px = clampNpTrackBoxPx(np.trackBoxPx);
+    const fieldsHtml = DB_NP_FIELD_META.map(f => `<label class="view-zoom-scope"><input type="checkbox" data-np-track-field="${f.key}" ${np.trackFields?.[f.key] !== false ? 'checked' : ''} ${npActive ? '' : 'disabled'}><span>${escHtml(zh ? f.zh : f.en)}</span></label>`).join('');
+    return `<div class="mod np-mod" data-part="native-pane" data-disabled="${!npActive}"><div class="np-head"><span class="np-head-left"><span class="mod-name">${title}</span><span class="np-count" data-np-count="true" data-zero="${npCount === 0}">${countLabel}</span></span><button type="button" class="chip" data-action="npToggle" data-np-key="enabled" aria-pressed="${np.enabled !== false}" ${masterOn ? '' : 'disabled'}>${enableLabel}</button></div>${nativeHintHtml}<div class="np-actions"><button type="button" class="chip" data-action="npXxyyPreset" ${masterOn ? '' : 'disabled'}>${alignLabel}</button><button type="button" class="chip" data-action="npReset" ${masterOn ? '' : 'disabled'}>${resetLabel}</button></div><div class="np-body"><div class="np-colors">${colorsHtml}</div><div class="chips">${toggles}</div><div class="np-sub-label">${escHtml(zh ? 'Track 信息框宽度' : 'Track box width')}</div><div class="np-width-pills" role="group">${widthPillsHtml}</div><div class="np-px-row" ${np.trackBoxWidth === 'custom' ? '' : 'hidden'}><input type="range" class="col-width-range" style="flex:1" data-np-track-px-range="true" min="120" max="420" step="4" value="${px}" ${npActive ? '' : 'disabled'}><input type="number" class="col-width-num" data-np-track-px-num="true" min="120" max="420" step="4" value="${px}" ${npActive ? '' : 'disabled'}><span class="col-width-unit">px</span></div><div class="np-sub-label">${escHtml(zh ? 'Track 显示字段' : 'Track fields')}</div><div class="np-fields-grid">${fieldsHtml}</div></div></div>`;
+  }
+
   function renderPopover() {
     if (!popoverBox) return false;
     const c = t();
@@ -2489,6 +4434,7 @@
       syncPopoverMetricOrderControlsInPlace(sidebarOn);
       syncPopover24hControlsInPlace(sidebarOn);
       syncPopoverViewZoomControlsInPlace(activeInput);
+      syncPopoverNativePaneControlsInPlace(activeInput);
       syncChartStateUI();
       return false;
     }
@@ -2550,12 +4496,14 @@
     const scopeDict = VIEW_ZOOM_SCOPE_LABELS[zh ? 'zh' : 'en'];
     const viewZoomHtml = `<div class="mod view-zoom-mod" data-part="view-zoom"><div class="view-zoom-head"><span class="mod-name">${zoomTitle}</span><div class="view-zoom-meta"><span class="view-zoom-val" data-view-zoom-val="true">${escHtml(formatViewZoomVal(vz, zh))}</span><button type="button" class="view-zoom-reset" data-action="viewZoomReset" data-view-zoom-reset="true" title="${zoomResetTip}" aria-label="${zoomResetTip}" ${vz <= VIEW_ZOOM_MIN ? 'disabled' : ''}>↺</button></div></div><input type="range" class="view-zoom-range" data-action="viewZoom" data-view-zoom-range="true" min="${VIEW_ZOOM_MIN}" max="${VIEW_ZOOM_MAX}" step="0.5" value="${vz}" aria-label="${zoomTitle}"><div class="view-zoom-presets" data-part="view-zoom-presets" role="group" aria-label="${zoomPresetsLabel}">${VIEW_ZOOM_PRESETS.map(p => `<button type="button" class="view-zoom-preset" data-action="viewZoomPreset" data-view-zoom-preset="${p}" aria-pressed="${vz === p}">${p}x</button>`).join('')}</div><div class="view-zoom-scopes" data-part="view-zoom-scopes" role="group" aria-label="${zoomScopesLabel}">${VIEW_ZOOM_SCOPE_KEYS.map(k => `<label class="view-zoom-scope"><input type="checkbox" data-view-zoom-scope="${k}" ${sc[k] ? 'checked' : ''} aria-label="${escHtml(scopeDict[k])}"><span>${escHtml(scopeDict[k])}</span></label>`).join('')}</div></div>`;
     const rawChart = findChartFrame();
+    const npDiagCount = getDeBotNativePaneMatchedCount();
     const diagItems = [
       [zh ? '底色' : 'Surface', root.hasAttribute('data-xxyy-debot-surface') ? 'yes' : 'no', root.hasAttribute('data-xxyy-debot-surface') ? '✓' : '—'],
       [zh ? 'K线' : 'Chart', document.querySelector('iframe[data-xxdb-chart="xxyy"]') ? 'yes' : 'no', document.querySelector('iframe[data-xxdb-chart="xxyy"]') ? '✓' : (rawChart ? '…' : '—')],
       [zh ? '看板' : 'Board', document.querySelector('[data-xxdb-dashboard]') ? 'yes' : 'no', document.querySelector('[data-xxdb-dashboard]') ? '✓' : '—'],
       [zh ? '面板' : 'Panels', document.querySelector('[data-xxdb-footer],[data-xxdb-trade-pane]') ? 'yes' : 'no', document.querySelector('[data-xxdb-footer],[data-xxdb-trade-pane]') ? '✓' : '—'],
-      [zh ? '边栏' : 'Sidebar', document.querySelector('[data-xxdb-sb-dock]') ? 'yes' : 'no', document.querySelector('[data-xxdb-sb-dock]') ? '✓' : '—']
+      [zh ? '边栏' : 'Sidebar', document.querySelector('[data-xxdb-sb-dock]') ? 'yes' : 'no', document.querySelector('[data-xxdb-sb-dock]') ? '✓' : '—'],
+      [zh ? '原生分栏' : 'Split', npDiagCount > 0 ? 'yes' : 'no', npDiagCount > 0 ? String(npDiagCount) : '—']
     ];
 
     const segHtml = (k, cur) => `
@@ -2611,6 +4559,7 @@
           ${colFontPresetsHtml}
           ${tokenOrderHtml}
         </div>
+        ${buildNativePanePopoverHtml(zh)}
         <div class="mod">
           <div class="mod-main"><span class="mod-name">${c.badgesTitle}</span></div>
           <div class="chips">${chipHtml('headerToken24h', state.mode !== 'native')}</div>
@@ -2700,20 +4649,21 @@
   }
 
   function syncChartPollTimer() {
-    const needed = Boolean(ready && state.allowed && state.parts.chart === 'xxyy' && !isHidden());
+    const needed = Boolean(ready && state.opts?.enabled !== false && state.allowed && state.parts.chart === 'xxyy' && !isHidden());
     if (!needed) {
       stopChartPoll();
       return;
     }
     if (!chartPollTimer) {
       chartPollTimer = setInterval(() => {
-        if (isHidden()) return;
+        if (isHidden() || state.opts?.enabled === false) return;
         ensureChartBar();
       }, 1500);
     }
   }
 
   function syncUI() {
+    if (state.opts?.enabled === false) return;
     ensureTrigger();
     ensureQuickNav();
     ensureChartBar();
@@ -2725,14 +4675,184 @@
   }
 
   function watchBody() {
+    if (state.opts?.enabled === false) return;
     if (document.body && observedBody !== document.body) {
       observedBody = document.body;
       bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-color-mode'] });
     }
   }
 
+  function emitTapEnabled(enabled) {
+    const val = Boolean(enabled);
+    if (lastTapEnabledEmitted === val) return;
+    lastTapEnabledEmitted = val;
+    try {
+      if (typeof document?.dispatchEvent === 'function') {
+        const ev = typeof CustomEvent === 'function'
+          ? new CustomEvent('xxyy:tap-enabled', { detail: { enabled: val } })
+          : { type: 'xxyy:tap-enabled', detail: { enabled: val } };
+        document.dispatchEvent(ev);
+      }
+    } catch {}
+  }
+
+  function clearAllTimers() {
+    stopChartPoll();
+    if (scanTimer) {
+      clearTimeout(scanTimer);
+      scanTimer = 0;
+    }
+    if (scanRafId) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scanRafId);
+      scanRafId = 0;
+    }
+    if (presetSyncTimer) {
+      clearTimeout(presetSyncTimer);
+      presetSyncTimer = 0;
+    }
+    if (dbNpBatchTimer) {
+      clearTimeout(dbNpBatchTimer);
+      dbNpBatchTimer = 0;
+    }
+    dbNpBatchScheduled = false;
+    dbNpPendingTokens.clear();
+  }
+
+  function disconnectObservers() {
+    bodyObserver.disconnect();
+    observedBody = null;
+    rootAttrObserver.disconnect();
+    subtreeObserver.disconnect();
+    chartWatchMut?.disconnect();
+    chartWatchMut = null;
+    chartFrameRef = null;
+    observersConnected = false;
+  }
+
+  function connectObservers() {
+    if (state.opts?.enabled === false) return;
+    if (!observersConnected) {
+      rootAttrObserver.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
+      subtreeObserver.observe(root, { subtree: true, childList: true });
+      observersConnected = true;
+    }
+    watchBody();
+  }
+
+  function stripAllDeBotAttributes() {
+    const partNames = globalThis.xxDebotPrefs?.parts || ['surface', 'chart', 'dashboard', 'panels', 'sidebar'];
+    const knownAttrs = [
+      'data-xxyy-debot-mode',
+      'data-xxyy-debot-lang',
+      ...partNames.map(k => 'data-xxyy-debot-' + k),
+      'data-xxyy-debot-chart-density',
+      'data-xxyy-debot-sidebar-collapsed',
+      'data-xxyy-debot-view-zoom',
+      'data-xxyy-debot-view-zoom-chart',
+      'data-xxyy-debot-view-zoom-dashboard',
+      'data-xxyy-debot-view-zoom-panels',
+      'data-xxyy-debot-view-zoom-sidebar',
+      'data-xxyy-debot-token-price-top',
+      'data-xxyy-debot-native-pane',
+      'data-xxyy-debot-trigger-preset',
+      'data-xxdb-spa-nav',
+      'data-xxyy-db-sync-metrics'
+    ];
+    for (const k of knownAttrs) attr(root, k, null);
+    if (root.attributes && typeof root.attributes[Symbol.iterator] === 'function') {
+      for (const a of [...root.attributes]) {
+        if (a?.name?.startsWith('data-xxyy-debot-') && a.name !== 'data-xxyy-debot-disabled') {
+          root.removeAttribute?.(a.name);
+        }
+      }
+    }
+    if (typeof root.style?.getPropertyValue !== 'function' || root.style.getPropertyValue('--xx-view-ui-zoom')) {
+      root.style?.removeProperty?.('--xx-view-ui-zoom');
+    }
+  }
+
+  function disableDeBot() {
+    isDisabledState = true;
+    state.allowed = false;
+    clearAllTimers();
+    disconnectObservers();
+
+    attr(root, 'data-xxyy-tap-disabled', 'true');
+    attr(root, 'data-xxyy-debot-disabled', 'true');
+    emitTapEnabled(false);
+
+    stripAllDeBotAttributes();
+    const np = getDeBotNativePanePrefs();
+    applyDeBotNativePaneStyles(np, false, state.language);
+    syncDeBotNativeSplitPanes({ np, active: false, lang: state.language });
+
+    clearAttrEverywhere('data-xxdb-footer');
+    clearAttrEverywhere('data-xxdb-trade-pane');
+    clearAttrEverywhere('data-xxdb-dashboard');
+    clearAttrEverywhere('data-xxdb-token-bar');
+    clearAttrEverywhere('data-xxdb-topstrip-hidden');
+    lastFooterEl = null;
+    lastTradePaneEl = null;
+    lastDashEl = null;
+    lastWantSurface = false;
+    removeAllHeaderToken24hBadges(document);
+
+    closePopover();
+    popoverHost?.remove?.();
+    popoverHost = null;
+    popoverShadow = null;
+    popoverBox = null;
+    popoverOpen = false;
+    lastAnchor = null;
+    lastPopoverHtml = '';
+    pointerDownInPopover = false;
+
+    triggerHost?.remove?.();
+    triggerHost = null;
+    triggerRefs = null;
+    floatingMode = false;
+    rejectedHeader = null;
+
+    chartBarHost?.remove?.();
+    chartBarHost = null;
+    chartBarRefs = null;
+
+    quickNavHost?.remove?.();
+    quickNavHost = null;
+    quickNavSig = '';
+    closeQuickNavPop();
+    for (const stale of document.querySelectorAll?.('[data-xxdb-quicknav], [data-xxdb-quicknav-pop], [data-xxyy-debot-trigger], [data-xxyy-debot-chart-bar], [data-xxyy-debot-popover-host]') || []) {
+      stale.remove?.();
+    }
+
+    globalThis.xxDebotSidebarSync?.(false, state.language, { ...(state.opts || {}), enabled: false });
+    invalidateDarkPageCache();
+    invalidateStructureCaches(true);
+    chartParentPosCache = new WeakMap();
+    if (typeof root.getAttribute === 'function') {
+      lastAppliedRootStyleAttr = root.getAttribute('style') || '';
+    }
+  }
+
   function apply() {
     if (!ready) return;
+    if (state.opts?.enabled === false) {
+      disableDeBot();
+      return;
+    }
+    const wasDisabled = isDisabledState
+      || root.getAttribute?.('data-xxyy-debot-disabled') === 'true'
+      || root.getAttribute?.('data-xxyy-tap-disabled') === 'true';
+    if (wasDisabled) {
+      isDisabledState = false;
+      attr(root, 'data-xxyy-tap-disabled', null);
+      attr(root, 'data-xxyy-debot-disabled', null);
+      invalidateDarkPageCache();
+      invalidateStructureCaches(true);
+      chartParentPosCache = new WeakMap();
+    }
+    emitTapEnabled(true);
+    connectObservers();
     watchBody();
     const allowed = isDeBotDarkPage(Boolean(state.opts.forceDark)) && !forced.matches;
     const on = allowed && state.mode !== 'native';
@@ -2764,42 +4884,91 @@
       root.style?.removeProperty?.('--xx-view-ui-zoom');
     }
 
+    const np = getDeBotNativePanePrefs();
+    applyDeBotNativePaneStyles(np, isDeBotNativePaneActive(np), state.language);
+    if (typeof root.getAttribute === 'function') {
+      lastAppliedRootStyleAttr = root.getAttribute('style') || '';
+    }
+    tagStructure();
+    globalThis.xxDebotSidebarSync?.(root.hasAttribute('data-xxyy-debot-sidebar'), state.language, state.opts);
+    syncUI();
+  }
+
+  const SCAN_THROTTLE_MS = 100;
+
+  function runScanCycle() {
+    if (!ready || state.opts?.enabled === false || isHidden()) return;
+    lastScanRunAt = Date.now();
     tagStructure();
     globalThis.xxDebotSidebarSync?.(root.hasAttribute('data-xxyy-debot-sidebar'), state.language, state.opts);
     syncUI();
   }
 
   function scheduleScan(delay = 140) {
+    if (state.opts?.enabled === false) return;
+    const now = Date.now();
+    const minWait = delay <= 16 ? delay : Math.max(delay, lastScanRunAt ? Math.max(0, SCAN_THROTTLE_MS - (now - lastScanRunAt)) : delay);
     if (scanTimer) {
-      if (delay >= 140) return;
+      if (minWait >= 140) return;
       clearTimeout(scanTimer);
     }
     scanTimer = setTimeout(() => {
       scanTimer = 0;
-      if (ready) {
-        tagStructure();
-        globalThis.xxDebotSidebarSync?.(root.hasAttribute('data-xxyy-debot-sidebar'), state.language, state.opts);
-        syncUI();
+      if (!ready || state.opts?.enabled === false || isHidden()) return;
+      if (typeof requestAnimationFrame === 'function') {
+        if (scanRafId) return;
+        scanRafId = requestAnimationFrame(() => {
+          scanRafId = 0;
+          runScanCycle();
+        });
+      } else {
+        runScanCycle();
       }
-    }, delay);
+    }, minWait);
   }
 
-  const bodyObserver = new MutationObserver(apply);
-  new MutationObserver(apply).observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
-  new MutationObserver(records => {
+  const bodyObserver = new MutationObserver(() => {
+    if (state.opts?.enabled === false) return;
+    invalidateDarkPageCache();
+    apply();
+  });
+  const rootAttrObserver = new MutationObserver(records => {
+    if (state.opts?.enabled === false) return;
+    const arr = Array.isArray(records) ? records : [];
+    const onlySelfStyle = arr.length > 0 && arr.every(r => r?.attributeName === 'style')
+      && typeof root.getAttribute === 'function'
+      && (root.getAttribute('style') || '') === lastAppliedRootStyleAttr;
+    if (onlySelfStyle) return;
+    if (!arr.length || arr.some(r => r?.attributeName !== 'style')) {
+      invalidateDarkPageCache();
+    }
+    apply();
+  });
+  const subtreeObserver = new MutationObserver(records => {
+    if (state.opts?.enabled === false) return;
     if (location.href !== lastHref) {
       lastHref = location.href;
+      invalidateStructureCaches(true);
       if (!isHidden()) scheduleScan(16);
       return;
     }
     if (isHidden()) return;
     if (!Array.isArray(records) || records.length === 0 || records.some(r => !isOwnMutRecord(r))) {
+      invalidateStructureCaches(true);
       scheduleScan(root.hasAttribute('data-xxyy-debot-sidebar') && !document.querySelector('[data-xxdb-sb-dock]') ? 16 : 90);
     }
-  }).observe(root, { subtree: true, childList: true });
-  root.addEventListener?.('xxdb:spa-nav', () => scheduleScan(16));
+  });
+  if (typeof globalThis.xxDebotPrefs?.isEnabled !== 'function' || globalThis.xxDebotPrefs.isEnabled() !== false) {
+    connectObservers();
+  }
+  root.addEventListener?.('xxdb:spa-nav', () => {
+    if (state.opts?.enabled === false) return;
+    invalidateStructureCaches(true);
+    scheduleScan(16);
+  });
 
   document.addEventListener?.('pointerdown', e => {
+    if (state.opts?.enabled === false) return;
     const path = e.composedPath?.() || [];
     if (quickNavPopHost && !path.includes(quickNavPopHost) && (!quickNavHost || !path.includes(quickNavHost))) {
       closeQuickNavPop();
@@ -2814,6 +4983,7 @@
   }, true);
 
   document.addEventListener?.('keydown', e => {
+    if (state.opts?.enabled === false) return;
     if (e.key === 'Escape') {
       if (quickNavPopHost) closeQuickNavPop();
       if (popoverOpen) closePopover();
@@ -2832,25 +5002,45 @@
   }, true);
 
   window.addEventListener?.('resize', () => {
+    if (!ready || state.opts?.enabled === false) return;
     rejectedHeader = null;
+    invalidateStructureCaches(true);
+    chartParentPosCache = new WeakMap();
     if (popoverOpen) positionPopover(lastAnchor);
     if (quickNavPopHost) positionQuickNavPop(quickNavPopHost, quickNavPopAnchor);
     ensureTrigger();
     ensureQuickNav();
     ensureChartBar();
   });
-  window.addEventListener?.('popstate', () => { lastHref = location.href; scheduleScan(60); });
-  window.addEventListener?.('hashchange', () => { lastHref = location.href; scheduleScan(60); });
+  window.addEventListener?.('popstate', () => {
+    if (state.opts?.enabled === false) return;
+    lastHref = location.href;
+    invalidateStructureCaches(true);
+    scheduleScan(60);
+  });
+  window.addEventListener?.('hashchange', () => {
+    if (state.opts?.enabled === false) return;
+    lastHref = location.href;
+    invalidateStructureCaches(true);
+    scheduleScan(60);
+  });
   window.addEventListener?.('xxdb:tok-metrics-updated', () => {
-    if (ready && !isHidden()) syncHeaderToken24h();
+    if (ready && state.opts?.enabled !== false && !isHidden()) {
+      syncHeaderToken24h();
+      syncDeBotNativeSplitPanes({ useCache: true });
+    }
   });
   window.addEventListener?.('storage', ev => {
     if (!ev || !ev.key || ev.key === HEADER_METRICS_CACHE_KEY) {
-      if (ready && !isHidden()) syncHeaderToken24h();
+      if (ready && state.opts?.enabled !== false && !isHidden()) {
+        syncHeaderToken24h();
+        syncDeBotNativeSplitPanes({ useCache: true });
+      }
     }
   });
   window.addEventListener?.('message', ev => {
     try {
+      if (state.opts?.enabled === false) return;
       const expectedOrigin = typeof location !== 'undefined' ? location.origin : '';
       if (!expectedOrigin || expectedOrigin === 'null' || ev?.origin !== expectedOrigin) return;
       const d = ev?.data;
@@ -2859,19 +5049,22 @@
       if (
         d.transport !== 'ws' && d.transport !== 'sse'
         && !p.startsWith('/api/dashboard/token/')
+        && !p.startsWith('/api/market/token/info')
         && !p.startsWith('/api/dashboard/chain/')
         && !p.startsWith('/api/token/')
         && !p.startsWith('/api/self-select/token/')
       ) return;
       const pageTok = parseDeBotTokenPage();
-      if (ingestDeBotHeaderTapPayload(d.body, pageTok?.chain || '', pageTok?.addr || '') && pageTok && ready && !isHidden()) {
-        syncHeaderToken24h();
+      const isFeedMsg = d.transport === 'ws' || d.transport === 'sse' || p.startsWith('/api/dashboard/chain/') || p.startsWith('/api/self-select/token/');
+      if (ingestDeBotHeaderTapPayload(d.body, pageTok?.chain || '', isFeedMsg ? '' : (pageTok?.addr || '')) && ready && !isHidden()) {
+        if (pageTok) syncHeaderToken24h();
+        syncDeBotNativeSplitPanes({ useCache: true });
       }
     } catch {}
   });
   function markActiveTerminalSite() {
     try {
-      if (!isHidden() && typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
+      if (state.opts?.enabled !== false && !isHidden() && typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
         chrome.storage.local.set({ active_terminal_site: 'debot', active_terminal_ts: Date.now() });
       }
     } catch {}
@@ -2879,35 +5072,42 @@
 
   window.addEventListener?.('focus', markActiveTerminalSite);
   document.addEventListener?.('visibilitychange', () => {
+    if (state.opts?.enabled === false) return;
     if (isHidden()) {
       stopChartPoll();
-      clearTimeout(scanTimer);
-      scanTimer = 0;
+      if (scanTimer) {
+        clearTimeout(scanTimer);
+        scanTimer = 0;
+      }
+      if (scanRafId) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scanRafId);
+        scanRafId = 0;
+      }
     } else if (ready) {
       markActiveTerminalSite();
       apply();
     }
   });
   window.addEventListener?.('pagehide', () => {
-    stopChartPoll();
-    clearTimeout(scanTimer);
-    scanTimer = 0;
-    chartWatchMut?.disconnect();
-    chartWatchMut = null;
-    chartFrameRef = null;
+    clearAllTimers();
+    disconnectObservers();
   });
   window.addEventListener?.('pageshow', () => {
-    if (ready && !isHidden()) apply();
+    if (ready && state.opts?.enabled !== false && !isHidden()) apply();
   });
-  forced.addEventListener?.('change', apply);
+  forced.addEventListener?.('change', () => {
+    if (ready && state.opts?.enabled !== false) apply();
+  });
 
   globalThis.xxDebotSync = () => apply();
 
   globalThis.xxDebotPrefs?.watch((m, l, choices, options) => {
+    const prevForceDark = Boolean(state.opts?.forceDark);
     state.mode = m;
     state.language = l;
     state.parts = choices;
-    state.opts = options || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...globalThis.xxDebotPrefs.defaults };
+    state.opts = options || { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...globalThis.xxDebotPrefs.defaults };
+    if (Boolean(state.opts?.forceDark) !== prevForceDark) invalidateDarkPageCache();
     ready = true;
     apply();
   });

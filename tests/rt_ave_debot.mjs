@@ -809,6 +809,34 @@ async function testAve() {
   ah.readRecentStorage();
   assert.equal((lsGetCounts.get('xxyy_ave_recent_v1') || 0) > getCountBeforeLen, true, 'localStorage.length change must invalidate Ave recent memo');
 
+  // v1.6.0: zero automatic feeder iframes + rich native Ave social push preservation
+  assert.equal(doc.querySelectorAll('iframe[data-xxav-frame], iframe[data-xxav-sb-frame]').length, 0, 'Ave spawns zero automatic feeder iframes');
+  ah.handleTapMessage({
+    origin: 'https://ave.ai',
+    source: ctx.window,
+    data: {
+      __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'public_twitter',
+      body: {
+        event: 'public_twitter',
+        data: {
+          post: {
+            tweet_id: 'avRichRt105',
+            url: 'https://x.com/averich/status/99105',
+            content: 'Rich Ave push $AVRT',
+            content_zh: 'Ave 富文本推送 AVRT',
+            verified: true,
+            author: { name: 'AveRich', username: 'averich', profile_pic: 'https://pbs.twimg.com/ar.jpg' },
+            medias: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/ar1.jpg' }, { type: 'photo', media_url_https: 'https://pbs.twimg.com/ar2.jpg' }],
+            linkCard: { url: 'https://ave.example.org/post', domain: 'ave.example.org', title: 'Ave Card Title' },
+            quoted_tweet: { author: { name: 'QAv', username: 'qav' }, content: 'Ave Quoted' }
+          }
+        }
+      }
+    }
+  });
+  const avTwRich = (ah.getCache('all', 'twitter') || []).find(x => x.author === 'AveRich');
+  assert.ok(avTwRich && avTwRich.images?.length === 2 && avTwRich.linkCard?.title === 'Ave Card Title' && avTwRich.quoted?.body?.includes('Ave Quoted'), 'Ave rich WS push preserves multi-images, linkCard & quoted_tweet');
+
   ctx.xxAveSidebarSync(false);
 }
 
@@ -1100,6 +1128,38 @@ async function testDebot() {
   });
   const twAll = dh.getCache('all', 'twitter_all');
   assert.ok(twAll && twAll.some(x => x.handle === '@toly' && x.body.includes('Optimistic Racer')), 'Real DeBot social-user-twitter Payload JSON unwrapped into twitter_all');
+
+  // v1.6.0: zero automatic feeder iframes + rich native DeBot social push preservation
+  assert.equal(doc.querySelectorAll('iframe[data-xxdb-sb-frame]').length, 0, 'DeBot spawns zero automatic feeder iframes on boot/poll');
+  ctx.window.dispatchEvent({
+    type: 'message',
+    origin: 'https://debot.ai',
+    source: ctx.window,
+    data: {
+      __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'social-user-twitter',
+      body: {
+        type: 'socket-event', kind: 'portal', event: 'social-user-twitter',
+        args: [{
+          Payload: JSON.stringify({
+            event_type: 'tweet',
+            doc_id: 'dbRichRt105',
+            tweet: {
+              tweet_id: 'dbRichRt105',
+              link: 'https://x.com/dbrich/status/99106',
+              text: 'Rich DeBot push $DBRT',
+              text_translate: { zh: 'DeBot 富文本推送 DBRT' },
+              pictures: ['https://pbs.twimg.com/dr1.jpg', 'https://pbs.twimg.com/dr2.jpg'],
+              linkCard: { url: 'https://debot.example.org/post', domain: 'debot.example.org', title: 'DeBot Card Title' },
+              quoted_post: { user: { name: 'QDb', username: 'qdb' }, text: 'DeBot Quoted' },
+              user: { name: 'DbRich', username: 'dbrich', avatar: 'https://pbs.twimg.com/dr.jpg', verification: { verified_type: 'Business' } }
+            }
+          })
+        }]
+      }
+    }
+  });
+  const dbTwRich = (dh.getCache('all', 'twitter_all') || []).find(x => x.handle === '@dbrich');
+  assert.ok(dbTwRich && dbTwRich.images?.length === 2 && dbTwRich.linkCard?.title === 'DeBot Card Title' && dbTwRich.quote?.body?.includes('DeBot Quoted'), 'DeBot rich WS push preserves multi-images, linkCard & quoted_post');
 
   ctx.xxDebotSidebarSync(false);
 }

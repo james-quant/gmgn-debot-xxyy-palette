@@ -2,7 +2,7 @@
 (() => {
   if (globalThis.xxUiSync) return;
   const root = document.documentElement;
-  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.5.2';
+  const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.6.0';
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
   const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
   const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
@@ -103,11 +103,13 @@
   };
 
   let triggerHost, triggerRefs, floatingMode = false, floatBottom = 44, rejectedHeader = null;
+  let cachedTriggerHeader = null, cachedTriggerParent = null;
   let footerHost, footerRefs;
   let popoverHost, popoverShadow, popoverBox, popoverOpen = false, lastAnchor = null, lastPopoverHtml = '', pointerDownInPopover = false;
-  let chartBarHost, chartBarRefs, chartFrameRef = null;
-  let chartWatchMut = null, chartPollTimer = 0;
-  let riskWatchMut = null, riskSyncTimer = 0;
+  let chartBarHost, chartBarRefs, chartFrameRef = null, verifiedChartParent = null;
+  let chartWatchMut = null, chartPollTimer = 0, chartPollRaf = 0;
+  let riskWatchMut = null, riskSyncTimer = 0, riskSyncRaf = 0, resizeRaf = 0;
+  const isSiteDisabled = () => state.opts?.enabled === false;
 
   const OWN_MUT_SEL = '[data-xx-risk-badge],[data-xx-header-24h],[data-xxyy-trigger],[data-xxyy-switch],[data-xxyy-popover-host],[data-xxyy-chart-bar],[data-xxsb-dock],[data-xxsb],[data-xxsb-frame],[data-xx-part],[data-xxw-view],[data-xxw-tools]';
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
@@ -387,17 +389,40 @@
     return String(riskBar.textContent || '').replace(/[\u200b\ue000-\uf8ff]/gu, '').replace(/\s+/g, ' ').trim();
   }
 
+  function isHiddenNativeEl(el) {
+    if (!el) return true;
+    if (el.hidden || el.getAttribute?.('hidden') != null) return true;
+    if (el.closest?.('[hidden], [aria-hidden="true"]')) return true;
+    if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return true;
+    try {
+      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
+    } catch {}
+    return false;
+  }
+
   function syncRiskBanner(doc = document, active = true) {
     if (!doc?.querySelectorAll) return { mounted: false, reason: 'no-dom' };
+    // Batch DOM reads before performing cleanup/injection writes.
+    const movedEls = [...(doc.querySelectorAll('[data-xx-risk-moved]') || [])];
+    const hostEls = [...(doc.querySelectorAll('[data-xx-risk-host]') || [])];
+    const badgeEls = [...(doc.querySelectorAll('[data-xx-risk-badge]') || [])];
+    const hdr24Els = [...(doc.querySelectorAll('[data-xx-header-24h="true"]') || [])];
+
     const cleanup = (keepRisk = null, keepHost = null, keepBadge = null) => {
-      for (const el of doc.querySelectorAll('[data-xx-risk-moved]')) {
+      for (const el of movedEls) {
         if (el !== keepRisk) el.removeAttribute('data-xx-risk-moved');
       }
-      for (const el of doc.querySelectorAll('[data-xx-risk-host]')) {
+      for (const el of hostEls) {
         if (el !== keepHost) el.removeAttribute('data-xx-risk-host');
       }
-      for (const el of doc.querySelectorAll('[data-xx-risk-badge]')) {
+      for (const el of badgeEls) {
         if (el !== keepBadge) el.remove();
+      }
+      for (const hdr of hdr24Els) {
+        if (!keepHost || hdr.parentElement !== keepHost) {
+          if (hdr.getAttribute?.('data-has-risk') !== 'false') hdr.setAttribute('data-has-risk', 'false');
+        }
       }
     };
 
@@ -406,12 +431,7 @@
       return { mounted: false, reason: 'disabled' };
     }
 
-    const isHiddenNative = el => {
-      if (!el) return true;
-      if (el.hidden || el.getAttribute?.('hidden') != null) return true;
-      if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return true;
-      return false;
-    };
+    const isHiddenNative = isHiddenNativeEl;
 
     const riskBars = [...doc.querySelectorAll('[data-sentry-component="RiskBar"]')];
     const riskBar = riskBars.find(el => !isHiddenNative(el) && extractRiskText(el, findRiskCloseButton(el))) || null;
@@ -435,6 +455,9 @@
     }
 
     let badge = host.querySelector?.('[data-xx-risk-badge]') || null;
+    const hdr24 = !badge ? (host.querySelector?.('[data-xx-header-24h="true"]') || null) : null;
+    const curRiskMoved = riskBar.getAttribute?.('data-xx-risk-moved');
+    const curRiskHost = host.getAttribute?.('data-xx-risk-host');
     if (!badge) {
       badge = doc.createElement('div');
       badge.setAttribute('data-xx-risk-badge', 'true');
@@ -469,7 +492,6 @@
       });
 
       badge.append(iconEl, textEl, closeEl);
-      const hdr24 = host.querySelector?.('[data-xx-header-24h="true"]') || null;
       if (hdr24 && hdr24.parentElement === host) {
         host.insertBefore(badge, hdr24);
         if (hdr24.getAttribute?.('data-has-risk') !== 'true') hdr24.setAttribute('data-has-risk', 'true');
@@ -490,10 +512,10 @@
       if (closeEl.getAttribute?.('aria-label') !== label) closeEl.setAttribute('aria-label', label);
     }
 
-    if (riskBar.getAttribute?.('data-xx-risk-moved') !== 'true') {
+    if (curRiskMoved !== 'true') {
       riskBar.setAttribute('data-xx-risk-moved', 'true');
     }
-    if (host.getAttribute?.('data-xx-risk-host') !== 'true') {
+    if (curRiskHost !== 'true') {
       host.setAttribute('data-xx-risk-host', 'true');
     }
     cleanup(riskBar, host, badge);
@@ -507,11 +529,22 @@
     return res;
   }
 
+  const UI_CHAIN_ALIASES = {
+    solana: 'sol', bnb: 'bsc', ethereum: 'eth', arbitrum: 'arb', optimism: 'op',
+    matic: 'polygon', avalanche: 'avax', trx: 'tron', berachain: 'bera', hype: 'hyperevm', okb: 'xlayer'
+  };
+  function normUiChainSlug(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    return UI_CHAIN_ALIASES[s] || s;
+  }
+
   function parseTokenDetailRoute(pathnameRaw) {
-    const pathname = String(pathnameRaw || (typeof location !== 'undefined' ? location.pathname : '') || '');
-    const m = pathname.match(/^\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#_]+_)?([A-Za-z0-9]{2,64})/i);
-    if (!m || /^(?:follow|monitor|watchlists|login|settings|trend)$/i.test(m[1])) return null;
-    const chain = m[1].toLowerCase();
+    let pathname = String(pathnameRaw || (typeof location !== 'undefined' ? location.pathname : '') || '').trim();
+    pathname = pathname.replace(/^(?:https?:\/\/[^/?#]+|\/\/[^/?#]+\.[^/?#]+)/i, '').split(/[?#]/)[0];
+    pathname = pathname.replace(/^\/(?:zh(?:-(?:cn|tw|hk|hans|hant))?|en(?:-(?:us|gb))?|ja|ko|vi|ru|tr|es|fr|de|pt(?:-(?:br|pt))?|id|th)(?=\/)/i, '');
+    const m = pathname.match(/^\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#]+_)?([A-Za-z0-9]{2,64})/i);
+    if (!m || /^(?:follow|monitor|watchlists|login|settings|trend|discover|trade|api|auth)$/i.test(m[1])) return null;
+    const chain = normUiChainSlug(m[1]);
     const addr = m[2];
     const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
     return { chain, addr, normAddr, key: chain + ':' + normAddr };
@@ -656,7 +689,7 @@
           if (!normTarget || normA === normTarget) matched = true;
         }
       }
-      for (const k of ['data', 'token', 'base_token', 'rank', 'tokens', 'list', 'items', 'rows', 'cards', 'trades', 'result']) {
+      for (const k of ['data', 'token', 'token_info', 'base_info', 'baseInfo', 'base_token', 'rank', 'tokens', 'list', 'items', 'rows', 'cards', 'trades', 'result']) {
         if (node[k] && typeof node[k] === 'object') stack.push(node[k]);
       }
     }
@@ -768,6 +801,8 @@
     if (doc?.querySelectorAll) {
       for (const el of doc.querySelectorAll('[data-xx-metrics]') || []) {
         if (el.closest?.('[data-xxsb-dock]')) continue;
+        const mKey = el.getAttribute?.('data-xx-metrics-key') || '';
+        if (mKey && mKey !== route.key && mKey !== '*:' + route.normAddr) continue;
         const link = el.matches?.('a[href*="/token/"]') ? el : el.querySelector?.('a[href*="/token/"]');
         if (link) {
           const r = parseTokenDetailRoute(link.getAttribute?.('href') || '');
@@ -788,18 +823,21 @@
 
   function syncHeaderToken24h(doc = document, activeOpt) {
     if (!doc?.querySelectorAll) return { mounted: false, reason: 'no-dom' };
+    // Batch DOM reads before any remove/insert writes.
+    const existingHosts = [...(doc.querySelectorAll('[data-xx-24h-host]') || [])];
+    const existingBadges = [...(doc.querySelectorAll('[data-xx-header-24h]') || [])];
     const cleanup = (keepHost = null, keepEl = null) => {
-      for (const el of doc.querySelectorAll('[data-xx-24h-host]') || []) {
+      for (const el of existingHosts) {
         if (el !== keepHost) el.removeAttribute('data-xx-24h-host');
       }
-      for (const el of doc.querySelectorAll('[data-xx-header-24h]') || []) {
+      for (const el of existingBadges) {
         if (el !== keepEl) el.remove();
       }
     };
 
     const enabled = activeOpt !== undefined
       ? Boolean(activeOpt)
-      : Boolean(state.allowed && state.mode !== 'gmgn' && state.opts?.headerToken24h !== false);
+      : Boolean(!isSiteDisabled() && state.allowed && state.mode !== 'gmgn' && state.opts?.headerToken24h !== false);
     if (!enabled) {
       cleanup();
       return { mounted: false, reason: 'disabled' };
@@ -811,12 +849,7 @@
       return { mounted: false, reason: 'off-token' };
     }
 
-    const isHiddenNative = el => {
-      if (!el) return true;
-      if (el.hidden || el.getAttribute?.('hidden') != null) return true;
-      if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return true;
-      return false;
-    };
+    const isHiddenNative = isHiddenNativeEl;
     const hosts = [...(doc.querySelectorAll('[data-sentry-component="BaseInfoBar"]') || [])];
     const host = hosts.find(el => !isHiddenNative(el)) || hosts[0] || null;
     if (!host) {
@@ -837,6 +870,17 @@
     }
 
     let badge = host.querySelector?.('[data-xx-header-24h="true"]') || null;
+    const hasRisk = Boolean(host.querySelector?.('[data-xx-risk-badge]') || host.getAttribute?.('data-xx-risk-host') === 'true');
+    const hostKids = host.children;
+    const hostLast = hostKids ? hostKids[hostKids.length - 1] : host.lastElementChild;
+    const curHostAttr = host.getAttribute?.('data-xx-24h-host');
+    const valEl = badge?.querySelector?.('[data-xx-24h-val]') || badge;
+    const curValText = valEl ? valEl.textContent : null;
+    const curTone = badge?.getAttribute?.('data-tone');
+    const curHasRisk = badge?.getAttribute?.('data-has-risk');
+    const curAria = badge?.getAttribute?.('aria-label');
+    const curTitle = badge?.getAttribute?.('title');
+
     if (!badge) {
       badge = doc.createElement('div');
       badge.setAttribute('data-xx-header-24h', 'true');
@@ -850,17 +894,14 @@
       host.append(badge);
     }
 
-    const valEl = badge.querySelector?.('[data-xx-24h-val]') || badge;
-    if (valEl && valEl.textContent !== fmt.text) valEl.textContent = fmt.text;
-    if (badge.getAttribute?.('data-tone') !== fmt.tone) badge.setAttribute('data-tone', fmt.tone);
-    const hasRisk = Boolean(host.querySelector?.('[data-xx-risk-badge]') || host.getAttribute?.('data-xx-risk-host') === 'true');
-    if (badge.getAttribute?.('data-has-risk') !== String(hasRisk)) badge.setAttribute('data-has-risk', String(hasRisk));
+    const writeValEl = badge.querySelector?.('[data-xx-24h-val]') || badge;
+    if (writeValEl && curValText !== fmt.text) writeValEl.textContent = fmt.text;
+    if (curTone !== fmt.tone) badge.setAttribute('data-tone', fmt.tone);
+    if (curHasRisk !== String(hasRisk)) badge.setAttribute('data-has-risk', String(hasRisk));
     const aria = (state.language === 'zh' ? '24小时涨跌幅 ' : '24h change ') + fmt.text;
-    if (badge.getAttribute?.('aria-label') !== aria) badge.setAttribute('aria-label', aria);
-    if (badge.getAttribute?.('title') !== aria) badge.setAttribute('title', aria);
-    if (host.getAttribute?.('data-xx-24h-host') !== 'true') host.setAttribute('data-xx-24h-host', 'true');
-    const hostKids = host.children;
-    const hostLast = hostKids ? hostKids[hostKids.length - 1] : host.lastElementChild;
+    if (curAria !== aria) badge.setAttribute('aria-label', aria);
+    if (curTitle !== aria) badge.setAttribute('title', aria);
+    if (curHostAttr !== 'true') host.setAttribute('data-xx-24h-host', 'true');
     if (hostLast !== badge) host.append(badge);
 
     cleanup(host, badge);
@@ -868,33 +909,48 @@
   }
 
   function ensureHeaderToken24h() {
-    const active = Boolean(state.allowed && state.mode !== 'gmgn' && state.opts?.headerToken24h !== false);
+    const active = Boolean(!isSiteDisabled() && state.allowed && state.mode !== 'gmgn' && state.opts?.headerToken24h !== false);
     return syncHeaderToken24h(document, active);
   }
 
   function syncInfoBarWatchObserver() {
-    const active = Boolean(state.allowed && state.mode !== 'gmgn');
+    const active = Boolean(!isSiteDisabled() && state.allowed && state.mode !== 'gmgn');
     if (active && typeof MutationObserver !== 'undefined' && root && !riskWatchMut) {
       riskWatchMut = new MutationObserver(records => {
-        if (isHidden() || !state.allowed || state.mode === 'gmgn') return;
+        if (isHidden() || isSiteDisabled() || !state.allowed || state.mode === 'gmgn') return;
         const relevant = !Array.isArray(records) || records.length === 0 || records.some(r => !isOwnMutRecord(r));
         if (!relevant || riskSyncTimer) return;
         riskSyncTimer = setTimeout(() => {
           riskSyncTimer = 0;
-          if (!isHidden() && state.allowed && state.mode !== 'gmgn') {
-            syncRiskBanner(document, true);
-            ensureHeaderToken24h();
+          if (isHidden() || isSiteDisabled() || !state.allowed || state.mode === 'gmgn') return;
+          const run = () => {
+            riskSyncRaf = 0;
+            if (!isHidden() && !isSiteDisabled() && state.allowed && state.mode !== 'gmgn') {
+              syncRiskBanner(document, true);
+              ensureHeaderToken24h();
+            }
+          };
+          if (typeof requestAnimationFrame === 'function') {
+            if (!riskSyncRaf) riskSyncRaf = requestAnimationFrame(run);
+          } else {
+            run();
           }
         }, 30);
       });
       riskWatchMut.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-xx-metrics'] });
-    } else if (!active && riskWatchMut) {
-      riskWatchMut.disconnect();
-      riskWatchMut = null;
+    } else if (!active) {
+      if (riskWatchMut) {
+        riskWatchMut.disconnect();
+        riskWatchMut = null;
+      }
       if (riskSyncTimer) {
         clearTimeout(riskSyncTimer);
         riskSyncTimer = 0;
       }
+      if (riskSyncRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(riskSyncRaf);
+      }
+      riskSyncRaf = 0;
     }
   }
 
@@ -939,17 +995,31 @@
   }
 
   function ensureTrigger() {
+    if (isSiteDisabled()) return;
     let header = null;
-    for (const h of document.querySelectorAll('header')) {
-      if (h === rejectedHeader) continue;
-      const r = h.getBoundingClientRect();
-      if (r.height >= 24 && r.width >= 200) { header = h; break; }
+    let targetParent = root;
+    if (
+      cachedTriggerHeader
+      && cachedTriggerHeader !== rejectedHeader
+      && cachedTriggerHeader.isConnected
+      && cachedTriggerParent?.isConnected
+    ) {
+      header = cachedTriggerHeader;
+      targetParent = cachedTriggerParent;
+    } else {
+      for (const h of document.querySelectorAll('header')) {
+        if (h === rejectedHeader) continue;
+        const r = h.getBoundingClientRect();
+        if (r.height >= 24 && r.width >= 200) { header = h; break; }
+      }
+      targetParent = header
+        ? (header.lastElementChild && getComputedStyle(header.lastElementChild).display.includes('flex')
+          ? header.lastElementChild
+          : header)
+        : root;
+      cachedTriggerHeader = header;
+      cachedTriggerParent = header ? targetParent : null;
     }
-    const targetParent = header
-      ? (header.lastElementChild && getComputedStyle(header.lastElementChild).display.includes('flex')
-        ? header.lastElementChild
-        : header)
-      : root;
     const wantFloating = !header;
 
     if (!triggerHost) {
@@ -1027,6 +1097,8 @@
         const vis = getComputedStyle(triggerHost).visibility !== 'hidden';
         if (!vis || tr.width < 36 || tr.height < 16 || tr.top < -2 || tr.right > window.innerWidth + 8) {
           rejectedHeader = header;
+          cachedTriggerHeader = null;
+          cachedTriggerParent = null;
           floatingMode = true;
           triggerHost.style.cssText = `position:fixed;right:16px;bottom:${floatBottom}px;z-index:2147483646;display:inline-flex`;
           root.append(triggerHost);
@@ -1111,20 +1183,27 @@
   }
 
   function ensureChartBar() {
-    const show = Boolean(state.allowed && state.parts.chart === 'xxyy');
+    const show = Boolean(!isSiteDisabled() && state.allowed && state.parts.chart === 'xxyy');
     const f = show ? findChartFrame() : null;
     const parent = f?.parentElement;
     const box = (show && f && parent) ? f.getBoundingClientRect() : null;
-    const canMount = Boolean(
-      box && box.width >= 260 && box.height >= 160
-      && getComputedStyle(parent).position !== 'static'
-    );
+    let parentPositioned = false;
+    if (box && box.width >= 260 && box.height >= 160) {
+      if (verifiedChartParent === parent) {
+        parentPositioned = true;
+      } else {
+        parentPositioned = getComputedStyle(parent).position !== 'static';
+        if (parentPositioned) verifiedChartParent = parent;
+      }
+    }
+    const canMount = Boolean(parentPositioned);
 
     if (!canMount) {
       chartBarHost?.remove();
       chartWatchMut?.disconnect();
       chartWatchMut = null;
       chartFrameRef = null;
+      verifiedChartParent = null;
       return;
     }
 
@@ -1878,6 +1957,7 @@
   }
 
   function openPopover(anchor) {
+    if (isSiteDisabled()) return;
     buildPopover();
     lastAnchor = anchor || triggerHost || footerHost || null;
     popoverOpen = true;
@@ -1892,17 +1972,20 @@
     if (!popoverOpen) return;
     popoverOpen = false;
     if (popoverHost) popoverHost.style.display = 'none';
-    ensureTrigger();
-    ensureFooter();
+    if (!isSiteDisabled()) {
+      ensureTrigger();
+      ensureFooter();
+    }
   }
 
   function togglePopover(anchor) {
+    if (isSiteDisabled()) return;
     if (popoverOpen) closePopover();
     else openPopover(anchor);
   }
 
   document.addEventListener?.('pointerdown', e => {
-    if (!popoverOpen) return;
+    if (isSiteDisabled() || !popoverOpen) return;
     const path = e.composedPath();
     if (
       (popoverHost && path.includes(popoverHost))
@@ -1914,6 +1997,7 @@
   }, true);
 
   document.addEventListener?.('keydown', e => {
+    if (isSiteDisabled()) return;
     if (e.key === 'Escape' && popoverOpen) {
       closePopover();
       return;
@@ -1931,10 +2015,23 @@
   }, true);
 
   window.addEventListener?.('resize', () => {
+    if (isSiteDisabled()) return;
     rejectedHeader = null;
-    if (popoverOpen) positionPopover(lastAnchor);
-    ensureTrigger();
-    ensureChartBar();
+    cachedTriggerHeader = null;
+    cachedTriggerParent = null;
+    verifiedChartParent = null;
+    const runResize = () => {
+      resizeRaf = 0;
+      if (isSiteDisabled()) return;
+      if (popoverOpen) positionPopover(lastAnchor);
+      ensureTrigger();
+      ensureChartBar();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      if (!resizeRaf) resizeRaf = requestAnimationFrame(runResize);
+    } else {
+      runResize();
+    }
   });
 
   function stopUiPoll() {
@@ -1942,27 +2039,92 @@
       clearInterval(chartPollTimer);
       chartPollTimer = 0;
     }
+    if (chartPollRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(chartPollRaf);
+    }
+    chartPollRaf = 0;
   }
 
   function syncUiPollTimer() {
-    const needPoll = Boolean(state.allowed && (state.parts.chart === 'xxyy' || state.mode !== 'gmgn') && !isHidden());
+    const needPoll = Boolean(!isSiteDisabled() && state.allowed && (state.parts.chart === 'xxyy' || state.mode !== 'gmgn') && !isHidden());
     if (!needPoll) {
       stopUiPoll();
       return;
     }
     if (!chartPollTimer) {
       chartPollTimer = setInterval(() => {
-        if (isHidden()) return;
-        ensureChartBar();
-        ensureRiskBanner();
-        ensureHeaderToken24h();
+        if (isHidden() || isSiteDisabled()) return;
+        const runPoll = () => {
+          chartPollRaf = 0;
+          if (isHidden() || isSiteDisabled()) return;
+          ensureChartBar();
+          ensureRiskBanner();
+          ensureHeaderToken24h();
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          if (!chartPollRaf) chartPollRaf = requestAnimationFrame(runPoll);
+        } else {
+          runPoll();
+        }
       }, 1500);
     }
   }
 
+  function teardownDisabledUi() {
+    closePopover();
+    if (popoverHost) {
+      popoverHost.remove();
+      popoverHost = null;
+      popoverShadow = null;
+      popoverBox = null;
+      lastPopoverHtml = '';
+      lastAnchor = null;
+    }
+    if (triggerHost) {
+      triggerHost.remove();
+      triggerHost = null;
+      triggerRefs = null;
+    }
+    floatingMode = false;
+    rejectedHeader = null;
+    cachedTriggerHeader = null;
+    cachedTriggerParent = null;
+    if (footerHost) {
+      footerHost.remove();
+      footerHost = null;
+      footerRefs = null;
+    }
+    if (chartBarHost) {
+      chartBarHost.remove();
+      chartBarHost = null;
+      chartBarRefs = null;
+    }
+    chartFrameRef = null;
+    verifiedChartParent = null;
+    chartWatchMut?.disconnect();
+    chartWatchMut = null;
+    riskWatchMut?.disconnect();
+    riskWatchMut = null;
+    stopUiPoll();
+    if (riskSyncTimer) {
+      clearTimeout(riskSyncTimer);
+      riskSyncTimer = 0;
+    }
+    if (riskSyncRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(riskSyncRaf);
+    }
+    riskSyncRaf = 0;
+    if (resizeRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(resizeRaf);
+    }
+    resizeRaf = 0;
+    syncRiskBanner(document, false);
+    syncHeaderToken24h(document, false);
+  }
+
   function markActiveTerminalSite() {
     try {
-      if (!isHidden() && typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
+      if (!isSiteDisabled() && !isHidden() && typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
         chrome.storage.local.set({ active_terminal_site: 'gmgn', active_terminal_ts: Date.now() });
       }
     } catch {}
@@ -1971,9 +2133,10 @@
   window.addEventListener?.('focus', markActiveTerminalSite);
 
   document.addEventListener?.('visibilitychange', () => {
-    if (isHidden()) {
+    if (isHidden() || isSiteDisabled()) {
       stopUiPoll();
       if (riskSyncTimer) { clearTimeout(riskSyncTimer); riskSyncTimer = 0; }
+      if (riskSyncRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(riskSyncRaf); riskSyncRaf = 0; }
     } else {
       markActiveTerminalSite();
       globalThis.xxUiSync?.();
@@ -1983,17 +2146,21 @@
   window.addEventListener?.('pagehide', () => {
     stopUiPoll();
     if (riskSyncTimer) { clearTimeout(riskSyncTimer); riskSyncTimer = 0; }
+    if (riskSyncRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(riskSyncRaf); riskSyncRaf = 0; }
+    if (resizeRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
     chartWatchMut?.disconnect();
     chartWatchMut = null;
     chartFrameRef = null;
+    verifiedChartParent = null;
   });
 
   window.addEventListener?.('xxsb:tok-metrics-updated', () => {
-    if (!isHidden()) ensureHeaderToken24h();
+    if (!isSiteDisabled() && !isHidden()) ensureHeaderToken24h();
   });
 
   window.addEventListener?.('message', ev => {
     try {
+      if (isSiteDisabled()) return;
       const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
       if (!expectedOrigin || expectedOrigin === 'null' || !ev || ev.origin !== expectedOrigin) return;
       const d = ev.data;
@@ -2017,10 +2184,11 @@
   });
 
   window.addEventListener?.('popstate', () => {
-    if (!isHidden()) ensureHeaderToken24h();
+    if (!isSiteDisabled() && !isHidden()) ensureHeaderToken24h();
   });
 
   window.addEventListener?.('storage', ev => {
+    if (isSiteDisabled()) return;
     const k = ev?.key ?? null;
     if (k === null || k === 'xxsb_tok_metrics_v1') {
       if (!isHidden()) ensureHeaderToken24h();
@@ -2028,11 +2196,15 @@
   });
 
   window.addEventListener?.('pageshow', () => {
-    if (!isHidden()) globalThis.xxUiSync?.();
+    if (!isSiteDisabled() && !isHidden()) globalThis.xxUiSync?.();
   });
 
   globalThis.xxUiSync = next => {
     if (next) state = { ...state, ...next };
+    if (isSiteDisabled()) {
+      teardownDisabledUi();
+      return;
+    }
     ensureTrigger();
     ensureFooter();
     ensureChartBar();

@@ -3,6 +3,7 @@ globalThis.xxPrefs = (() => {
   const parts = ['surface', 'chart', 'dashboard', 'wallet', 'sidebar'];
   const feeds = ['monitor', 'track', 'fav', 'twitter', 'trending', 'recent'];
   const defaults = {
+    enabled: true,
     forceDark: false,
     chartMarks: true,
     chartDensity: true,
@@ -19,7 +20,10 @@ globalThis.xxPrefs = (() => {
   const SCOPES_KEY = 'viewZoomScopes';
   const FAV_ORDER_KEY = 'favOrder';
   const MAX_FAV_ORDER = 500;
-  const keys = ['mode', 'language', ...parts, ...optKeys, ZOOM_KEY, SCOPES_KEY, FAV_ORDER_KEY, 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'];
+  const FAV_NOTES_KEY = 'favNotes';
+  const MAX_FAV_NOTES = 500;
+  const MAX_FAV_NOTE_LEN = 120;
+  const keys = ['mode', 'language', ...parts, ...optKeys, ZOOM_KEY, SCOPES_KEY, FAV_ORDER_KEY, FAV_NOTES_KEY, 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'];
   const LS_COLS_KEY = 'xxyy_gmgn_sidebar_cols_v1';
   const LS_PREFS_KEY = 'xxyy_gmgn_prefs_v1';
   const cleanMode = v => (v === 'gmgn' ? 'gmgn' : 'xxyy');
@@ -209,6 +213,26 @@ globalThis.xxPrefs = (() => {
     return out;
   }
 
+  function cleanFavNoteText(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_FAV_NOTE_LEN);
+  }
+
+  function cleanFavNotes(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(raw)) {
+      const k = typeof rawKey === 'string' ? rawKey.trim().slice(0, 128) : '';
+      if (!k) continue;
+      const v = cleanFavNoteText(rawVal);
+      if (!v) continue;
+      out[k] = v;
+      if (++count >= MAX_FAV_NOTES) break;
+    }
+    return out;
+  }
+
   function getLs() {
     try {
       if (typeof location !== 'undefined' && location?.protocol === 'chrome-extension:') return null;
@@ -242,6 +266,10 @@ globalThis.xxPrefs = (() => {
   let chromeFavOrderWriteChain = Promise.resolve();
   let latestFavOrderSnapshot = null;
   const pendingLocalFavOrderSigs = [];
+  let favNotesOpChain = Promise.resolve();
+  let chromeFavNotesWriteChain = Promise.resolve();
+  let latestFavNotesSnapshot = null;
+  const pendingLocalFavNotesSigs = [];
 
   function updateLatestColsSnapshot(cols, ts) {
     if (!Array.isArray(cols) || !cols.length) return;
@@ -291,6 +319,19 @@ globalThis.xxPrefs = (() => {
     return stateDone.then(() => writePromise);
   }
 
+  function enqueueFavNotesMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = favNotesOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavNotesPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavNotesPatch(patch);
+    });
+    favNotesOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
   function readLsColsMeta() {
     const ls = getLs();
     if (!ls) return null;
@@ -332,6 +373,18 @@ globalThis.xxPrefs = (() => {
   }
 
   const watchers = new Set();
+  let latestEnabled = (() => {
+    const ls = readLsPrefs();
+    return typeof ls?.enabled === 'boolean' ? ls.enabled : defaults.enabled;
+  })();
+
+  function syncEnabledState(val) {
+    const next = typeof val === 'boolean' ? val : defaults.enabled;
+    const changed = latestEnabled !== next;
+    latestEnabled = next;
+    if (changed) globalThis.xxWalletRemarks?.syncEnabled?.(next);
+    return next;
+  }
 
   function writeLsPrefsPatch(patch) {
     if (!patch || typeof patch !== 'object') return;
@@ -458,6 +511,47 @@ globalThis.xxPrefs = (() => {
     return Promise.resolve();
   }
 
+  function persistFavNotesPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasFavNotes = Object.hasOwn(patch, FAV_NOTES_KEY);
+    const cleanedNotes = hasFavNotes ? cleanFavNotes(patch[FAV_NOTES_KEY]) : null;
+    if (cleanedNotes) {
+      latestFavNotesSnapshot = cleanedNotes;
+      patch = { ...patch, [FAV_NOTES_KEY]: cleanedNotes };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedNotes && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedNotes) : '';
+      if (trackEcho) pendingLocalFavNotesSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalFavNotesSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalFavNotesSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalFavNotesSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalFavNotesSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalFavNotesSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeFavNotesWriteChain.then(runWrite, runWrite);
+      chromeFavNotesWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
   function hasChromeStorage() {
     return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
   }
@@ -503,6 +597,9 @@ globalThis.xxPrefs = (() => {
     if (latestFavOrderSnapshot !== null && reqKeys.includes(FAV_ORDER_KEY)) {
       merged[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
     }
+    if (latestFavNotesSnapshot !== null && reqKeys.includes(FAV_NOTES_KEY)) {
+      merged[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
+    }
     return merged;
   }
 
@@ -524,6 +621,7 @@ globalThis.xxPrefs = (() => {
     opts.viewZoom = cleanViewZoom(srcState[ZOOM_KEY]);
     opts.viewZoomScopes = cleanViewZoomScopes(srcState[SCOPES_KEY]);
     opts.favOrder = cleanFavOrder(srcState[FAV_ORDER_KEY]);
+    opts.favNotes = cleanFavNotes(srcState[FAV_NOTES_KEY]);
     opts.sidebarCols = cleanCols(srcState.sidebarCols, srcState.sidebarCollapsed);
     opts.sidebarCollapsed = opts.sidebarCols.every(c => c.collapsed);
     const set = new Set(Object.values(modes));
@@ -539,6 +637,7 @@ globalThis.xxPrefs = (() => {
     let lastEmitSig = '';
     function emit(force = false) {
       const payload = buildEmitPayload(state);
+      syncEnabledState(payload.opts.enabled);
       const sig = JSON.stringify(payload);
       if (!force && sig === lastEmitSig) return;
       lastEmitSig = sig;
@@ -611,6 +710,18 @@ globalThis.xxPrefs = (() => {
             }
             latestFavOrderSnapshot = cleanedOrder;
           }
+          if (key === FAV_NOTES_KEY) {
+            const cleanedNotes = cleanFavNotes(nextVal);
+            const incomingSig = JSON.stringify(cleanedNotes);
+            const matchIdx = pendingLocalFavNotesSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalFavNotesSigs.splice(0, matchIdx + 1);
+              if (pendingLocalFavNotesSigs.length > 0) continue;
+            } else {
+              pendingLocalFavNotesSigs.length = 0;
+            }
+            latestFavNotesSnapshot = cleanedNotes;
+          }
           state[key] = nextVal;
           liveUpdates[key] = nextVal;
           patchForLs[key] = nextVal;
@@ -633,10 +744,11 @@ globalThis.xxPrefs = (() => {
     const lsPrefs = readLsPrefs();
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsPrefs && Object.keys(lsPrefs).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot !== null) {
+    if ((lsPrefs && Object.keys(lsPrefs).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot !== null || latestFavNotesSnapshot !== null) {
       if (lsPrefs) state = { ...lsPrefs };
       if (latestScopesSnapshot) state[SCOPES_KEY] = { ...latestScopesSnapshot };
       if (latestFavOrderSnapshot !== null) state[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+      if (latestFavNotesSnapshot !== null) state[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
       if (lsCols) {
         const stateTs = Number(state.sidebarColsTs) || 0;
         const hasCols = Array.isArray(state.sidebarCols) && state.sidebarCols.length > 0;
@@ -695,6 +807,7 @@ globalThis.xxPrefs = (() => {
     observeColsTs(baseLoaded.sidebarColsTs);
     if (latestScopesSnapshot) baseLoaded[SCOPES_KEY] = { ...latestScopesSnapshot };
     if (latestFavOrderSnapshot !== null) baseLoaded[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+    if (latestFavNotesSnapshot !== null) baseLoaded[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
     // Preserve any newer storage changes or in-session edits that landed while get() was awaiting
     const mergedState = { ...baseLoaded, ...liveUpdates };
     const liveHasCols = Array.isArray(liveUpdates.sidebarCols) && liveUpdates.sidebarCols.length > 0;
@@ -765,6 +878,7 @@ globalThis.xxPrefs = (() => {
   function setOpt(k, v) {
     if (!Object.hasOwn(defaults, k)) return Promise.resolve();
     const val = Boolean(v);
+    if (k === 'enabled') syncEnabledState(val);
     if (k === 'sidebarCollapsed') {
       return enqueueColMutation(async () => {
         const { cols, prevTs } = await readColsState();
@@ -961,6 +1075,33 @@ globalThis.xxPrefs = (() => {
     return enqueueFavOrderMutation(() => ({ [FAV_ORDER_KEY]: cleaned }));
   }
 
+  function setFavNotes(nextNotes) {
+    const cleaned = cleanFavNotes(nextNotes);
+    latestFavNotesSnapshot = cleaned;
+    writeLsPrefsPatch({ [FAV_NOTES_KEY]: cleaned });
+    return enqueueFavNotesMutation(() => ({ [FAV_NOTES_KEY]: cleaned }));
+  }
+
+  function setFavNote(key, note) {
+    const cleanKey = typeof key === 'string' ? key.trim().slice(0, 128) : '';
+    if (!cleanKey) return Promise.resolve();
+    const seed = cleanFavNotes(latestFavNotesSnapshot ?? (readLsPrefs()?.[FAV_NOTES_KEY]) ?? {});
+    const cleanVal = cleanFavNoteText(note == null ? '' : String(note));
+    if (cleanVal) seed[cleanKey] = cleanVal;
+    else delete seed[cleanKey];
+    const next = cleanFavNotes(seed);
+    latestFavNotesSnapshot = next;
+    writeLsPrefsPatch({ [FAV_NOTES_KEY]: next });
+    return enqueueFavNotesMutation(() => {
+      const cur = cleanFavNotes(latestFavNotesSnapshot ?? next);
+      if (cleanVal) cur[cleanKey] = cleanVal;
+      else delete cur[cleanKey];
+      const finalMap = cleanFavNotes(cur);
+      latestFavNotesSnapshot = finalMap;
+      return { [FAV_NOTES_KEY]: finalMap };
+    });
+  }
+
   function setTokenPriceTop(enabled) {
     return setOpt('tokenPriceTop', Boolean(enabled));
   }
@@ -971,6 +1112,14 @@ globalThis.xxPrefs = (() => {
 
   function setHeaderToken24h(enabled) {
     return setOpt('headerToken24h', Boolean(enabled));
+  }
+
+  function setEnabled(enabled) {
+    return setOpt('enabled', Boolean(enabled));
+  }
+
+  function isEnabled() {
+    return latestEnabled;
   }
 
   function applyColFontPreset(colIdOrIndex, presetKey, feed) {
@@ -1030,6 +1179,9 @@ globalThis.xxPrefs = (() => {
     cleanViewZoomScopes,
     cleanFavOrder,
     setFavOrder,
+    cleanFavNotes,
+    setFavNotes,
+    setFavNote,
     computeUiZoom,
     setViewZoom,
     setViewZoomScope,
@@ -1037,6 +1189,8 @@ globalThis.xxPrefs = (() => {
     setTokenPriceTop,
     setTrackToken24h,
     setHeaderToken24h,
+    setEnabled,
+    isEnabled,
     part: (k, v) => {
       if (!parts.includes(k)) return false;
       return storageSet({ [k]: cleanMode(v) });
@@ -1057,6 +1211,7 @@ globalThis.xxPrefs = (() => {
     resetColFonts,
     lang: v => storageSet({ language: v === 'zh' ? 'zh' : 'en' }),
     reset: () => enqueueColMutation(() => {
+      syncEnabledState(true);
       latestColsSnapshot = null;
       lastColsTs = 0;
       latestScopesSnapshot = null;
@@ -1065,6 +1220,9 @@ globalThis.xxPrefs = (() => {
       latestFavOrderSnapshot = [];
       favOrderOpChain = Promise.resolve();
       pendingLocalFavOrderSigs.length = 0;
+      latestFavNotesSnapshot = {};
+      favNotesOpChain = Promise.resolve();
+      pendingLocalFavNotesSigs.length = 0;
       return buildColsPatch(defaultCols(), 0, {
         mode: 'xxyy',
         language: defaultLang(),
@@ -1072,7 +1230,8 @@ globalThis.xxPrefs = (() => {
         ...defaults,
         [ZOOM_KEY]: VIEW_ZOOM_DEFAULT,
         [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES },
-        [FAV_ORDER_KEY]: []
+        [FAV_ORDER_KEY]: [],
+        [FAV_NOTES_KEY]: {}
       });
     })
   };
@@ -1244,8 +1403,11 @@ globalThis.xxWalletRemarks = (() => {
     });
   }
 
+  const isSiteEnabled = () => globalThis.xxPrefs?.isEnabled?.() !== false;
+  let syncEnabled = () => {};
+
   function refresh() {
-    if (!isGmgnHost()) return Promise.resolve(0);
+    if (!isGmgnHost() || !isSiteEnabled()) return Promise.resolve(0);
     if (inflight) return inflight;
     inflight = (async () => {
       const db = await openExistingGmgnDb();
@@ -1294,28 +1456,41 @@ globalThis.xxWalletRemarks = (() => {
       refreshTimer = 0;
     };
     const startTimer = () => {
-      if (!refreshTimer && !isHidden() && typeof setInterval === 'function') {
+      if (!refreshTimer && isSiteEnabled() && !isHidden() && typeof setInterval === 'function') {
         refreshTimer = setInterval(() => {
+          if (!isSiteEnabled()) { stopTimer(); return; }
           if (typeof document === 'undefined' || !document.hidden) refresh();
         }, 15000);
       }
     };
-    refresh();
-    startTimer();
+    syncEnabled = enabled => {
+      if (enabled === false) {
+        stopTimer();
+      } else {
+        refresh();
+        startTimer();
+      }
+    };
+    if (isSiteEnabled()) {
+      refresh();
+      startTimer();
+    }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('focus', refresh);
+      window.addEventListener('focus', () => {
+        if (isSiteEnabled() && !isHidden()) refresh();
+      });
       window.addEventListener('pagehide', stopTimer);
       window.addEventListener('pageshow', () => {
-        if (!isHidden()) { refresh(); startTimer(); }
+        if (isSiteEnabled() && !isHidden()) { refresh(); startTimer(); }
       });
     }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', () => {
-        if (isHidden()) stopTimer();
+        if (isHidden() || !isSiteEnabled()) stopTimer();
         else { refresh(); startTimer(); }
       });
     }
   }
 
-  return { refresh, get, getEntry, ingestMap, extractAddr };
+  return { refresh, get, getEntry, ingestMap, extractAddr, syncEnabled: next => syncEnabled(next) };
 })();

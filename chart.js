@@ -85,16 +85,24 @@
         session.notes=notes;src.updateAllViewsAndRepaint?.();}).catch(()=>{if(session.noteSeq===seq){session.notes=null;src.updateAllViewsAndRepaint?.();}});
     }
     const names=new Map(),put=(a,v)=>{a=addressKey(a);const n=human(v);if(keys.has(a)&&n)names.set(a,n);};
-    const el=document.querySelector('[data-testid=follow-tracking-row-maker] a,[data-sentry-component=TokenCenter]');
-    let f=el?.[Object.keys(el||{}).find(k=>k.startsWith('__reactFiber$'))];
-    for(let i=0;f&&i<120;i++,f=f.return){
-      const client=f.memoizedProps?.value;if(typeof client?.getQueryCache!=='function')continue;
-      const matches=client.getQueryCache().findAll({queryKey:['get-follow-wallet-activity']});
-      for(const q of matches)if(Array.isArray(q.state?.data))for(const item of q.state.data){
-        const a=addressKey(item?.maker),who=item?.maker_info;if(!a||!keys.has(a))continue;
-        const same=!who?.address||addressKey(who.address)===a;
-        put(a,human(item.nick_name)||human(item.twitter_name)||(same&&(human(who?.name)||human(who?.twitter_name)||human(who?.twitter_username))));
-      }break;
+    let client=session.queryClientHost?.isConnected&&typeof session.queryClient?.getQueryCache==='function'?session.queryClient:null;
+    if(!client){
+      const el=document.querySelector('[data-testid=follow-tracking-row-maker] a,[data-sentry-component=TokenCenter]');
+      let f=el?.[Object.keys(el||{}).find(k=>k.startsWith('__reactFiber$'))];
+      for(let i=0;f&&i<80;i++,f=f.return){
+        const cand=f.memoizedProps?.value;
+        if(typeof cand?.getQueryCache==='function'){client=cand;session.queryClient=cand;session.queryClientHost=el;break;}
+      }
+    }
+    if(client){
+      try{
+        const matches=client.getQueryCache().findAll({queryKey:['get-follow-wallet-activity']});
+        for(const q of matches)if(Array.isArray(q.state?.data))for(const item of q.state.data){
+          const a=addressKey(item?.maker),who=item?.maker_info;if(!a||!keys.has(a))continue;
+          const same=!who?.address||addressKey(who.address)===a;
+          put(a,human(item.nick_name)||human(item.twitter_name)||(same&&(human(who?.name)||human(who?.twitter_name)||human(who?.twitter_username))));
+        }
+      }catch{}
     }
     for(const row of document.querySelectorAll('[data-sentry-component=WalletTrack] [data-gdh-track-maker][data-gdh-track-nick]'))put(row.dataset.gdhTrackMaker,row.dataset.gdhTrackNick);
     for(const a of document.querySelectorAll('[data-testid=follow-tracking-row-maker] a[href*="/address/"]')){
@@ -476,17 +484,23 @@
     session.volumeUndo=roundTrip(v,k=>vp[k](v.getStyleValues()),{'volume.color.0':session.down,'volume.color.1':session.up,'volume.transparency':60});
   }catch{}}
   let timer=0,lastPresetToken=root.dataset.xxyyTriggerPreset||'',lastSpaToken=root.dataset.xxyySpaNav||'';
+  let cachedAppRouter=null,cachedAppRouterHost=null,cachedAppRouterPath='';
   const isHidden=()=>typeof document!=='undefined'&&document.hidden===true;
+  const isTapDisabled=()=>root?.getAttribute?.('data-xxyy-tap-disabled')==='true';
   function stopTimer(){if(timer){clearInterval(timer);timer=0;}}
   function findNextAppRouter(){
+    const curPath=location.pathname||'';
+    if(cachedAppRouter&&cachedAppRouterPath===curPath&&cachedAppRouterHost?.isConnected)return cachedAppRouter;
     const seeds=[document.querySelector('main a[href]'),document.querySelector('main'),document.querySelector('header'),document.querySelector('#__next > *'),document.body?.firstElementChild].filter(Boolean);
     for(const el of seeds){
       const key=Object.keys(el).find(k=>k.startsWith('__reactFiber$'));
       let f=key?el[key]:null;
-      for(let i=0;f&&i<160;i++,f=f.return){
+      for(let i=0;f&&i<80;i++,f=f.return){
         for(const props of [f.memoizedProps,f.pendingProps]){
           const v=props?.value;
-          if(v&&typeof v.push==='function'&&typeof v.replace==='function'&&(typeof v.prefetch==='function'||typeof v.back==='function'||typeof v.refresh==='function'))return v;
+          if(v&&typeof v.push==='function'&&typeof v.replace==='function'&&(typeof v.prefetch==='function'||typeof v.back==='function'||typeof v.refresh==='function')){
+            cachedAppRouter=v;cachedAppRouterHost=el;cachedAppRouterPath=curPath;return v;
+          }
         }
       }
     }
@@ -530,7 +544,22 @@
     else if(s.brand){s.brand.stop();s.brand=null;s.api.getBarsMarksSources?.()[0]?.updateAllViewsAndRepaint?.();}
   }
   const METRICS_CACHE_KEY='xxsb_tok_metrics_v1',MAX_METRICS_CACHE=260;
-  let lastMetricsAt=0,lastMetricsReq=root.dataset?.xxyySyncMetrics||'',memMetrics=null;
+  let lastMetricsAt=0,lastMetricsPath='',lastMetricsReq=root.dataset?.xxyySyncMetrics||'',memMetrics=null;
+  let fiberHostCache={path:'',docClients:new WeakMap(),pageHosts:null,pageScanAt:0};
+  let tvFrameCache={path:'',frames:[],at:0};
+  let syncMetricsRaf=0,syncDeferredPending=false;
+  function cancelScheduledSync(){
+    if(syncMetricsRaf){
+      try{if(typeof cancelAnimationFrame==='function')cancelAnimationFrame(syncMetricsRaf);else clearTimeout(syncMetricsRaf);}catch{}
+      syncMetricsRaf=0;
+    }
+    syncDeferredPending=false;
+  }
+  function resetHostCaches(){
+    fiberHostCache={path:'',docClients:new WeakMap(),pageHosts:null,pageScanAt:0};
+    tvFrameCache={path:'',frames:[],at:0};
+    cachedAppRouter=null;cachedAppRouterHost=null;cachedAppRouterPath='';
+  }
   function getMetricsMap(){
     if(memMetrics)return memMetrics;
     memMetrics=new Map();
@@ -571,17 +600,27 @@
     if(Number.isFinite(mcpRaw)&&mcpRaw>0)out.mcp=mcpRaw;
     return Object.keys(out).length?out:null;
   }
+  const CHAIN_ALIAS={solana:'sol',bnb:'bsc',ethereum:'eth',arbitrum:'arb',optimism:'op',matic:'polygon',avalanche:'avax',trx:'tron',berachain:'bera',hype:'hyperevm',okb:'xlayer'};
+  const normCh=c=>{const s=String(c||'').trim().toLowerCase();return CHAIN_ALIAS[s]||s;};
+  const stripLocale=p=>String(p||'').replace(/^(?:https?:\/\/[^/?#]+|\/\/[^/?#]+\.[^/?#]+)/i,'').split(/[?#]/)[0].replace(/^\/(?:zh(?:-(?:cn|tw|hk|hans|hant))?|en(?:-(?:us|gb))?|ja|ko|vi|ru|tr|es|fr|de|pt(?:-(?:br|pt))?|id|th)(?=\/)/i,'');
   function parseTokRoute(href,chainFallback=''){
-    const m=String(href||'').match(/\/([a-z0-9_-]{2,16})\/token\/([A-Za-z0-9]{2,64})/i);
-    if(!m||/^(?:follow|monitor|watchlists|login|settings|trend)$/i.test(m[1]))return {chain:String(chainFallback||'sol').toLowerCase(),addr:'',key:''};
-    const chain=m[1].toLowerCase(),addr=m[2],norm=/^0x/i.test(addr)?addr.toLowerCase():addr;
+    const clean=stripLocale(href);
+    const m=clean.match(/\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#]+_)?([A-Za-z0-9]{2,64})/i);
+    if(!m||/^(?:follow|monitor|watchlists|login|settings|trend|discover|trade|api|auth)$/i.test(m[1]))return {chain:normCh(chainFallback||'sol')||'sol',addr:'',key:''};
+    const chain=normCh(m[1]),addr=m[2],norm=/^0x/i.test(addr)?addr.toLowerCase():addr;
     return {chain,addr,key:chain+':'+norm,norm};
   }
   function syncGmgnFiberMetrics(force=false){
-    const now=Date.now(),req=root.dataset?.xxyySyncMetrics||'';
+    if(isTapDisabled())return 0;
+    const now=Date.now(),curPath=location.pathname||'',req=root.dataset?.xxyySyncMetrics||'';
+    const pathChanged=curPath!==lastMetricsPath;
+    if(pathChanged){
+      lastMetricsPath=curPath;
+      fiberHostCache={path:curPath,docClients:new WeakMap(),pageHosts:null,pageScanAt:0};
+    }
     const reqChanged=Boolean(req&&req!==lastMetricsReq);
     if(reqChanged)lastMetricsReq=req;
-    if(!force&&!reqChanged&&lastMetricsAt>0&&now-lastMetricsAt<120)return 0;
+    if(!force&&!reqChanged&&!pathChanged&&lastMetricsAt>0&&now-lastMetricsAt<400)return 0;
     lastMetricsAt=now;
     const map=getMetricsMap(),seenClients=new WeakSet();
     let dirty=false,stamped=0;
@@ -609,7 +648,9 @@
       if(!client||seenClients.has(client)||typeof client.getQueryCache!=='function')return;
       seenClients.add(client);
       try{
+        let qCount=0;
         for(const q of client.getQueryCache()?.getAll?.()||[]){
+          if(++qCount>120)break;
           const d=q?.state?.data;if(!d||typeof d!=='object')continue;
           for(const a of [d,d.list,d.rank,d.data,d.tokens,d.items,d.history])if(Array.isArray(a))harvestArr(a,defChain);
           if(!Array.isArray(d)){
@@ -625,10 +666,18 @@
     const scanDoc=(doc,defChain,isFrame)=>{
       if(!doc?.querySelectorAll)return;
       try{
-        const seed=doc.querySelector?.('main a[href],main,#__next > *,body > *');
-        for(let f=findFiber(seed),i=0;f&&i<100;i++,f=f.return){
-          const v=f.memoizedProps?.value||f.pendingProps?.value;
-          if(typeof v?.getQueryCache==='function'){harvestClient(v,defChain);break;}
+        const cachedClientEntry=fiberHostCache.docClients.get(doc);
+        if(cachedClientEntry?.el?.isConnected&&typeof cachedClientEntry.client?.getQueryCache==='function'){
+          harvestClient(cachedClientEntry.client,defChain);
+        }else{
+          const seed=doc.querySelector?.('main a[href],main,#__next > *,body > *');
+          for(let f=findFiber(seed),i=0;f&&i<80;i++,f=f.return){
+            const v=f.memoizedProps?.value||f.pendingProps?.value;
+            if(typeof v?.getQueryCache==='function'){
+              fiberHostCache.docClients.set(doc,{el:seed,client:v});
+              harvestClient(v,defChain);break;
+            }
+          }
         }
       }catch{}
       const nodes=new Set();
@@ -640,7 +689,9 @@
       if(isFrame&&!nodes.size){
         for(const el of doc.querySelectorAll('a[href*="/token/"]')||[])nodes.add(el);
       }
+      let nodeCount=0;
       for(const node of nodes){
+        if(++nodeCount>240)break;
         const link=node.matches?.('a[href*="/token/"]')?node:node.querySelector?.('a[href*="/token/"]');
         if(!link)continue;
         const {chain,key,norm}=parseTokRoute(link.getAttribute?.('href')||'',defChain);
@@ -687,17 +738,24 @@
         }
       }
       if(!isFrame){
-        const pageRoute=parseTokRoute(location.pathname||'',defChain);
+        const pageRoute=parseTokRoute(curPath,defChain);
         if(pageRoute.key){
-          const pageNodes=[...(doc.querySelectorAll('[data-sentry-component="BaseInfoBar"],[data-sentry-component*="TokenInfo"],main h1')||[])];
-          for(const pn of pageNodes){
+          const cacheValid=!force&&!reqChanged&&!pathChanged&&Array.isArray(fiberHostCache.pageHosts)&&fiberHostCache.pageHosts.length>0&&now-fiberHostCache.pageScanAt<1500&&fiberHostCache.pageHosts.every(h=>h.pn?.isConnected);
+          const pageEntries=cacheValid
+            ? fiberHostCache.pageHosts
+            : [...(doc.querySelectorAll('[data-sentry-component="BaseInfoBar"],[data-sentry-component*="TokenInfo"],main h1')||[])].slice(0,12).map(pn=>({pn,fiber:null}));
+          if(!cacheValid){fiberHostCache.pageHosts=pageEntries;fiberHostCache.pageScanAt=now;}
+          for(const entry of pageEntries){
+            const pn=entry.pn;
+            if(!pn)continue;
             const found={};
             const inspectPageProps=(props,hop)=>{
-              if(!props||typeof props!=='object')return;
+              if(!props||typeof props!=='object')return false;
               if(typeof props.value?.getQueryCache==='function')harvestClient(props.value,pageRoute.chain);
               if(typeof props.getQueryCache==='function')harvestClient(props,pageRoute.chain);
               for(const a of [props.data,props.list,props.items,props.tokens,props.rank])if(Array.isArray(a))harvestArr(a,pageRoute.chain);
               const cands=[props,props.data,props.token,props.tokenInfo,props.baseInfo,props.info,props.value,props.data?.token,props.tokenStat,props.baseToken];
+              let matched=false;
               for(const c of cands){
                 if(!c||typeof c!=='object'||Array.isArray(c))continue;
                 const cAddr=String(c.address||c.token_address||c.addr||c.mint||c.base_address||c.token?.address||'').trim();
@@ -706,36 +764,59 @@
                   if(cNorm!==pageRoute.norm)continue;
                 }else if(hop>=10)continue;
                 const m=extractMetricsFromObj(c);
-                if(m)for(const [mk,mv] of Object.entries(m))if(!(mk in found))found[mk]=mv;
+                if(m){
+                  matched=true;
+                  for(const [mk,mv] of Object.entries(m))if(!(mk in found))found[mk]=mv;
+                }
               }
+              return matched;
             };
-            inspectPageProps(findReactProps(pn),0);
-            for(let f=findFiber(pn),hop=0;f&&hop<28;hop++,f=f.return){
-              inspectPageProps(f.memoizedProps,hop);
-              if(f.pendingProps&&f.pendingProps!==f.memoizedProps)inspectPageProps(f.pendingProps,hop);
+            const inspectFiberNode=(f,hop)=>{
+              let matched=inspectPageProps(f.memoizedProps,hop);
+              if(f.pendingProps&&f.pendingProps!==f.memoizedProps&&inspectPageProps(f.pendingProps,hop))matched=true;
               let ctxItem=f.dependencies?.firstContext,ctxSteps=0;
               while(ctxItem&&ctxSteps++<12){
-                inspectPageProps(ctxItem.memoizedValue,hop);
+                if(inspectPageProps(ctxItem.memoizedValue,hop))matched=true;
                 ctxItem=ctxItem.next;
               }
               let hook=f.memoizedState,hookSteps=0;
               while(hook&&typeof hook==='object'&&hookSteps++<16){
-                if(hook.memoizedState&&typeof hook.memoizedState==='object')inspectPageProps(hook.memoizedState,hop);
+                if(hook.memoizedState&&typeof hook.memoizedState==='object'&&inspectPageProps(hook.memoizedState,hop))matched=true;
                 hook=hook.next;
+              }
+              return matched;
+            };
+            inspectPageProps(findReactProps(pn),0);
+            let hitCached=false;
+            if(entry.fiber){
+              if(inspectFiberNode(entry.fiber,0)){hitCached=true;}
+              else if(entry.fiber.alternate&&inspectFiberNode(entry.fiber.alternate,0)){entry.fiber=entry.fiber.alternate;hitCached=true;}
+            }
+            if(!hitCached){
+              for(let f=findFiber(pn),hop=0;f&&hop<24;hop++,f=f.return){
+                if(inspectFiberNode(f,hop)&&!entry.fiber)entry.fiber=f;
               }
             }
             if(Object.keys(found).length){
               putMap(pageRoute.key,found);
               const json=JSON.stringify(found);
               if(pn.getAttribute?.('data-xx-metrics')!==json)pn.setAttribute?.('data-xx-metrics',json);
+              if(pn.getAttribute?.('data-xx-metrics-key')!==pageRoute.key)pn.setAttribute?.('data-xx-metrics-key',pageRoute.key);
               stamped++;
+            }else{
+              const prevKey=pn.getAttribute?.('data-xx-metrics-key');
+              if(prevKey&&prevKey!==pageRoute.key){
+                pn.removeAttribute?.('data-xx-metrics');
+                pn.removeAttribute?.('data-xx-metrics-key');
+              }
             }
           }
         }
       }
     };
-    const pathChain=(location.pathname||'').match(/^\/([a-z0-9_-]{2,16})\//i)?.[1]?.toLowerCase()||'sol';
-    scanDoc(document,/^(?:follow|monitor|watchlists|login|settings|trend)$/i.test(pathChain)?'sol':pathChain,false);
+    const rawPathCh=stripLocale(location.pathname||'').match(/^\/([a-z0-9_-]{2,16})\//i)?.[1]?.toLowerCase()||'sol';
+    const pathChain=/^(?:follow|monitor|watchlists|login|settings|trend|discover|trade|api|auth)$/i.test(rawPathCh)?'sol':(normCh(rawPathCh)||'sol');
+    scanDoc(document,pathChain,false);
     for(const f of document.querySelectorAll?.('iframe[data-xxsb-frame]')||[]){
       try{
         const rawSrc=f.getAttribute?.('src')||f.src||'';
@@ -772,7 +853,40 @@
     const read=k=>k.startsWith(cp)?series.chartStyleProperties(1)[k.slice(cp.length)]:k.split('.').reduce((o,n)=>o?.[n],api.properties())?.value?.();
     return {up,down,undo:roundTrip(api,read,overrides)};
   }
+  let wasTapDisabled=false;
+  function clearChartMarkersAndAttrs(){
+    try{
+      for(const el of document.querySelectorAll?.('[data-xx-metrics],[data-xx-metrics-key],[data-xx-chart],[data-xx-brand],[data-xx-text-marks],[data-xx-named-marks],[data-xx-preset-active]')||[]){
+        el.removeAttribute?.('data-xx-metrics');
+        el.removeAttribute?.('data-xx-metrics-key');
+        el.removeAttribute?.('data-xx-chart');
+        el.removeAttribute?.('data-xx-brand');
+        el.removeAttribute?.('data-xx-text-marks');
+        el.removeAttribute?.('data-xx-named-marks');
+        el.removeAttribute?.('data-xx-preset-active');
+      }
+    }catch{}
+  }
+  function getTvFrames(now,curPath){
+    const validCache=tvFrameCache.path===curPath&&tvFrameCache.frames.length>0&&tvFrameCache.frames.every(f=>f?.isConnected)&&(now-tvFrameCache.at<1500);
+    if(validCache)return tvFrameCache.frames;
+    const frames=[...(document.querySelectorAll?.(selector)||[])];
+    tvFrameCache={path:curPath,frames,at:now};
+    return frames;
+  }
   function sync(arg){
+    if(isTapDisabled()){
+      stopTimer();
+      cancelScheduledSync();
+      for(const f of [...sessions.keys()])drop(f);
+      if(!wasTapDisabled){
+        wasTapDisabled=true;
+        clearChartMarkersAndAttrs();
+        resetHostCaches();
+      }
+      return;
+    }
+    wasTapDisabled=false;
     handleSpaNav();
     const hidden=isHidden(),firstBoot=lastMetricsAt===0,enabled=isEnabled(),palette=wantPalette();
     if(!hidden&&(sidebarOn()||enabled||firstBoot||(root.dataset?.xxyySyncMetrics&&root.dataset.xxyySyncMetrics!==lastMetricsReq))){
@@ -780,14 +894,15 @@
     }
     if(!enabled){
       for(const f of [...sessions.keys()])drop(f);
-      if(sidebarOn()&&!hidden){if(!timer)timer=setInterval(()=>{if(!isHidden())sync();},1600);}
+      if(sidebarOn()&&!hidden){if(!timer)timer=setInterval(()=>{if(!isHidden()&&!isTapDisabled())sync();},1600);}
       else{stopTimer();}
       return;
     }
     if(hidden){stopTimer();return;}
     for(const f of [...sessions.keys()])if(!f.isConnected)drop(f);
-    if(!timer)timer=setInterval(()=>{if(!isHidden())sync();},1600);
-    for(const f of document.querySelectorAll(selector))try{
+    if(!timer)timer=setInterval(()=>{if(!isHidden()&&!isTapDisabled())sync();},1600);
+    const now=Date.now(),curPath=location.pathname||'';
+    for(const f of getTvFrames(now,curPath))try{
       const rawSrc=f.getAttribute('src')||'';
       const sameOrigin=!rawSrc||rawSrc==='about:blank'||rawSrc.startsWith('blob:')||new URL(rawSrc,location.href).origin===location.origin;
       if(!sameOrigin)continue;
@@ -847,8 +962,8 @@
       if(first)togglePreset(first);
     }
   }
-  new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['data-xxyy-chart','data-xxyy-view-zoom','data-xxyy-view-zoom-chart','data-xxyy-sidebar','data-xxyy-sync-metrics','data-xxyy-chart-marks','data-xxyy-chart-density','data-xxyy-chart-watermark','data-xxyy-colors','data-xxyy-lang','data-xxyy-trigger-preset','data-xxyy-spa-nav','class']});
-  document.addEventListener?.('visibilitychange',()=>{if(isHidden())stopTimer();else sync();});
-  window.addEventListener('pagehide',()=>{stopTimer();for(const f of [...sessions.keys()])drop(f);});
+  new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['data-xxyy-tap-disabled','data-xxyy-chart','data-xxyy-view-zoom','data-xxyy-view-zoom-chart','data-xxyy-sidebar','data-xxyy-sync-metrics','data-xxyy-chart-marks','data-xxyy-chart-density','data-xxyy-chart-watermark','data-xxyy-colors','data-xxyy-lang','data-xxyy-trigger-preset','data-xxyy-spa-nav','class']});
+  document.addEventListener?.('visibilitychange',()=>{if(isHidden()||isTapDisabled())stopTimer();else sync();});
+  window.addEventListener('pagehide',()=>{stopTimer();cancelScheduledSync();for(const f of [...sessions.keys()])drop(f);});
   window.addEventListener('pageshow',sync);sync();
 })();

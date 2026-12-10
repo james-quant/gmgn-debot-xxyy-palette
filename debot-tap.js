@@ -9,6 +9,134 @@
   }
 
   const MAX_TAP_BYTES = 3000000;
+  let tapDisabled = false;
+  try {
+    if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+      document.addEventListener('xxyy:tap-enabled', ev => {
+        tapDisabled = ev?.detail?.enabled === false;
+      });
+    }
+  } catch {}
+
+  function isSiteTapEnabled() {
+    if (tapDisabled) return false;
+    try {
+      if (typeof document !== 'undefined' && document?.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true') {
+        return false;
+      }
+    } catch {}
+    try {
+      if (window.top && window.top !== window) {
+        if (window.top.document?.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true') {
+          return false;
+        }
+      }
+    } catch {}
+    return true;
+  }
+
+  const sharedTextDecoder = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
+
+  function isTapObjectWithinBudget(obj, maxBytes = MAX_TAP_BYTES) {
+    if (!obj || typeof obj !== 'object') return false;
+    const MAX_NODES = 64;
+    const MAX_DEPTH = 16;
+    const ancestors = new Set();
+    let nodes = 0;
+    let est = 0;
+    const walk = (val, mult, depth) => {
+      if (val === null || val === undefined) {
+        est += 4 * mult;
+        return est <= maxBytes;
+      }
+      const t = typeof val;
+      if (t === 'string') {
+        est += (val.length + 2) * mult;
+        return est <= maxBytes;
+      }
+      if (t === 'number' || t === 'boolean' || t === 'bigint') {
+        est += 16 * mult;
+        return est <= maxBytes;
+      }
+      if (t !== 'object') return true;
+      if (nodes >= MAX_NODES || depth > MAX_DEPTH || ancestors.has(val)) return true;
+      nodes++;
+      ancestors.add(val);
+      try {
+        if (Array.isArray(val)) {
+          const len = val.length;
+          est += 2 * mult;
+          if (est > maxBytes) return false;
+          if (len > 0) {
+            const sampleCount = Math.min(len, 8);
+            const step = len / sampleCount;
+            const childMult = mult * step;
+            for (let i = 0; i < sampleCount; i++) {
+              const idx = Math.min(len - 1, Math.floor(i * step));
+              if (!walk(val[idx], childMult, depth + 1)) return false;
+              if (nodes >= MAX_NODES) break;
+            }
+          }
+        } else {
+          let keys;
+          try { keys = Object.keys(val); } catch { return true; }
+          const len = keys.length;
+          est += 2 * mult;
+          if (est > maxBytes) return false;
+          if (len > 0) {
+            const sampleCount = Math.min(len, 12);
+            const step = len / sampleCount;
+            const childMult = mult * step;
+            for (let i = 0; i < sampleCount; i++) {
+              const k = keys[Math.min(len - 1, Math.floor(i * step))];
+              est += (k.length + 4) * childMult;
+              if (est > maxBytes) return false;
+              let child;
+              try { child = val[k]; } catch { continue; }
+              if (!walk(child, childMult, depth + 1)) return false;
+              if (nodes >= MAX_NODES) break;
+            }
+          }
+        }
+        return est <= maxBytes;
+      } finally {
+        ancestors.delete(val);
+      }
+    };
+    return walk(obj, 1, 0);
+  }
+
+  function decodeBinaryTapBytes(rawData) {
+    try {
+      if (!rawData || typeof rawData !== 'object') return '';
+      let uint8 = null;
+      const isArrBuf = (typeof ArrayBuffer !== 'undefined' && rawData instanceof ArrayBuffer)
+        || Object.prototype.toString.call(rawData) === '[object ArrayBuffer]';
+      if (isArrBuf) {
+        if (!(rawData.byteLength > 0 && rawData.byteLength <= MAX_TAP_BYTES)) return '';
+        uint8 = new Uint8Array(rawData);
+      } else if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(rawData)) {
+        if (!(rawData.byteLength > 0 && rawData.byteLength <= MAX_TAP_BYTES)) return '';
+        uint8 = new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+      } else {
+        return '';
+      }
+      let i = 0;
+      const len = uint8.length;
+      while (i < len) {
+        const b = uint8[i];
+        if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) break;
+        i++;
+      }
+      if (i >= len) return '';
+      const first = uint8[i];
+      if (first !== 0x7b && first !== 0x5b && (first < 0x30 || first > 0x39)) return '';
+      if (!sharedTextDecoder) return '';
+      return sharedTextDecoder.decode(uint8);
+    } catch {
+      return '';
+    }
+  }
   const READ_TAP_PREFIXES = [
     '/api/wallet/track/transactions',
     '/api/official/signal/channel/list',
@@ -16,7 +144,9 @@
     '/api/self-select/token/group/rank',
     '/api/token/group/rank',
     '/api/dashboard/chain/recommend/hot_token',
+    '/api/dashboard/chain/recommend/new_pair',
     '/api/dashboard/token/',
+    '/api/market/token/info',
     '/api/wallet/remark/list',
     '/api/wallet/group/list',
     '/api/self-select/token/group/list',
@@ -126,72 +256,93 @@
     }
   }
 
+  function parseSingleDebotStreamString(rawStr) {
+    const s = rawStr.trim();
+    if (!s || s.length > MAX_TAP_BYTES) return null;
+    let jsonStr = '';
+    let isSocketIo = false;
+    if (s[0] === '{' || s[0] === '[') {
+      jsonStr = s;
+    } else {
+      const m = s.match(/^\d+(?:\/[^,]*,)?(\[[\s\S]*\]|\{[\s\S]*\})$/);
+      if (!m) return null;
+      jsonStr = m[1];
+      isSocketIo = true;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonStr);
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== 'object') return null;
+    let event = '';
+    let body = parsed;
+    if (isSocketIo && Array.isArray(parsed) && typeof parsed[0] === 'string' && parsed[1] && typeof parsed[1] === 'object') {
+      event = parsed[0];
+      body = parsed[1];
+    } else if (!Array.isArray(parsed)) {
+      event = String(parsed.event || parsed.type || parsed.channel || parsed.topic || '');
+    }
+    if (SKIP_EVENTS.has(event.toLowerCase())) return null;
+    if (Array.isArray(body) ? body.length === 0 : Object.keys(body).length === 0) return null;
+    return { event, body };
+  }
+
   function parseDebotStreamPayload(rawData) {
     if (typeof rawData === 'string') {
-      const s = rawData.trim();
-      if (!s || s.length > MAX_TAP_BYTES) return null;
-      let jsonStr = '';
-      let isSocketIo = false;
-      if (s[0] === '{' || s[0] === '[') {
-        jsonStr = s;
-      } else {
-        const m = s.match(/^\d+(?:\/[^,]*,)?(\[[\s\S]*\]|\{[\s\S]*\})$/);
-        if (!m) return null;
-        jsonStr = m[1];
-        isSocketIo = true;
-      }
-      let parsed;
-      try {
-        parsed = JSON.parse(jsonStr);
-      } catch {
-        return null;
-      }
-      if (!parsed || typeof parsed !== 'object') return null;
-      let event = '';
-      let body = parsed;
-      if (isSocketIo && Array.isArray(parsed) && typeof parsed[0] === 'string' && parsed[1] && typeof parsed[1] === 'object') {
-        event = parsed[0];
-        body = parsed[1];
-      } else if (!Array.isArray(parsed)) {
-        event = String(parsed.event || parsed.type || parsed.channel || parsed.topic || '');
-      }
-      if (SKIP_EVENTS.has(event.toLowerCase())) return null;
-      if (Array.isArray(body) ? body.length === 0 : Object.keys(body).length === 0) return null;
-      return { event, body };
+      return parseSingleDebotStreamString(rawData);
     }
 
     if (!rawData || typeof rawData !== 'object') return null;
-    if (typeof ArrayBuffer !== 'undefined' && (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData))) return null;
-    if (typeof Blob !== 'undefined' && rawData instanceof Blob) return null;
+    if (
+      (typeof ArrayBuffer !== 'undefined' && (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData)))
+      || Object.prototype.toString.call(rawData) === '[object ArrayBuffer]'
+    ) return null;
+    if (
+      (typeof Blob !== 'undefined' && rawData instanceof Blob)
+      || Object.prototype.toString.call(rawData) === '[object Blob]'
+    ) return null;
 
     if (rawData.type === 'socket-event') {
       const event = String(rawData.event || '');
       if (SKIP_EVENTS.has(event.toLowerCase())) return null;
       if (Array.isArray(rawData.args) && rawData.args.length === 0) return null;
-      try {
-        const serialized = JSON.stringify(rawData);
-        if (!serialized || serialized.length > MAX_TAP_BYTES) return null;
-      } catch {
-        return null;
-      }
+      if (!isTapObjectWithinBudget(rawData)) return null;
       return { event, body: rawData };
     }
 
     const event = String(rawData.event || rawData.type || rawData.channel || rawData.topic || '');
     if (SKIP_EVENTS.has(event.toLowerCase())) return null;
     if (Array.isArray(rawData) ? rawData.length === 0 : Object.keys(rawData).length === 0) return null;
-    try {
-      const serialized = JSON.stringify(rawData);
-      if (!serialized || serialized.length > MAX_TAP_BYTES) return null;
-    } catch {
-      return null;
-    }
+    if (!isTapObjectWithinBudget(rawData)) return null;
     return { event, body: rawData };
+  }
+
+  function parseDebotStreamFrames(rawData) {
+    if (typeof rawData === 'string') {
+      const s = rawData.trim();
+      if (!s || s.length > MAX_TAP_BYTES) return [];
+      const single = parseSingleDebotStreamString(s);
+      if (single) return [single];
+      if (!s.includes('\n')) return [];
+      const lines = s.split(/\r?\n/);
+      const out = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        const frame = parseSingleDebotStreamString(line);
+        if (frame) out.push(frame);
+      }
+      return out;
+    }
+    const singleObj = parseDebotStreamPayload(rawData);
+    return singleObj ? [singleObj] : [];
   }
 
   function emitDebotTap(u, body, transport, eventName) {
     try {
-      if (!isEligibleFrame()) return;
+      if (!isSiteTapEnabled() || !isEligibleFrame()) return;
       const loc = getLocation();
       const targetOrigin = loc && typeof loc.origin === 'string' ? loc.origin : '';
       if (!targetOrigin || targetOrigin === 'null') return;
@@ -212,15 +363,46 @@
     } catch {}
   }
 
+  function emitParsedDebotFrames(u, transport, rawData) {
+    const frames = parseDebotStreamFrames(rawData);
+    for (let i = 0; i < frames.length; i++) {
+      emitDebotTap(u, frames[i].body, transport, frames[i].event);
+    }
+  }
+
   function attachDebotStreamTap(target, u, transport) {
     try {
       if (!target || typeof target.addEventListener !== 'function') return;
       target.addEventListener('message', ev => {
         try {
-          if (!isEligibleFrame()) return;
-          const parsed = parseDebotStreamPayload(ev?.data);
-          if (!parsed) return;
-          emitDebotTap(u, parsed.body, transport, parsed.event);
+          if (!isSiteTapEnabled() || !isEligibleFrame()) return;
+          const rawData = ev?.data;
+          if (!rawData) return;
+          const isBlob = (typeof Blob !== 'undefined' && rawData instanceof Blob)
+            || (typeof rawData === 'object' && Object.prototype.toString.call(rawData) === '[object Blob]' && typeof rawData.text === 'function');
+          if (isBlob) {
+            if (!(rawData.size > 0 && rawData.size <= MAX_TAP_BYTES) || typeof rawData.text !== 'function') return;
+            rawData.text().then(txt => {
+              try {
+                if (!isSiteTapEnabled() || !isEligibleFrame()) return;
+                emitParsedDebotFrames(u, transport, txt);
+              } catch {}
+            }, () => {});
+            return;
+          }
+          if (
+            typeof rawData === 'object'
+            && (
+              (typeof ArrayBuffer !== 'undefined' && (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData)))
+              || Object.prototype.toString.call(rawData) === '[object ArrayBuffer]'
+            )
+          ) {
+            const decoded = decodeBinaryTapBytes(rawData);
+            if (!decoded) return;
+            emitParsedDebotFrames(u, transport, decoded);
+            return;
+          }
+          emitParsedDebotFrames(u, transport, rawData);
         } catch {}
       });
     } catch {}
@@ -438,6 +620,7 @@
 
     if (typeof origOpen === 'function' && typeof origSend === 'function') {
       XHR.prototype.open = function (method, url) {
+        if (!isSiteTapEnabled()) return origOpen.apply(this, arguments);
         try {
           if (isEligibleFrame()) {
             const prev = xhrMeta.get(this);
@@ -453,6 +636,7 @@
       };
 
       const handleXhrDone = function () {
+        if (!isSiteTapEnabled()) return;
         try {
           const meta = xhrMeta.get(this);
           if (!meta || meta.done) return;
@@ -471,11 +655,8 @@
             }
           } else if (rt === 'json') {
             const resp = this.response;
-            if (resp && typeof resp === 'object') {
-              try {
-                const serialized = JSON.stringify(resp);
-                if (serialized && serialized.length <= MAX_TAP_BYTES) body = resp;
-              } catch {}
+            if (resp && typeof resp === 'object' && isTapObjectWithinBudget(resp)) {
+              body = resp;
             }
           }
           if ((!body || typeof body !== 'object') && info.kind === 'mutation') {
@@ -487,6 +668,7 @@
       };
 
       XHR.prototype.send = function () {
+        if (!isSiteTapEnabled()) return origSend.apply(this, arguments);
         try {
           if (isEligibleFrame()) {
             const meta = xhrMeta.get(this);
@@ -523,6 +705,7 @@
   if (typeof origFetch === 'function') {
     const wrappedFetch = function (input, init) {
       const promise = origFetch.apply(this, arguments);
+      if (!isSiteTapEnabled()) return promise;
       try {
         if (!isEligibleFrame()) return promise;
         const rawUrl = (typeof input === 'string' || (typeof URL !== 'undefined' && input instanceof URL))
@@ -533,6 +716,7 @@
         if (!info || !promise || typeof promise.then !== 'function') return promise;
         promise.then(res => {
           try {
+            if (!isSiteTapEnabled()) return;
             if (!res || !res.ok || (info.kind === 'mutation' ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
             if (typeof res.clone !== 'function') {
               if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
@@ -544,9 +728,99 @@
               if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
               return;
             }
-            if (typeof cloned.text === 'function') {
+            if (cloned.body && typeof cloned.body.getReader === 'function') {
+              const reader = cloned.body.getReader();
+              const decoder = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
+              let lineBuf = '';
+              let fallbackBuf = '';
+              let totalBytes = 0;
+              let emittedCount = 0;
+              const isMut = info.kind === 'mutation';
+              const evtName = isMut ? 'mutation' : '';
+              const processLine = rawLine => {
+                const trimmed = rawLine.trim();
+                if (!trimmed) return false;
+                let candidate = trimmed;
+                if (candidate.startsWith('data:')) {
+                  candidate = candidate.slice(5).trim();
+                  if (!candidate || candidate === '[DONE]') return false;
+                }
+                if (candidate[0] !== '{' && candidate[0] !== '[') return false;
+                try {
+                  const obj = JSON.parse(candidate);
+                  if (obj && typeof obj === 'object') {
+                    emitDebotTap(info.u, obj, 'http', evtName);
+                    emittedCount++;
+                    fallbackBuf = '';
+                    return true;
+                  }
+                } catch {}
+                return false;
+              };
+              const pump = () => reader.read().then(({ done, value }) => {
+                try {
+                  if (!isSiteTapEnabled()) {
+                    try { reader.cancel?.().catch?.(() => {}); } catch {}
+                    return;
+                  }
+                  if (done) {
+                    if (decoder) {
+                      const tail = decoder.decode();
+                      if (tail) {
+                        lineBuf += tail;
+                        if (emittedCount === 0) fallbackBuf += tail;
+                      }
+                    }
+                    if (emittedCount > 0) {
+                      if (lineBuf.trim()) processLine(lineBuf);
+                      return;
+                    }
+                    let body = null;
+                    const s = fallbackBuf.trim();
+                    if (s && s.length <= MAX_TAP_BYTES) {
+                      try { body = JSON.parse(s); } catch {}
+                    }
+                    if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
+                    if (body && typeof body === 'object') emitDebotTap(info.u, body, 'http', evtName);
+                    return;
+                  }
+                  if (value != null) {
+                    const chunkLen = typeof value === 'string' ? value.length : (value.byteLength || value.length || 0);
+                    totalBytes += chunkLen;
+                    if (totalBytes > MAX_TAP_BYTES) {
+                      try { reader.cancel?.().catch?.(() => {}); } catch {}
+                      if (emittedCount === 0 && isMut) emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+                      return;
+                    }
+                    let chunkText = '';
+                    if (typeof value === 'string') {
+                      chunkText = value;
+                    } else if (decoder) {
+                      chunkText = decoder.decode(value, { stream: true });
+                    }
+                    if (chunkText) {
+                      lineBuf += chunkText;
+                      if (emittedCount === 0) fallbackBuf += chunkText;
+                      let nlIdx;
+                      while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
+                        const line = lineBuf.slice(0, nlIdx);
+                        lineBuf = lineBuf.slice(nlIdx + 1);
+                        processLine(line);
+                      }
+                    }
+                  }
+                  return pump();
+                } catch {}
+              }, () => {
+                if (isSiteTapEnabled() && emittedCount === 0 && isMut) {
+                  emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+                }
+              });
+              pump();
+            } else if (typeof cloned.text === 'function') {
               cloned.text().then(txt => {
                 try {
+                  if (!isSiteTapEnabled()) return;
                   let body = null;
                   if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
                     try { body = JSON.parse(txt); } catch {}
@@ -556,22 +830,19 @@
                   emitDebotTap(info.u, body, 'http', info.kind === 'mutation' ? 'mutation' : '');
                 } catch {}
               }, () => {
-                if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+                if (isSiteTapEnabled() && info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
               });
             } else if (typeof cloned.json === 'function') {
               cloned.json().then(obj => {
                 try {
-                  let body = (obj && typeof obj === 'object') ? obj : null;
-                  if (body) {
-                    const serialized = JSON.stringify(body);
-                    if (!serialized || serialized.length > MAX_TAP_BYTES) body = null;
-                  }
+                  if (!isSiteTapEnabled()) return;
+                  let body = (obj && typeof obj === 'object' && isTapObjectWithinBudget(obj)) ? obj : null;
                   if (!body && info.kind === 'mutation') body = { ok: true };
                   if (!body) return;
                   emitDebotTap(info.u, body, 'http', info.kind === 'mutation' ? 'mutation' : '');
                 } catch {}
               }, () => {
-                if (info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
+                if (isSiteTapEnabled() && info.kind === 'mutation') emitDebotTap(info.u, { ok: true }, 'http', 'mutation');
               });
             } else if (info.kind === 'mutation') {
               emitDebotTap(info.u, { ok: true }, 'http', 'mutation');

@@ -3,8 +3,25 @@
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
   const KEY_X = IS_MAC ? '⌥+X' : 'Alt+X';
   const KEY_SHIFT_X = IS_MAC ? '⌥+⇧+X' : 'Alt+Shift+X';
-  const SITES = ['gmgn', 'debot', 'basedbot', 'ave'];
-  let activeSite = 'gmgn';
+  const ALL_SITES = ['gmgn', 'debot', 'basedbot', 'ave'];
+  const PREF_GLOBALS = {
+    gmgn: () => globalThis.xxPrefs,
+    debot: () => globalThis.xxDebotPrefs,
+    basedbot: () => globalThis.xxBasedbotPrefs,
+    ave: () => globalThis.xxAvePrefs
+  };
+  const RAW_STANDALONE_SITE = String(
+    globalThis.XXYY_STANDALONE_SITE
+    || (typeof document !== 'undefined' ? document.documentElement?.getAttribute?.('data-standalone-site') : '')
+    || ''
+  ).trim().toLowerCase();
+  const LOADED_PREF_SITES = ALL_SITES.filter(s => Boolean(PREF_GLOBALS[s]?.()));
+  const STANDALONE_SITE = ALL_SITES.includes(RAW_STANDALONE_SITE)
+    ? RAW_STANDALONE_SITE
+    : (LOADED_PREF_SITES.length === 1 ? LOADED_PREF_SITES[0] : '');
+  const SITE_ORDER = STANDALONE_SITE ? [STANDALONE_SITE] : ALL_SITES;
+  const SITES = SITE_ORDER;
+  let activeSite = SITES[0];
   let renderedSite = '';
   let lang = /^zh\b/i.test(globalThis.navigator?.language || '') ? 'zh' : 'en';
 
@@ -13,25 +30,25 @@
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', wallet: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxPrefs.defaults }
+      opts: { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxPrefs?.defaults || { forceDark: false, chartMarks: true, chartDensity: true, chartWatermark: true, walletCompact: false, sidebarCollapsed: false, sidebarNewTab: false }) }
     },
     debot: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxDebotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, nativePane: globalThis.xxDebotPrefs?.DEFAULT_NATIVE_PANE ? { ...globalThis.xxDebotPrefs.DEFAULT_NATIVE_PANE, trackFields: { ...(globalThis.xxDebotPrefs.DEFAULT_NATIVE_PANE.trackFields || {}) } } : { enabled: true, bg: '', cardBg: '', textColor: '', mutedColor: '', trackTextColor: '', remarkColor: '#ffffff', remarkBold: true, greenColor: '#25ad75', greenBold: true, redColor: '', show24h: true, trackBoxWidth: 'auto', trackBoxPx: 220, trackFields: { pct24h: true, mc: true, amount: true, time: true, wallet: true, quickBuy: true }, favPctTop: true, favPctBold: true, favMcPriceSwap: true, dividers: true, navDrawer: true }, ...(globalThis.xxDebotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxDebotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     },
     basedbot: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, nativePane: globalThis.xxBasedbotPrefs?.DEFAULT_NATIVE_PANE ? { ...globalThis.xxBasedbotPrefs.DEFAULT_NATIVE_PANE, trackFields: { ...(globalThis.xxBasedbotPrefs.DEFAULT_NATIVE_PANE.trackFields || {}) } } : { enabled: true, bg: '', cardBg: '', textColor: '', mutedColor: '', trackTextColor: '', remarkColor: '#ffffff', remarkBold: true, greenColor: '#25ad75', greenBold: true, redColor: '', show24h: true, trackBoxWidth: 'auto', trackBoxPx: 220, trackFields: { pct24h: true, mc: true, amount: true, time: true, wallet: true, quickBuy: true }, favPctTop: true, favPctBold: true, dividers: true, navDrawer: true }, ...(globalThis.xxBasedbotPrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxBasedbotPrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     },
     ave: {
       mode: 'xxyy',
       lang,
       parts: { surface: 'xxyy', chart: 'xxyy', dashboard: 'xxyy', panels: 'xxyy', sidebar: 'xxyy' },
-      opts: { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxAvePrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
+      opts: { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxAvePrefs?.defaults || { forceDark: false, chartDensity: true, quickNav: false, sidebarCollapsed: false, sidebarNewTab: false }), navItems: [...(globalThis.xxAvePrefs?.defaultNavItems || ['recent', 'hold', 'fav', 'hot', 'track', 'social'])] }
     }
   };
 
@@ -292,6 +309,86 @@
     en: { chart: 'K-line chart', dashboard: 'Trades & tabs', panels: 'Info & trade pane', sidebar: 'Sidebars' }
   });
 
+  const NATIVE_PANE_BOX_MIN = 120;
+  const NATIVE_PANE_BOX_MAX = 420;
+  const NATIVE_PANE_BOX_DEFAULT = 220;
+  const NATIVE_PANE_WIDTH_MODES = Object.freeze(['auto', 'compact', 'normal', 'wide', 'custom']);
+  const NATIVE_PANE_TRACK_FIELD_KEYS = Object.freeze(['pct24h', 'mc', 'amount', 'time', 'wallet', 'quickBuy']);
+  const LOCAL_DEFAULT_NATIVE_PANE = Object.freeze({
+    enabled: true,
+    bg: '',
+    cardBg: '',
+    textColor: '',
+    mutedColor: '',
+    trackTextColor: '',
+    remarkColor: '#ffffff',
+    remarkBold: true,
+    greenColor: '#25ad75',
+    greenBold: true,
+    redColor: '',
+    show24h: true,
+    trackBoxWidth: 'auto',
+    trackBoxPx: NATIVE_PANE_BOX_DEFAULT,
+    trackFields: Object.freeze({
+      pct24h: true,
+      mc: true,
+      amount: true,
+      time: true,
+      wallet: true,
+      quickBuy: true
+    }),
+    favPctTop: true,
+    favPctBold: true,
+    favMcPriceSwap: true,
+    dividers: true,
+    navDrawer: true
+  });
+  const LOCAL_NATIVE_PANE_XXYY_PRESET = Object.freeze({
+    enabled: true,
+    bg: '#111114',
+    cardBg: '#18181a',
+    textColor: '#fdfbfc',
+    mutedColor: '#8d8f9e',
+    trackTextColor: '#fdfbfc',
+    remarkColor: '#ffffff',
+    remarkBold: true,
+    greenColor: '#25ad75',
+    greenBold: true,
+    redColor: '#f0616d',
+    show24h: true,
+    favPctTop: true,
+    favPctBold: true,
+    favMcPriceSwap: true,
+    dividers: true,
+    navDrawer: true
+  });
+  const NATIVE_PANE_COLOR_ITEMS = Object.freeze([
+    { key: 'bg', zh: '背景底色', en: 'Background', defaultHex: '#111114', swatches: ['#111114', '#09090b', '#0d1520', '#181c24'] },
+    { key: 'cardBg', zh: '卡片底色', en: 'Card bg', defaultHex: '#18181a', swatches: ['#18181a', '#141418', '#1f2028', '#161b26'] },
+    { key: 'textColor', zh: '常规字体', en: 'Text color', defaultHex: '#fdfbfc', swatches: ['#fdfbfc', '#ffffff', '#e4e4e7', '#cbd5e1'] },
+    { key: 'mutedColor', zh: '次要字体', en: 'Muted text', defaultHex: '#8d8f9e', swatches: ['#8d8f9e', '#a1a1aa', '#71717a', '#94a3b8'] },
+    { key: 'trackTextColor', zh: '追踪字体', en: 'Track text', defaultHex: '#fdfbfc', swatches: ['#fdfbfc', '#ffffff', '#e4e4e7', '#d4d4d8'] },
+    { key: 'remarkColor', zh: '地址备注', en: 'Remark', defaultHex: '#ffffff', swatches: ['#ffffff', '#fdfbfc', '#facc15', '#60a5fa'], boldKey: 'remarkBold' },
+    { key: 'greenColor', zh: '绿色样式', en: 'Green', defaultHex: '#25ad75', swatches: ['#25ad75', '#22c55e', '#10b981', '#4ade80'], boldKey: 'greenBold' },
+    { key: 'redColor', zh: '红色样式', en: 'Red', defaultHex: '#f0616d', swatches: ['#f0616d', '#ef4444', '#fb7185', '#f87171'] }
+  ]);
+  const NATIVE_PANE_LAYOUT_TOGGLES = Object.freeze([
+    { key: 'show24h', zh: '原生显示 24h 涨幅', en: 'Show 24h %' },
+    { key: 'favPctTop', zh: '自选/热门涨幅在上·市值在下', en: 'Watch/Hot % top · MC bottom' },
+    { key: 'favPctBold', zh: '自选/热门涨幅加粗', en: 'Watch/Hot % bold' },
+    { key: 'favMcPriceSwap', zh: '自选/热门: 交易量→市值·市值→价格', en: 'Watch/Hot: Vol→MC · MC→Price', sites: ['debot'] },
+    { key: 'dividers', zh: '行间分割线', en: 'Row dividers' },
+    { key: 'navDrawer', zh: '原生导航栏抽屉折叠', en: 'Collapse nav filters' }
+  ]);
+  const NATIVE_PANE_WIDTH_LABELS = Object.freeze({
+    zh: { auto: '自动', compact: '紧凑', normal: '标准', wide: '宽', custom: '自定义' },
+    en: { auto: 'Auto', compact: 'Compact', normal: 'Normal', wide: 'Wide', custom: 'Custom' }
+  });
+  const NATIVE_PANE_TRACK_FIELD_LABELS = Object.freeze({
+    zh: { pct24h: '24h涨幅', mc: '市值', amount: '金额', time: '时间', wallet: '钱包', quickBuy: '快买' },
+    en: { pct24h: '24h %', mc: 'MC', amount: 'Amount', time: 'Time', wallet: 'Wallet', quickBuy: 'Quick buy' }
+  });
+
   let groups = {};
   let chipBtns = {};
   let navLabelEl = null;
@@ -317,6 +414,111 @@
   let viewZoomScopesEl = null;
   let viewZoomScopeLabels = {};
   let viewZoomScopeInputs = {};
+  let npUi = null;
+
+  function cleanNativeHex(raw) {
+    if (typeof raw !== 'string') return '';
+    const v = raw.trim();
+    return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '';
+  }
+
+  function clampNativeBoxPx(raw, fallback = NATIVE_PANE_BOX_DEFAULT) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return fallback;
+    const n = Math.round(Number(raw));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(NATIVE_PANE_BOX_MIN, Math.min(NATIVE_PANE_BOX_MAX, n));
+  }
+
+  const NATIVE_PANE_SITES = new Set(['basedbot', 'debot']);
+
+  function localCleanNativePane(raw, site = activeSite) {
+    const base = SITE_CONFIG[site]?.prefs?.()?.DEFAULT_NATIVE_PANE || LOCAL_DEFAULT_NATIVE_PANE;
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const tfSrc = src.trackFields && typeof src.trackFields === 'object' && !Array.isArray(src.trackFields) ? src.trackFields : {};
+    const trackFields = {};
+    for (const fk of NATIVE_PANE_TRACK_FIELD_KEYS) {
+      trackFields[fk] = typeof tfSrc[fk] === 'boolean' ? tfSrc[fk] : Boolean(base.trackFields?.[fk] ?? true);
+    }
+    return {
+      enabled: typeof src.enabled === 'boolean' ? src.enabled : Boolean(base.enabled),
+      bg: cleanNativeHex(src.bg),
+      cardBg: cleanNativeHex(src.cardBg),
+      textColor: cleanNativeHex(src.textColor),
+      mutedColor: cleanNativeHex(src.mutedColor),
+      trackTextColor: cleanNativeHex(src.trackTextColor),
+      remarkColor: cleanNativeHex(src.remarkColor),
+      remarkBold: typeof src.remarkBold === 'boolean' ? src.remarkBold : Boolean(base.remarkBold),
+      greenColor: cleanNativeHex(src.greenColor),
+      greenBold: typeof src.greenBold === 'boolean' ? src.greenBold : Boolean(base.greenBold),
+      redColor: cleanNativeHex(src.redColor),
+      show24h: typeof src.show24h === 'boolean' ? src.show24h : Boolean(base.show24h),
+      trackBoxWidth: NATIVE_PANE_WIDTH_MODES.includes(src.trackBoxWidth) ? src.trackBoxWidth : (base.trackBoxWidth || 'auto'),
+      trackBoxPx: clampNativeBoxPx(src.trackBoxPx, base.trackBoxPx || NATIVE_PANE_BOX_DEFAULT),
+      trackFields,
+      favPctTop: typeof src.favPctTop === 'boolean' ? src.favPctTop : Boolean(base.favPctTop),
+      favPctBold: typeof src.favPctBold === 'boolean' ? src.favPctBold : Boolean(base.favPctBold),
+      favMcPriceSwap: typeof src.favMcPriceSwap === 'boolean' ? src.favMcPriceSwap : Boolean(base.favMcPriceSwap),
+      dividers: typeof src.dividers === 'boolean' ? src.dividers : Boolean(base.dividers),
+      navDrawer: typeof src.navDrawer === 'boolean' ? src.navDrawer : Boolean(base.navDrawer)
+    };
+  }
+
+  function resolveNativePane(st, site = activeSite) {
+    const prefs = SITE_CONFIG[site]?.prefs?.();
+    const raw = st?.opts?.nativePane;
+    return typeof prefs?.cleanNativePane === 'function' ? prefs.cleanNativePane(raw) : localCleanNativePane(raw, site);
+  }
+
+  function commitNativePanePatch(patch, site = activeSite) {
+    const targetSite = NATIVE_PANE_SITES.has(site) ? site : activeSite;
+    const prefs = SITE_CONFIG[targetSite]?.prefs?.();
+    const st = states[targetSite];
+    const cur = resolveNativePane(st, targetSite);
+    const mergedRaw = {
+      ...cur,
+      ...(patch || {}),
+      trackFields: {
+        ...cur.trackFields,
+        ...(patch?.trackFields || {})
+      }
+    };
+    const nextNp = typeof prefs?.cleanNativePane === 'function' ? prefs.cleanNativePane(mergedRaw) : localCleanNativePane(mergedRaw, targetSite);
+    if (st) {
+      st.opts = { ...(st.opts || {}), nativePane: nextNp };
+    }
+    if (activeSite === targetSite) applyNativePaneVisuals(nextNp, lang === 'zh');
+    if (typeof prefs?.setNativePane === 'function') return prefs.setNativePane(patch);
+  }
+
+  function commitNativePaneXxyyPreset(site = activeSite) {
+    const targetSite = NATIVE_PANE_SITES.has(site) ? site : activeSite;
+    const prefs = SITE_CONFIG[targetSite]?.prefs?.();
+    const st = states[targetSite];
+    const cur = resolveNativePane(st, targetSite);
+    const preset = prefs?.NATIVE_PANE_XXYY_PRESET || LOCAL_NATIVE_PANE_XXYY_PRESET;
+    const mergedRaw = { ...cur, ...preset, enabled: true };
+    const nextNp = typeof prefs?.cleanNativePane === 'function' ? prefs.cleanNativePane(mergedRaw) : localCleanNativePane(mergedRaw, targetSite);
+    if (st) {
+      st.opts = { ...(st.opts || {}), nativePane: nextNp };
+    }
+    if (activeSite === targetSite) applyNativePaneVisuals(nextNp, lang === 'zh');
+    if (typeof prefs?.applyNativePaneXxyyPreset === 'function') return prefs.applyNativePaneXxyyPreset();
+    if (typeof prefs?.setNativePane === 'function') return prefs.setNativePane({ ...preset, enabled: true });
+  }
+
+  function commitNativePaneReset(site = activeSite) {
+    const targetSite = NATIVE_PANE_SITES.has(site) ? site : activeSite;
+    const prefs = SITE_CONFIG[targetSite]?.prefs?.();
+    const st = states[targetSite];
+    const defRaw = prefs?.DEFAULT_NATIVE_PANE || LOCAL_DEFAULT_NATIVE_PANE;
+    const nextNp = typeof prefs?.cleanNativePane === 'function' ? prefs.cleanNativePane(defRaw) : localCleanNativePane(defRaw, targetSite);
+    if (st) {
+      st.opts = { ...(st.opts || {}), nativePane: nextNp };
+    }
+    if (activeSite === targetSite) applyNativePaneVisuals(nextNp, lang === 'zh');
+    if (typeof prefs?.resetNativePane === 'function') return prefs.resetNativePane();
+    if (typeof prefs?.setNativePane === 'function') return prefs.setNativePane(nextNp);
+  }
 
   function localCleanViewZoom(raw) {
     if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return VIEW_ZOOM_DEFAULT;
@@ -596,6 +798,7 @@
     viewZoomScopesEl = null;
     viewZoomScopeLabels = {};
     viewZoomScopeInputs = {};
+    npUi = null;
     if (!prefs) return;
 
     for (const key of prefs.parts) {
@@ -697,6 +900,9 @@
         }
         tokenOrderEl.append(tokenOrderLabelEl, tokenOrderCtrlEl);
         block.append(tokenOrderEl);
+        if (NATIVE_PANE_SITES.has(site)) {
+          buildNativePaneSection(block, site);
+        }
       }
 
       container.append(block);
@@ -836,11 +1042,34 @@
   }
 
   function siteTone(site) {
+    if (states[site]?.opts?.enabled === false) return 'disabled';
     const cfg = SITE_CONFIG[site];
     const mode = states[site].mode;
     if (mode === cfg.nativeKey) return 'off';
     if (mode === 'mixed') return 'warn';
     return 'on';
+  }
+
+  function applyStandaloneChrome(cfg) {
+    const siteSwitchEl = $('site-switch');
+    if (siteSwitchEl) {
+      if (STANDALONE_SITE) {
+        siteSwitchEl.hidden = true;
+        siteSwitchEl.setAttribute('hidden', '');
+        if (siteSwitchEl.style) siteSwitchEl.style.display = 'none';
+      } else if (siteSwitchEl.hidden) {
+        siteSwitchEl.hidden = false;
+        siteSwitchEl.removeAttribute?.('hidden');
+        if (siteSwitchEl.style) siteSwitchEl.style.display = '';
+      }
+    }
+    const brandSpan = typeof document !== 'undefined' ? document.querySelector?.('.brand span') : null;
+    if (brandSpan) {
+      brandSpan.textContent = STANDALONE_SITE ? `${cfg.nativeShort} · XXYY` : 'GMGN · DeBot · BasedBot · Ave';
+    }
+    if (typeof document !== 'undefined' && STANDALONE_SITE) {
+      document.title = `${cfg.nativeShort} · XXYY`;
+    }
   }
 
   function render() {
@@ -849,14 +1078,50 @@
     const st = states[activeSite];
     const zh = lang === 'zh';
     const c = cfg.copy[zh ? 'zh' : 'en'];
+    const siteEnabled = st.opts?.enabled !== false;
 
     document.documentElement.lang = zh ? 'zh-CN' : 'en';
-    $('site-switch').setAttribute('aria-label', zh ? '目标站点' : 'Target site');
+    const siteSwitchEl = $('site-switch');
+    if (siteSwitchEl) siteSwitchEl.setAttribute('aria-label', zh ? '目标站点' : 'Target site');
+    applyStandaloneChrome(cfg);
     for (const s of SITES) {
       const tab = $('site-' + s);
       if (!tab) continue;
+      const tabEnabled = states[s]?.opts?.enabled !== false;
+      const tone = siteTone(s);
       tab.setAttribute('aria-selected', String(s === activeSite));
-      tab.dataset.tone = siteTone(s);
+      tab.dataset.tone = tone;
+      tab.setAttribute('data-tone', tone);
+      tab.dataset.enabled = String(tabEnabled);
+      tab.setAttribute('data-enabled', String(tabEnabled));
+    }
+
+    const mainEl = typeof document !== 'undefined' ? document.querySelector?.('main') : null;
+    if (mainEl) {
+      mainEl.dataset.siteDisabled = String(!siteEnabled);
+      mainEl.setAttribute('data-site-disabled', String(!siteEnabled));
+    }
+    const powerBarEl = $('site-power-bar');
+    if (powerBarEl) {
+      powerBarEl.dataset.enabled = String(siteEnabled);
+      powerBarEl.setAttribute('data-enabled', String(siteEnabled));
+    }
+    const powerLabelEl = $('site-power-label');
+    if (powerLabelEl) {
+      powerLabelEl.textContent = zh ? `在 ${cfg.nativeShort} 启用插件` : `Enable on ${cfg.nativeShort}`;
+    }
+    const powerStatusEl = $('site-power-status');
+    if (powerStatusEl) {
+      powerStatusEl.textContent = zh
+        ? (siteEnabled ? '已启用 · 实时运行' : '已关闭 · 零后台占用')
+        : (siteEnabled ? 'Active' : 'Paused · 0 overhead');
+      powerStatusEl.dataset.enabled = String(siteEnabled);
+      powerStatusEl.setAttribute('data-enabled', String(siteEnabled));
+    }
+    const powerToggleEl = $('site-enabled-toggle');
+    if (powerToggleEl) {
+      powerToggleEl.setAttribute('aria-checked', String(siteEnabled));
+      powerToggleEl.disabled = false;
     }
 
     $('language').textContent = zh ? 'English' : '中文';
@@ -864,24 +1129,24 @@
     $('xxyy').textContent = c.xxyy;
     $('original').textContent = c.nativeLong;
 
-    $('xxyy').disabled = false;
-    $('original').disabled = false;
+    $('xxyy').disabled = !siteEnabled;
+    $('original').disabled = !siteEnabled;
     $('xxyy').setAttribute('aria-pressed', String(st.mode === 'xxyy'));
     $('original').setAttribute('aria-pressed', String(st.mode === cfg.nativeKey));
 
     for (const [k, [label, g]] of Object.entries(groups)) {
       label.textContent = c.parts[k];
       for (const b of g.children) {
-        b.disabled = false;
+        b.disabled = !siteEnabled;
         b.setAttribute('aria-pressed', String(b.dataset.value === st.parts[k]));
       }
     }
 
     for (const [optKey, { btn, parentPart }] of Object.entries(chipBtns)) {
       btn.textContent = c.opts[optKey];
-      btn.disabled = optKey === 'headerToken24h'
+      btn.disabled = !siteEnabled || (optKey === 'headerToken24h'
         ? (st.mode === cfg.nativeKey)
-        : (st.parts[parentPart] !== 'xxyy');
+        : (st.parts[parentPart] !== 'xxyy'));
       btn.setAttribute('aria-pressed', String(Boolean(st.opts[optKey])));
     }
 
@@ -892,11 +1157,11 @@
       const curNav = Array.isArray(st.opts.navItems) ? st.opts.navItems : [];
       navLabelEl.textContent = c.navTitle;
       quickNavBtn.textContent = c.opts.quickNav;
-      quickNavBtn.disabled = !notNative || sidebarOn;
+      quickNavBtn.disabled = !siteEnabled || !notNative || sidebarOn;
       quickNavBtn.setAttribute('aria-pressed', String(qnOn));
       for (const [navKey, nb] of Object.entries(navItemBtns)) {
         nb.textContent = c.navItems[navKey] || navKey;
-        nb.disabled = !notNative || !qnOn;
+        nb.disabled = !siteEnabled || !notNative || !qnOn;
         nb.setAttribute('aria-pressed', String(curNav.includes(navKey)));
       }
     }
@@ -905,7 +1170,7 @@
     if (addBtn) {
       const colCount = Array.isArray(st.opts.sidebarCols) ? st.opts.sidebarCols.length : 1;
       addBtn.textContent = (zh ? '+ 新增分栏' : '+ Add column') + ` (${colCount}/3)`;
-      addBtn.disabled = st.parts.sidebar !== 'xxyy' || colCount >= 3;
+      addBtn.disabled = !siteEnabled || st.parts.sidebar !== 'xxyy' || colCount >= 3;
     }
 
     renderColWidths(activeSite, st, zh);
@@ -913,13 +1178,16 @@
     renderColFontPresets(activeSite, st, zh);
     renderTokenMetricOrder(activeSite, st, zh);
     renderViewZoom(activeSite, st, zh);
+    renderNativePane(activeSite, st, zh);
 
     $('modules').setAttribute('aria-label', zh ? '分板块外观' : 'Panel appearance');
-    $('detail').textContent = st.mode === 'mixed'
-      ? c.detailMixed
-      : st.mode === cfg.nativeKey
-        ? c.detailNative
-        : c.detailXxyy;
+    $('detail').textContent = !siteEnabled
+      ? (zh ? `${cfg.nativeShort} 插件已暂停：不注入页面样式、脚本与监听，零额外开销。` : `Paused on ${cfg.nativeShort}: zero observers, taps or UI injection.`)
+      : st.mode === 'mixed'
+        ? c.detailMixed
+        : st.mode === cfg.nativeKey
+          ? c.detailNative
+          : c.detailXxyy;
     $('tip').textContent = c.tip;
     $('reset').textContent = zh ? '恢复默认' : 'Reset';
   }
@@ -927,7 +1195,7 @@
   function renderColWidths(site, st, zh) {
     if (!colWidthsEl) return;
     const cols = getSiteCols(site);
-    const disabled = st.parts.sidebar !== 'xxyy';
+    const disabled = st.opts?.enabled === false || st.parts.sidebar !== 'xxyy';
     colWidthsEl.dataset.disabled = String(disabled);
     colWidthsEl.setAttribute('data-disabled', String(disabled));
 
@@ -1075,7 +1343,7 @@
   function renderColBgs(site, st, zh) {
     if (!colBgsEl) return;
     const cols = getSiteCols(site);
-    const disabled = st.parts.sidebar !== 'xxyy';
+    const disabled = st.opts?.enabled === false || st.parts.sidebar !== 'xxyy';
     colBgsEl.dataset.disabled = String(disabled);
     colBgsEl.setAttribute('data-disabled', String(disabled));
 
@@ -1214,7 +1482,7 @@
   function renderColFontPresets(site, st, zh) {
     if (!colFontPresetsEl) return;
     const cols = getSiteCols(site);
-    const disabled = st.parts.sidebar !== 'xxyy';
+    const disabled = st.opts?.enabled === false || st.parts.sidebar !== 'xxyy';
     colFontPresetsEl.dataset.disabled = String(disabled);
     colFontPresetsEl.setAttribute('data-disabled', String(disabled));
 
@@ -1303,7 +1571,7 @@
 
   function renderTokenMetricOrder(site, st, zh) {
     if (!tokenOrderEl) return;
-    const disabled = st.parts.sidebar !== 'xxyy';
+    const disabled = st.opts?.enabled === false || st.parts.sidebar !== 'xxyy';
     const priceTop = Boolean(st.opts?.tokenPriceTop);
     const title = zh ? '代币卡片指标顺序' : 'Token metric order';
     const changeTopText = zh ? '涨幅在上 / 价格在下' : 'Change top / Price bottom';
@@ -1329,7 +1597,7 @@
       if (viewZoomValEl.textContent !== valText) viewZoomValEl.textContent = valText;
     }
     if (viewZoomResetEl) {
-      viewZoomResetEl.disabled = cleanVz <= VIEW_ZOOM_MIN;
+      viewZoomResetEl.disabled = (states[site]?.opts?.enabled === false) || (cleanVz <= VIEW_ZOOM_MIN);
     }
     for (const presetVal of VIEW_ZOOM_PRESETS) {
       const pb = viewZoomPresetBtns[presetVal];
@@ -1339,6 +1607,7 @@
 
   function renderViewZoom(site, st, zh) {
     if (!viewZoomEl) return;
+    const disabled = st.opts?.enabled === false;
     const vz = resolveCleanViewZoom(site, st.opts?.viewZoom);
     const sc = resolveCleanViewZoomScopes(site, st.opts?.viewZoomScopes);
     const title = zh ? '视图缩放' : 'View zoom';
@@ -1347,7 +1616,10 @@
     const scopesLabel = zh ? '缩放区域' : 'Zoom regions';
     const scopeDict = VIEW_ZOOM_SCOPE_LABELS[zh ? 'zh' : 'en'];
 
+    viewZoomEl.dataset.disabled = String(disabled);
+    viewZoomEl.setAttribute('data-disabled', String(disabled));
     if (viewZoomTitleEl && viewZoomTitleEl.textContent !== title) viewZoomTitleEl.textContent = title;
+    if (viewZoomRangeEl) viewZoomRangeEl.disabled = disabled;
     viewZoomRangeEl?.setAttribute('aria-label', title);
     viewZoomResetEl?.setAttribute('title', resetTip);
     viewZoomResetEl?.setAttribute('aria-label', resetTip);
@@ -1355,6 +1627,10 @@
     viewZoomScopesEl?.setAttribute('aria-label', scopesLabel);
 
     applyViewZoomVisuals(site, vz, zh);
+    for (const presetVal of VIEW_ZOOM_PRESETS) {
+      const pb = viewZoomPresetBtns[presetVal];
+      if (pb) pb.disabled = disabled;
+    }
     for (const sk of VIEW_ZOOM_SCOPE_KEYS) {
       const cb = viewZoomScopeInputs[sk];
       const lbl = viewZoomScopeLabels[sk];
@@ -1362,9 +1638,429 @@
       if (lbl && lbl.textContent !== text) lbl.textContent = text;
       if (cb) {
         cb.checked = Boolean(sc[sk]);
+        cb.disabled = disabled;
         cb.setAttribute('aria-label', text);
       }
     }
+  }
+
+  function buildNativePaneSection(container, site = activeSite) {
+    const targetSite = NATIVE_PANE_SITES.has(site) ? site : 'basedbot';
+    const root = document.createElement('div');
+    root.className = 'native-pane-block';
+    root.dataset.part = 'native-pane';
+    root.setAttribute('data-part', 'native-pane');
+
+    const head = document.createElement('div');
+    head.className = 'np-head';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'np-title';
+    const enableBtn = document.createElement('button');
+    enableBtn.type = 'button';
+    enableBtn.className = 'chip np-enable-btn';
+    enableBtn.dataset.npToggle = 'enabled';
+    enableBtn.setAttribute('data-np-toggle', 'enabled');
+    enableBtn.setAttribute('aria-pressed', 'false');
+    bindEv(enableBtn, 'click', () => {
+      const cur = resolveNativePane(states[targetSite], targetSite);
+      return commitNativePanePatch({ enabled: !cur.enabled }, targetSite);
+    });
+    head.append(titleEl, enableBtn);
+
+    const actions = document.createElement('div');
+    actions.className = 'np-actions';
+    const hintEl = document.createElement('div');
+    hintEl.className = 'np-hint';
+    hintEl.dataset.npHint = 'master-native';
+    hintEl.setAttribute('data-np-hint', 'master-native');
+    hintEl.hidden = true;
+    const xxyyBtn = document.createElement('button');
+    xxyyBtn.type = 'button';
+    xxyyBtn.className = 'np-action-btn np-action-primary';
+    xxyyBtn.dataset.npAction = 'xxyy-preset';
+    xxyyBtn.setAttribute('data-np-action', 'xxyy-preset');
+    bindEv(xxyyBtn, 'click', () => commitNativePaneXxyyPreset(targetSite));
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'np-action-btn';
+    resetBtn.dataset.npAction = 'reset';
+    resetBtn.setAttribute('data-np-action', 'reset');
+    bindEv(resetBtn, 'click', () => commitNativePaneReset(targetSite));
+    actions.append(xxyyBtn, resetBtn);
+
+    const colorsGroup = document.createElement('div');
+    colorsGroup.className = 'np-subblock np-colors';
+    colorsGroup.dataset.npSection = 'colors';
+    colorsGroup.setAttribute('data-np-section', 'colors');
+    const colorsTitleEl = document.createElement('div');
+    colorsTitleEl.className = 'np-subhead';
+    colorsGroup.append(colorsTitleEl);
+
+    const colorRows = [];
+    const boldBtns = {};
+    for (const item of NATIVE_PANE_COLOR_ITEMS) {
+      const row = document.createElement('div');
+      row.className = 'np-color-row';
+      row.dataset.npColorRow = item.key;
+      row.setAttribute('data-np-color-row', item.key);
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'np-color-label';
+
+      const ctrlEl = document.createElement('div');
+      ctrlEl.className = 'np-color-ctrl';
+
+      const swatchesEl = document.createElement('div');
+      swatchesEl.className = 'np-swatches';
+      const swatches = [];
+      for (const hex of item.swatches) {
+        const sb = document.createElement('button');
+        sb.type = 'button';
+        sb.className = 'np-swatch';
+        sb.dataset.npColorSwatch = item.key;
+        sb.setAttribute('data-np-color-swatch', item.key);
+        sb.dataset.color = hex;
+        sb.setAttribute('data-color', hex);
+        sb.setAttribute('aria-pressed', 'false');
+        if (sb.style) sb.style.background = hex;
+        else sb.setAttribute('style', `background:${hex}`);
+        bindEv(sb, 'click', () => commitNativePanePatch({ [item.key]: hex }, targetSite));
+        swatchesEl.append(sb);
+        swatches.push({ btn: sb, hex });
+      }
+
+      let boldBtn = null;
+      if (item.boldKey) {
+        boldBtn = document.createElement('button');
+        boldBtn.type = 'button';
+        boldBtn.className = 'chip np-bold-btn';
+        boldBtn.dataset.npToggle = item.boldKey;
+        boldBtn.setAttribute('data-np-toggle', item.boldKey);
+        boldBtn.setAttribute('aria-pressed', 'false');
+        bindEv(boldBtn, 'click', () => {
+          const cur = resolveNativePane(states[targetSite], targetSite);
+          return commitNativePanePatch({ [item.boldKey]: !cur[item.boldKey] }, targetSite);
+        });
+        boldBtns[item.boldKey] = boldBtn;
+      }
+
+      const pickerEl = document.createElement('input');
+      pickerEl.type = 'color';
+      pickerEl.className = 'np-color-picker';
+      pickerEl.dataset.npColorPicker = item.key;
+      pickerEl.setAttribute('data-np-color-picker', item.key);
+      const syncColorPicker = () => {
+        const hex = cleanNativeHex(pickerEl.value);
+        if (!hex) return;
+        return commitNativePanePatch({ [item.key]: hex }, targetSite);
+      };
+      bindEv(pickerEl, 'input', syncColorPicker);
+      bindEv(pickerEl, 'change', syncColorPicker);
+
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'np-color-clear';
+      clearBtn.dataset.npColorClear = item.key;
+      clearBtn.setAttribute('data-np-color-clear', item.key);
+      clearBtn.textContent = '↺';
+      bindEv(clearBtn, 'click', () => commitNativePanePatch({ [item.key]: '' }, targetSite));
+
+      ctrlEl.append(swatchesEl);
+      if (boldBtn) ctrlEl.append(boldBtn);
+      ctrlEl.append(pickerEl, clearBtn);
+      row.append(labelEl, ctrlEl);
+      colorsGroup.append(row);
+      colorRows.push({ item, row, labelEl, swatches, boldBtn, pickerEl, clearBtn });
+    }
+
+    const layoutGroup = document.createElement('div');
+    layoutGroup.className = 'np-subblock np-layout';
+    layoutGroup.dataset.npSection = 'layout';
+    layoutGroup.setAttribute('data-np-section', 'layout');
+    const layoutTitleEl = document.createElement('div');
+    layoutTitleEl.className = 'np-subhead';
+    const layoutChipsEl = document.createElement('div');
+    layoutChipsEl.className = 'chips np-chips';
+    const layoutBtns = {};
+    for (const item of NATIVE_PANE_LAYOUT_TOGGLES) {
+      if (item.sites && !item.sites.includes(targetSite)) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.dataset.npToggle = item.key;
+      btn.setAttribute('data-np-toggle', item.key);
+      btn.setAttribute('aria-pressed', 'false');
+      bindEv(btn, 'click', () => {
+        const cur = resolveNativePane(states[targetSite], targetSite);
+        return commitNativePanePatch({ [item.key]: !cur[item.key] }, targetSite);
+      });
+      layoutChipsEl.append(btn);
+      layoutBtns[item.key] = { btn, item };
+    }
+    layoutGroup.append(layoutTitleEl, layoutChipsEl);
+
+    const trackGroup = document.createElement('div');
+    trackGroup.className = 'np-subblock np-track';
+    trackGroup.dataset.npSection = 'track';
+    trackGroup.setAttribute('data-np-section', 'track');
+    const trackTitleEl = document.createElement('div');
+    trackTitleEl.className = 'np-subhead';
+
+    const widthCtrlEl = document.createElement('div');
+    widthCtrlEl.className = 'np-width-modes';
+    widthCtrlEl.setAttribute('role', 'group');
+    const widthBtns = {};
+    for (const modeKey of NATIVE_PANE_WIDTH_MODES) {
+      const wb = document.createElement('button');
+      wb.type = 'button';
+      wb.className = 'np-width-btn';
+      wb.dataset.npBoxWidth = modeKey;
+      wb.setAttribute('data-np-box-width', modeKey);
+      wb.setAttribute('aria-pressed', 'false');
+      bindEv(wb, 'click', () => commitNativePanePatch({ trackBoxWidth: modeKey }, targetSite));
+      widthCtrlEl.append(wb);
+      widthBtns[modeKey] = wb;
+    }
+
+    const customPxRow = document.createElement('div');
+    customPxRow.className = 'np-custom-px';
+    customPxRow.dataset.npCustomPx = 'true';
+    customPxRow.setAttribute('data-np-custom-px', 'true');
+    const pxRangeEl = document.createElement('input');
+    pxRangeEl.type = 'range';
+    pxRangeEl.className = 'col-width-range np-px-range';
+    pxRangeEl.min = String(NATIVE_PANE_BOX_MIN);
+    pxRangeEl.max = String(NATIVE_PANE_BOX_MAX);
+    pxRangeEl.step = '1';
+    pxRangeEl.setAttribute('min', String(NATIVE_PANE_BOX_MIN));
+    pxRangeEl.setAttribute('max', String(NATIVE_PANE_BOX_MAX));
+    pxRangeEl.setAttribute('step', '1');
+    pxRangeEl.dataset.npBoxPxRange = 'true';
+    pxRangeEl.setAttribute('data-np-box-px-range', 'true');
+
+    const pxNumEl = document.createElement('input');
+    pxNumEl.type = 'number';
+    pxNumEl.className = 'col-width-num np-px-num';
+    pxNumEl.min = String(NATIVE_PANE_BOX_MIN);
+    pxNumEl.max = String(NATIVE_PANE_BOX_MAX);
+    pxNumEl.step = '1';
+    pxNumEl.setAttribute('min', String(NATIVE_PANE_BOX_MIN));
+    pxNumEl.setAttribute('max', String(NATIVE_PANE_BOX_MAX));
+    pxNumEl.setAttribute('step', '1');
+    pxNumEl.dataset.npBoxPxNum = 'true';
+    pxNumEl.setAttribute('data-np-box-px-num', 'true');
+
+    const pxUnitEl = document.createElement('span');
+    pxUnitEl.className = 'col-width-unit';
+    pxUnitEl.textContent = 'px';
+
+    const syncBoxPxFromRange = () => {
+      const px = clampNativeBoxPx(pxRangeEl.value);
+      pxNumEl.value = String(px);
+      return commitNativePanePatch({ trackBoxPx: px }, targetSite);
+    };
+    bindEv(pxRangeEl, 'input', syncBoxPxFromRange);
+    bindEv(pxRangeEl, 'change', syncBoxPxFromRange);
+
+    const commitBoxPxNum = () => {
+      const raw = pxNumEl.value;
+      if (raw === '' || raw === null || raw === undefined) {
+        const curPx = resolveNativePane(states[targetSite], targetSite).trackBoxPx;
+        pxNumEl.value = String(curPx);
+        pxRangeEl.value = String(curPx);
+        return;
+      }
+      const px = clampNativeBoxPx(raw);
+      pxNumEl.value = String(px);
+      pxRangeEl.value = String(px);
+      return commitNativePanePatch({ trackBoxPx: px }, targetSite);
+    };
+    bindEv(pxNumEl, 'change', commitBoxPxNum);
+    bindEv(pxNumEl, 'blur', commitBoxPxNum);
+    bindEv(pxNumEl, 'keydown', e => {
+      if (e?.key === 'Enter') {
+        e.preventDefault?.();
+        return commitBoxPxNum();
+      }
+    });
+    customPxRow.append(pxRangeEl, pxNumEl, pxUnitEl);
+
+    const fieldsEl = document.createElement('div');
+    fieldsEl.className = 'np-track-fields';
+    fieldsEl.dataset.npTrackFields = 'true';
+    fieldsEl.setAttribute('data-np-track-fields', 'true');
+    fieldsEl.setAttribute('role', 'group');
+    const fieldInputs = {};
+    const fieldLabels = {};
+    for (const fk of NATIVE_PANE_TRACK_FIELD_KEYS) {
+      const lbl = document.createElement('label');
+      lbl.className = 'view-zoom-scope np-field-check';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.dataset.npTrackField = fk;
+      cb.setAttribute('data-np-track-field', fk);
+      bindEv(cb, 'change', () => {
+        const cur = resolveNativePane(states[targetSite], targetSite);
+        return commitNativePanePatch({ trackFields: { ...cur.trackFields, [fk]: Boolean(cb.checked) } }, targetSite);
+      });
+      const txt = document.createElement('span');
+      lbl.append(cb, txt);
+      fieldsEl.append(lbl);
+      fieldInputs[fk] = cb;
+      fieldLabels[fk] = txt;
+    }
+
+    trackGroup.append(trackTitleEl, widthCtrlEl, customPxRow, fieldsEl);
+    root.append(head, hintEl, actions, colorsGroup, layoutGroup, trackGroup);
+    container.append(root);
+
+    npUi = {
+      root,
+      titleEl,
+      enableBtn,
+      hintEl,
+      xxyyBtn,
+      resetBtn,
+      colorsTitleEl,
+      colorRows,
+      boldBtns,
+      layoutTitleEl,
+      layoutBtns,
+      trackTitleEl,
+      widthCtrlEl,
+      widthBtns,
+      customPxRow,
+      pxRangeEl,
+      pxNumEl,
+      fieldsEl,
+      fieldInputs,
+      fieldLabels
+    };
+  }
+
+  function applyNativePaneVisuals(np, zh) {
+    if (!npUi) return;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    npUi.root.dataset.enabled = String(Boolean(np.enabled));
+    npUi.root.setAttribute('data-enabled', String(Boolean(np.enabled)));
+    npUi.enableBtn.setAttribute('aria-pressed', String(Boolean(np.enabled)));
+    npUi.enableBtn.textContent = zh ? (np.enabled ? '已开启' : '未开启') : (np.enabled ? 'Enabled' : 'Disabled');
+
+    for (const row of npUi.colorRows) {
+      const curHex = cleanNativeHex(np[row.item.key]);
+      for (const { btn, hex } of row.swatches) {
+        btn.setAttribute('aria-pressed', String(curHex === hex));
+      }
+      if (activeEl !== row.pickerEl) {
+        row.pickerEl.value = curHex || row.item.defaultHex;
+      }
+      row.pickerEl.dataset.custom = String(Boolean(curHex));
+      row.pickerEl.setAttribute('data-custom', String(Boolean(curHex)));
+      row.clearBtn.disabled = !curHex;
+      if (row.boldBtn && row.item.boldKey) {
+        row.boldBtn.setAttribute('aria-pressed', String(Boolean(np[row.item.boldKey])));
+      }
+    }
+
+    for (const [k, { btn }] of Object.entries(npUi.layoutBtns)) {
+      btn.setAttribute('aria-pressed', String(Boolean(np[k])));
+    }
+
+    for (const modeKey of NATIVE_PANE_WIDTH_MODES) {
+      const wb = npUi.widthBtns[modeKey];
+      if (wb) wb.setAttribute('aria-pressed', String(np.trackBoxWidth === modeKey));
+    }
+
+    const isCustom = np.trackBoxWidth === 'custom';
+    npUi.customPxRow.hidden = !isCustom;
+    npUi.customPxRow.dataset.visible = String(isCustom);
+    npUi.customPxRow.setAttribute('data-visible', String(isCustom));
+    if (npUi.customPxRow.style) npUi.customPxRow.style.display = isCustom ? '' : 'none';
+    const px = clampNativeBoxPx(np.trackBoxPx);
+    if (activeEl !== npUi.pxRangeEl) npUi.pxRangeEl.value = String(px);
+    if (activeEl !== npUi.pxNumEl && activeEl !== npUi.pxRangeEl) npUi.pxNumEl.value = String(px);
+
+    for (const fk of NATIVE_PANE_TRACK_FIELD_KEYS) {
+      const cb = npUi.fieldInputs[fk];
+      if (cb) cb.checked = Boolean(np.trackFields?.[fk]);
+    }
+  }
+
+  function renderNativePane(site, st, zh) {
+    if (!NATIVE_PANE_SITES.has(site) || !npUi) return;
+    const np = resolveNativePane(st, site);
+    const nativeShort = SITE_CONFIG[site]?.nativeShort || (site === 'debot' ? 'DeBot' : 'BasedBot');
+    const masterNative = st.mode === 'native';
+    const title = zh ? '原生分栏增强' : 'Native Split Panel';
+    const hintText = zh
+      ? `总开关为原版时不会生效；请将总开关切为 XXYY（可保留 侧边栏: ${nativeShort}）以启用。`
+      : `Master mode is Native — switch master to XXYY (with Sidebar: ${nativeShort}) to enable.`;
+    const xxyyText = zh ? '一键对齐 XXYY 配色' : 'Align XXYY colors';
+    const resetText = zh ? '恢复默认' : 'Reset';
+    const colorsTitle = zh ? '配色与字体' : 'Colors & Typography';
+    const layoutTitle = zh ? '原生布局与显示' : 'Native Layout & Display';
+    const trackTitle = zh ? '追踪信息框宽度 & 字段' : 'Track Box Width & Fields';
+    const boldText = zh ? '加粗' : 'Bold';
+    const clearTip = zh ? '恢复原生默认' : 'Reset to default';
+    const pickerTip = zh ? '自定义颜色' : 'Custom color';
+    const widthDict = NATIVE_PANE_WIDTH_LABELS[zh ? 'zh' : 'en'];
+    const fieldDict = NATIVE_PANE_TRACK_FIELD_LABELS[zh ? 'zh' : 'en'];
+
+    if (npUi.titleEl.textContent !== title) npUi.titleEl.textContent = title;
+    if (npUi.hintEl) {
+      npUi.hintEl.hidden = !masterNative;
+      if (npUi.hintEl.style) npUi.hintEl.style.display = masterNative ? '' : 'none';
+      if (npUi.hintEl.textContent !== hintText) npUi.hintEl.textContent = hintText;
+    }
+    if (npUi.xxyyBtn.textContent !== xxyyText) npUi.xxyyBtn.textContent = xxyyText;
+    if (npUi.resetBtn.textContent !== resetText) npUi.resetBtn.textContent = resetText;
+    if (npUi.colorsTitleEl.textContent !== colorsTitle) npUi.colorsTitleEl.textContent = colorsTitle;
+    if (npUi.layoutTitleEl.textContent !== layoutTitle) npUi.layoutTitleEl.textContent = layoutTitle;
+    if (npUi.trackTitleEl.textContent !== trackTitle) npUi.trackTitleEl.textContent = trackTitle;
+
+    for (const row of npUi.colorRows) {
+      const label = zh ? row.item.zh : row.item.en;
+      if (row.labelEl.textContent !== label) row.labelEl.textContent = label;
+      for (const { btn, hex } of row.swatches) {
+        const swLabel = `${label} · ${hex}`;
+        btn.setAttribute('title', swLabel);
+        btn.setAttribute('aria-label', swLabel);
+      }
+      row.pickerEl.setAttribute('title', `${label} · ${pickerTip}`);
+      row.pickerEl.setAttribute('aria-label', `${label} · ${pickerTip}`);
+      row.clearBtn.setAttribute('title', `${label} · ${clearTip}`);
+      row.clearBtn.setAttribute('aria-label', `${label} · ${clearTip}`);
+      if (row.boldBtn) {
+        if (row.boldBtn.textContent !== boldText) row.boldBtn.textContent = boldText;
+        row.boldBtn.setAttribute('aria-label', `${label} · ${boldText}`);
+      }
+    }
+
+    for (const { btn, item } of Object.values(npUi.layoutBtns)) {
+      const txt = zh ? item.zh : item.en;
+      if (btn.textContent !== txt) btn.textContent = txt;
+    }
+
+    npUi.widthCtrlEl.setAttribute('aria-label', trackTitle);
+    for (const modeKey of NATIVE_PANE_WIDTH_MODES) {
+      const wb = npUi.widthBtns[modeKey];
+      const txt = widthDict[modeKey] || modeKey;
+      if (wb && wb.textContent !== txt) wb.textContent = txt;
+    }
+    const pxAria = zh ? '追踪信息框自定义宽度 (px)' : 'Track box custom width (px)';
+    npUi.pxRangeEl.setAttribute('aria-label', pxAria);
+    npUi.pxNumEl.setAttribute('aria-label', pxAria);
+    npUi.fieldsEl.setAttribute('aria-label', zh ? '追踪信息框字段' : 'Track box fields');
+    for (const fk of NATIVE_PANE_TRACK_FIELD_KEYS) {
+      const lbl = npUi.fieldLabels[fk];
+      const cb = npUi.fieldInputs[fk];
+      const txt = fieldDict[fk] || fk;
+      if (lbl && lbl.textContent !== txt) lbl.textContent = txt;
+      cb?.setAttribute('aria-label', txt);
+    }
+
+    applyNativePaneVisuals(np, zh);
   }
 
   function selectSite(next) {
@@ -1379,7 +2075,25 @@
     if (tab) tab.onclick = () => selectSite(s);
   }
 
-  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.5.2');
+  const powerToggleEl = $('site-enabled-toggle');
+  if (powerToggleEl) {
+    powerToggleEl.onclick = () => {
+      const cfg = SITE_CONFIG[activeSite];
+      const prefs = cfg?.prefs?.();
+      const curEnabled = states[activeSite]?.opts?.enabled !== false;
+      const nextEnabled = !curEnabled;
+      if (states[activeSite]) {
+        states[activeSite].opts = { ...(states[activeSite].opts || {}), enabled: nextEnabled };
+      }
+      render();
+      if (!prefs) return;
+      if (typeof prefs.setEnabled === 'function') return prefs.setEnabled(nextEnabled);
+      if (typeof prefs.opt === 'function') return prefs.opt('enabled', nextEnabled);
+    };
+  }
+
+  applyStandaloneChrome(SITE_CONFIG[activeSite]);
+  $('version').textContent = 'v' + (chrome.runtime?.getManifest?.()?.version || '1.6.0');
   $('language').onclick = () => SITE_CONFIG[activeSite].prefs()?.lang(lang === 'zh' ? 'en' : 'zh');
   $('reset').onclick = () => SITE_CONFIG[activeSite].prefs()?.reset();
   $('xxyy').onclick = () => SITE_CONFIG[activeSite].prefs()?.mode('xxyy');
@@ -1389,6 +2103,11 @@
   };
 
   chrome.storage?.local?.get?.(['popup_site', 'popup_site_ts', 'active_terminal_site', 'active_terminal_ts']).then?.(res => {
+    if (STANDALONE_SITE) {
+      activeSite = STANDALONE_SITE;
+      render();
+      return;
+    }
     const manualTs = Number(res?.popup_site_ts) || 0;
     const activeTs = Number(res?.active_terminal_ts) || 0;
     if (SITES.includes(res?.active_terminal_site) && activeTs > manualTs) {
@@ -1402,16 +2121,18 @@
     }
   }).catch?.(() => {});
 
-  xxPrefs.watch((mode, language, parts, opts) => {
-    lang = language;
-    states.gmgn = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxPrefs.defaults } };
-    render();
-  });
+  if (globalThis.xxPrefs) {
+    globalThis.xxPrefs.watch((mode, language, parts, opts) => {
+      lang = language;
+      states.gmgn = { mode, lang: language, parts, opts: opts || { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxPrefs?.defaults || {}) } };
+      render();
+    });
+  }
 
   if (globalThis.xxDebotPrefs) {
     globalThis.xxDebotPrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.debot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxDebotPrefs.defaults } };
+      states.debot = { mode, lang: language, parts, opts: opts || { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, nativePane: { ...LOCAL_DEFAULT_NATIVE_PANE, trackFields: { ...LOCAL_DEFAULT_NATIVE_PANE.trackFields } }, ...(globalThis.xxDebotPrefs?.defaults || {}) } };
       render();
     });
   }
@@ -1419,7 +2140,7 @@
   if (globalThis.xxBasedbotPrefs) {
     globalThis.xxBasedbotPrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.basedbot = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxBasedbotPrefs.defaults } };
+      states.basedbot = { mode, lang: language, parts, opts: opts || { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, nativePane: { ...LOCAL_DEFAULT_NATIVE_PANE, trackFields: { ...LOCAL_DEFAULT_NATIVE_PANE.trackFields } }, ...(globalThis.xxBasedbotPrefs?.defaults || {}) } };
       render();
     });
   }
@@ -1427,7 +2148,7 @@
   if (globalThis.xxAvePrefs) {
     globalThis.xxAvePrefs.watch((mode, language, parts, opts) => {
       lang = language;
-      states.ave = { mode, lang: language, parts, opts: opts || { viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...xxAvePrefs.defaults } };
+      states.ave = { mode, lang: language, parts, opts: opts || { enabled: true, viewZoom: 1, viewZoomScopes: { chart: true, dashboard: true, panels: false, sidebar: false }, tokenPriceTop: false, trackToken24h: true, headerToken24h: true, ...(globalThis.xxAvePrefs?.defaults || {}) } };
       render();
     });
   }

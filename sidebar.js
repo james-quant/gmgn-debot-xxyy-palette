@@ -505,7 +505,7 @@
     // Remove glued EVM truncated or full hex addresses (e.g. "VERD0x8a...dd4d" -> "VERD")
     s = s.replace(/^(.+?)0x[0-9a-f]{2,10}(?:\.{2,3}|…)[0-9a-f]{2,10}.*$/i, '$1').trim();
     s = s.replace(/^(.+?)0x[0-9a-f]{16,}.*$/i, '$1').trim();
-    const ca = (href || '').match(/\/token\/([A-Za-z0-9]{20,64})/i)?.[1] || '';
+    const ca = (href || '').match(/\/token\/(?:[^/?#]+_)?([A-Za-z0-9]{20,64})/i)?.[1] || '';
     if (ca.length >= 16) {
       const head = escapeRe(ca.slice(0, 3));
       const tail = escapeRe(ca.slice(-3));
@@ -560,7 +560,7 @@
     if (linkTitleClean && !isNoiseToken(linkTitleClean)) return linkTitleClean.slice(0, 128);
     const fb = stripGluedAddr((fallbackText.split(/\sTax\s/)[0] || fallbackText).split(/\s+/)[0] || '', targetHref);
     if (fb && !isNoiseToken(fb)) return fb.slice(0, 128);
-    const ca = targetHref.match(/\/token\/([A-Za-z0-9]{10,64})/i)?.[1];
+    const ca = targetHref.match(/\/token\/(?:[^/?#]+_)?([A-Za-z0-9]{10,64})/i)?.[1];
     return ca ? ca.slice(0, 6) + '…' + ca.slice(-4) : '';
   }
 
@@ -1466,14 +1466,14 @@
   }
 
   function parseTokenHrefInfo(href, chainHint = '') {
-    const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#_]+_)?([A-Za-z0-9]+)/i);
-    if (m && !/^(?:follow|monitor|watchlists|login|settings|trend)$/i.test(m[1])) {
-      const chain = m[1].toLowerCase();
+    const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#]+_)?([A-Za-z0-9]+)/i);
+    if (m && !/^(?:follow|monitor|watchlists|login|settings|trend|discover|trade|api|auth)$/i.test(m[1])) {
+      const chain = normChainSlug(m[1]) || m[1].toLowerCase();
       const addr = m[2];
       const normAddr = /^0x/i.test(addr) ? addr.toLowerCase() : addr;
       return { chain, addr, normAddr, key: chain + ':' + normAddr };
     }
-    const ch = String(chainHint || '').toLowerCase();
+    const ch = normChainSlug(chainHint) || String(chainHint || '').toLowerCase();
     return { chain: ch, addr: '', normAddr: '', key: '' };
   }
 
@@ -1495,6 +1495,7 @@
 
     const { price: priceStr, priceNum } = extractPriceFromObj(meta);
     const price = priceNum > 0 ? priceNum : NaN;
+    const pObj = (meta.price && typeof meta.price === 'object' && !Array.isArray(meta.price)) ? meta.price : null;
     const mNested = meta.metrics && typeof meta.metrics === 'object' ? meta.metrics : null;
     const pctFromPast = pastRaw => {
       const past = parseFiniteNum(pastRaw);
@@ -1504,7 +1505,7 @@
     };
 
     const resolveWindow = (pastField, cands, allowAmbiguousField = null) => {
-      const fromPrice = pctFromPast(meta[pastField]);
+      const fromPrice = pctFromPast(meta[pastField] ?? pObj?.[pastField]);
       if (Number.isFinite(fromPrice)) return { num: fromPrice, str: '' };
       for (const cand of cands) {
         if (cand === null || cand === undefined || cand === '' || typeof cand === 'boolean') continue;
@@ -1516,20 +1517,20 @@
     };
 
     const w5 = resolveWindow('price_5m', [
-      meta['5m'], mNested?.['5m'], meta.price_change_percent5m, meta.price_change_5m_percent,
+      meta['5m'], mNested?.['5m'], pObj?.['5m'], meta.price_change_percent5m, pObj?.price_change_percent5m, meta.price_change_5m_percent,
       meta.change_5m, meta.pct_5m, meta.price_5m_change
     ]);
     if (w5) putPct('5m', w5.num, w5.str);
 
     const w1 = resolveWindow('price_1h', [
-      meta['1h'], mNested?.['1h'], meta.price_change_percent1h, meta.price_change_1h_percent,
+      meta['1h'], mNested?.['1h'], pObj?.['1h'], meta.price_change_percent1h, pObj?.price_change_percent1h, meta.price_change_1h_percent,
       meta.change_1h, meta.pct_1h, meta.price_1h_change
     ]);
     if (w1) putPct('1h', w1.num, w1.str);
 
     const w24 = resolveWindow('price_24h', [
-      meta['24h'], mNested?.['24h'], meta.price_change_percent24h, meta.price_change_24h_percent,
-      meta.price_change_percent, meta.change_24h, meta.pct_24h, meta.price_24h_change, meta.price_change_24h
+      meta['24h'], mNested?.['24h'], pObj?.['24h'], meta.price_change_percent24h, pObj?.price_change_percent24h, meta.price_change_24h_percent,
+      meta.price_change_percent, pObj?.price_change_percent, meta.change_24h, meta.pct_24h, meta.price_24h_change, meta.price_change_24h
     ], meta.price_change_24h);
     if (w24) putPct('24h', w24.num, w24.str);
 
@@ -1776,8 +1777,29 @@
 
   let cachedLocalMetricsRaw = '';
   let cachedLocalMetricsObj = {};
+  let localMetricsDirty = false;
+  let localMetricsPersistTimer = 0;
+
+  function flushLocalMetricsNow() {
+    if (localMetricsPersistTimer && typeof clearTimeout === 'function') {
+      try { clearTimeout(localMetricsPersistTimer); } catch {}
+    }
+    localMetricsPersistTimer = 0;
+    if (!localMetricsDirty) return;
+    localMetricsDirty = false;
+    try {
+      const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+      if (!ls || typeof ls.setItem !== 'function') return;
+      const nextRaw = JSON.stringify(cachedLocalMetricsObj || {});
+      cachedLocalMetricsRaw = nextRaw;
+      ls.setItem(TOK_METRICS_KEY, nextRaw);
+    } catch {}
+  }
 
   function readLocalMetricsMap(doc) {
+    if (localMetricsDirty && cachedLocalMetricsObj && typeof cachedLocalMetricsObj === 'object') {
+      return cachedLocalMetricsObj;
+    }
     try {
       const ls = (typeof localStorage !== 'undefined' ? localStorage : null) || doc?.defaultView?.localStorage || null;
       const raw = ls?.getItem?.(TOK_METRICS_KEY) || '';
@@ -1806,10 +1828,20 @@
         const drop = keysArr.length - 260;
         for (let i = 0; i < drop; i++) delete cur[keysArr[i]];
       }
-      const nextRaw = JSON.stringify(cur);
-      cachedLocalMetricsRaw = nextRaw;
       cachedLocalMetricsObj = cur;
-      ls.setItem(TOK_METRICS_KEY, nextRaw);
+      cachedLocalMetricsRaw = '';
+      localMetricsDirty = true;
+      if (typeof setTimeout === 'function') {
+        if (!localMetricsPersistTimer) {
+          localMetricsPersistTimer = setTimeout(() => {
+            localMetricsPersistTimer = 0;
+            flushLocalMetricsNow();
+          }, 1000);
+          if (typeof localMetricsPersistTimer?.unref === 'function') localMetricsPersistTimer.unref();
+        }
+      } else {
+        flushLocalMetricsNow();
+      }
     } catch {}
   }
 
@@ -1826,13 +1858,20 @@
   function extractAny24hNum(obj) {
     if (typeof obj === 'number') return Number.isFinite(obj) ? obj : NaN;
     if (!obj || typeof obj !== 'object') return NaN;
+    const pObj = (obj.price && typeof obj.price === 'object' && !Array.isArray(obj.price)) ? obj.price : null;
     for (const cand of [
       obj.pct24hNum, obj['24h'], obj.price_change_percent24h, obj.price_change_24h_percent,
       obj.price_change_percent, obj.change24h, obj.change_24h, obj.pct_24h, obj.price_24h_change,
-      obj.pct24h, obj.num, obj.pct, obj.text, obj.pctNums?.['24h'], obj.pcts?.['24h'], obj.metrics?.['24h']
+      obj.pct24h, obj.num, obj.pct, obj.text, obj.pctNums?.['24h'], obj.pcts?.['24h'], obj.metrics?.['24h'],
+      pObj?.['24h'], pObj?.price_change_percent24h, pObj?.price_change_percent
     ]) {
       const n = parseFiniteNum(cand);
       if (Number.isFinite(n)) return n;
+    }
+    const curP = parseFiniteNum(pObj ? (pObj.price ?? pObj.usd_price ?? pObj.price_usd) : (obj.price ?? obj.usd_price ?? obj.price_usd));
+    const p24 = parseFiniteNum(pObj?.price_24h ?? obj.price_24h ?? obj.price24h);
+    if (Number.isFinite(curP) && curP > 0 && Number.isFinite(p24) && p24 > 0) {
+      return ((curP - p24) / p24) * 100;
     }
     return NaN;
   }
@@ -1978,8 +2017,8 @@
     if (!addr && rawHref) {
       try {
         const pathname = new URL(rawHref, 'https://gmgn.ai').pathname;
-        const m = pathname.match(/^\/[a-z0-9_-]+\/token\/(?:[^/?#_]+_)?([A-Za-z0-9]+)$/i)
-          || pathname.match(/\/token\/(?:[^/?#_]+_)?([A-Za-z0-9]+)/i);
+        const m = pathname.match(/^\/[a-z0-9_-]+\/token\/(?:[^/?#]+_)?([A-Za-z0-9]+)$/i)
+          || pathname.match(/\/token\/(?:[^/?#]+_)?([A-Za-z0-9]+)/i);
         if (m && m[1]) addr = m[1].trim();
       } catch {}
       if (!addr && hrefInfo?.addr) addr = hrefInfo.addr;
@@ -2532,7 +2571,7 @@
     const isInChrome = el => Boolean(el?.closest?.('header, nav, footer'));
     const tokenLinkOf = row => (row.matches?.('a[href*="/token/"]') ? row : row.querySelector?.('a[href*="/token/"]') || null);
     const normTokenKey = href => {
-      const m = String(href || '').match(/\/token\/([A-Za-z0-9]+)/i);
+      const m = String(href || '').match(/\/token\/(?:[^/?#]+_)?([A-Za-z0-9]+)/i);
       return m ? m[1].toLowerCase() : String(href || '').split(/[?#]/)[0].toLowerCase();
     };
     const countDistinctTokens = el => {
@@ -2693,7 +2732,7 @@
       return ch + ':' + (/^0x/i.test(a) ? a.toLowerCase() : a);
     };
     const parseHref = href => {
-      const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/([A-Za-z0-9]+)/i);
+      const m = String(href || '').match(/\/([a-z0-9_-]{2,16})\/token\/(?:[^/?#]+_)?([A-Za-z0-9]+)/i);
       return m ? { chain: normChainSlug(m[1]), addr: m[2] } : { chain: targetChain, addr: '' };
     };
 
@@ -2897,6 +2936,317 @@
     }
 
     return (targetChain && targetChain !== 'all') ? filterItemsByChain(out, targetChain) : out;
+  }
+
+  const TW_SAFE_TAGS = new Set(['DIV', 'SPAN', 'P', 'A', 'IMG', 'VIDEO', 'BLOCKQUOTE', 'STRONG', 'EM', 'B', 'I', 'BR', 'UL', 'OL', 'LI', 'SMALL', 'CODE']);
+  const TW_DROP_TAGS = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'BASE', 'FORM', 'INPUT', 'TEXTAREA', 'SELECT', 'SVG', 'CANVAS', 'TEMPLATE']);
+
+  function sanitizeTwitterHref(rawHref, baseOrigin = 'https://gmgn.ai') {
+    const raw = String(rawHref || '').trim();
+    if (!raw || raw.startsWith('#') || /^(?:javascript|vbscript|data|file):/i.test(raw)) return '';
+    try {
+      const origin = (baseOrigin && baseOrigin !== 'null') ? baseOrigin : 'https://gmgn.ai';
+      const u = new URL(raw, origin);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      if (raw.startsWith('/') && !raw.startsWith('//')) return u.pathname + u.search + u.hash;
+      if (u.origin === origin && /^\/[a-z0-9_-]{2,16}\/(?:token|address|wallet)\//i.test(u.pathname)) {
+        return u.pathname + u.search + u.hash;
+      }
+      return u.href;
+    } catch {
+      return '';
+    }
+  }
+
+  function escapeHtmlAttr(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function escapeHtmlText(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function sanitizeTwitterSubtreeToHtml(card, baseOrigin = 'https://gmgn.ai', opts = {}) {
+    if (!card) return '';
+    const skipEls = new Set((opts.skipEls || []).filter(Boolean));
+    const chromeRe = opts.chromeRe || null;
+    const maxLen = opts.maxLen || 8000;
+    let totalLen = 0;
+
+    const serializeNode = node => {
+      if (!node || totalLen >= maxLen) return '';
+      if (node.nodeType === 3) {
+        const clean = String(node.nodeValue || '').replace(/[\ue000-\uf8ff\u200b\ufe0f]/gu, '');
+        if (!clean) return '';
+        const esc = escapeHtmlText(clean);
+        totalLen += esc.length;
+        return esc;
+      }
+      if (node.nodeType !== 1) return '';
+      if (skipEls.has(node)) return '';
+      const tag = String(node.tagName || '').toUpperCase();
+      if (!tag || TW_DROP_TAGS.has(tag)) return '';
+      if (node.hidden === true || node.hasAttribute?.('hidden') || node.getAttribute?.('aria-hidden') === 'true') return '';
+      if (node.style?.display === 'none' || node.style?.visibility === 'hidden') return '';
+
+      const isBtn = tag === 'BUTTON' || node.getAttribute?.('role') === 'button';
+      if (isBtn) {
+        const tc = compact(node.textContent || node.innerText);
+        if (!tc || (chromeRe && chromeRe.test(tc)) || /^⚡?\s*[\d.]+\s*(?:SOL|BNB|ETH|SUI|TRX|LAVA)?$/i.test(tc)) return '';
+      }
+
+      if (tag === 'BR') {
+        totalLen += 4;
+        return '<br>';
+      }
+
+      if (tag === 'IMG') {
+        const info = resolveImgInfo(node, baseOrigin);
+        if (!info?.src) return '';
+        if (/\/emoji\/|\/(?:chain|chains|network)s?\b|icon[-_](?:sol|bsc|eth|base|arb|tron|sui|ton|avax)/i.test(info.rawTarget || info.src)) return '';
+        const out = '<img src="' + escapeHtmlAttr(info.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer">';
+        totalLen += out.length;
+        return out;
+      }
+
+      if (tag === 'VIDEO') {
+        const rawPoster = node.getAttribute?.('poster') || node.poster || '';
+        const pInfo = rawPoster ? unwrapImgUrl(rawPoster, baseOrigin) : null;
+        if (!pInfo?.src) return '';
+        const out = '<div class="xxsb-tw-video-wrap"><img src="' + escapeHtmlAttr(pInfo.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="xxsb-tw-play">▶</span></div>';
+        totalLen += out.length;
+        return out;
+      }
+
+      const kids = node.childNodes || [];
+      let inner = '';
+      if (kids.length) {
+        for (const c of kids) {
+          inner += serializeNode(c);
+          if (totalLen >= maxLen) break;
+        }
+      } else if (node.textContent) {
+        inner = escapeHtmlText(String(node.textContent).replace(/[\ue000-\uf8ff\u200b\ufe0f]/gu, ''));
+        totalLen += inner.length;
+      }
+
+      if (!inner && tag !== 'A') return '';
+      const outTag = TW_SAFE_TAGS.has(tag) ? tag.toLowerCase() : 'div';
+      const attrsOut = [];
+      const sentryComp = node.getAttribute?.('data-sentry-component') || '';
+      const testId = node.getAttribute?.('data-testid') || '';
+      if (sentryComp) attrsOut.push('data-sentry-component="' + escapeHtmlAttr(sentryComp) + '"');
+      if (testId) attrsOut.push('data-testid="' + escapeHtmlAttr(testId) + '"');
+      if (opts.quoteContainer && node === opts.quoteContainer) attrsOut.push('class="xxsb-tw-quote"');
+      else if (opts.transBox && node === opts.transBox) attrsOut.push('class="xxsb-tw-trans"');
+      else if (opts.linkCardSet?.has(node)) attrsOut.push('class="xxsb-tw-linkcard"');
+
+      if (outTag === 'a') {
+        const safeHref = sanitizeTwitterHref(node.getAttribute?.('href') || node.href || '', baseOrigin);
+        if (!safeHref) return inner ? ('<span>' + inner + '</span>') : '';
+        attrsOut.push('href="' + escapeHtmlAttr(safeHref) + '"');
+        if (/^https?:\/\//i.test(safeHref)) {
+          attrsOut.push('target="_blank" rel="noopener noreferrer"');
+        }
+      }
+      const attrStr = attrsOut.length ? (' ' + attrsOut.join(' ')) : '';
+      const openCloseLen = outTag.length * 2 + 5 + attrStr.length;
+      totalLen += openCloseLen;
+      return '<' + outTag + attrStr + '>' + inner + '</' + outTag + '>';
+    };
+
+    const children = card.childNodes || [];
+    let html = '';
+    for (const ch of children) {
+      html += serializeNode(ch);
+      if (totalLen >= maxLen) break;
+    }
+    return html.trim();
+  }
+
+  function decodeHtmlEntities(s) {
+    return String(s || '')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  function mountSanitizedNativeHtml(hostEl, html, newTab = false, baseOrigin = 'https://gmgn.ai') {
+    if (!hostEl) return;
+    hostEl.replaceChildren();
+    const src = String(html || '').trim();
+    if (!src) return;
+
+    const VOID_TAGS = new Set(['br', 'img']);
+    const stack = [hostEl];
+    let dropDepth = 0;
+    const tokenRe = /<(\/?)([a-zA-Z0-9]+)([^>]*)>|([^<]+)/g;
+    let m;
+
+    const parseAttrs = rawAttrs => {
+      const out = {};
+      const attrRe = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+      let am;
+      while ((am = attrRe.exec(rawAttrs))) {
+        const name = String(am[1] || '').toLowerCase();
+        if (!name || name.startsWith('on') || name === 'style' || name === 'srcdoc' || name === 'formaction') continue;
+        const val = decodeHtmlEntities(am[2] ?? am[3] ?? am[4] ?? '');
+        out[name] = val;
+      }
+      return out;
+    };
+
+    while ((m = tokenRe.exec(src))) {
+      if (m[4] !== undefined) {
+        if (dropDepth > 0) continue;
+        const text = decodeHtmlEntities(m[4]);
+        if (text) stack[stack.length - 1].append(text);
+        continue;
+      }
+      const isClose = m[1] === '/';
+      const rawTag = String(m[2] || '').toLowerCase();
+      const upperTag = rawTag.toUpperCase();
+      if (isClose) {
+        if (TW_DROP_TAGS.has(upperTag)) {
+          if (dropDepth > 0) dropDepth--;
+          continue;
+        }
+        if (dropDepth > 0) continue;
+        for (let i = stack.length - 1; i >= 1; i--) {
+          if (stack[i].tagName && stack[i].tagName.toLowerCase() === rawTag) {
+            stack.length = i;
+            break;
+          }
+        }
+        continue;
+      }
+
+      if (TW_DROP_TAGS.has(upperTag)) {
+        if (!m[3]?.trim().endsWith('/')) dropDepth++;
+        continue;
+      }
+      if (dropDepth > 0) continue;
+
+      const safeTag = TW_SAFE_TAGS.has(upperTag) ? rawTag : 'span';
+      const attrs = parseAttrs(m[3] || '');
+      const el = document.createElement(safeTag);
+
+      if (attrs.class) el.className = attrs.class;
+      if (attrs['data-sentry-component']) el.setAttribute('data-sentry-component', attrs['data-sentry-component']);
+      if (attrs['data-testid']) el.setAttribute('data-testid', attrs['data-testid']);
+
+      if (safeTag === 'img') {
+        const info = unwrapImgUrl(attrs.src || '', baseOrigin);
+        if (!info?.src) continue;
+        el.setAttribute('src', info.src);
+        el.src = info.src;
+        el.alt = '';
+        el.loading = 'lazy';
+        el.referrerPolicy = 'no-referrer';
+        el.onerror = () => el.remove();
+        if (!el.className) el.className = 'sb-tw-media';
+      } else if (safeTag === 'a') {
+        const safeHref = sanitizeTwitterHref(attrs.href || '', baseOrigin);
+        if (safeHref) {
+          el.setAttribute('href', safeHref);
+          el.href = safeHref;
+          const isTok = /\/[a-z0-9_-]{2,16}\/(?:token|address|wallet)\//i.test(safeHref);
+          if (isTok) {
+            if (newTab) { el.target = '_blank'; el.rel = 'noopener noreferrer'; }
+            el.addEventListener('click', e => triggerSpaNav(safeHref, e));
+          } else {
+            el.target = '_blank';
+            el.rel = 'noopener noreferrer';
+            el.addEventListener('click', e => e.stopPropagation());
+          }
+        }
+      }
+
+      stack[stack.length - 1].append(el);
+      if (!VOID_TAGS.has(safeTag) && !String(m[3] || '').trim().endsWith('/')) {
+        stack.push(el);
+      }
+    }
+  }
+
+  function appendHighlightedTweetText(parentEl, text, tokens = [], newTab = false) {
+    if (!parentEl) return;
+    parentEl.replaceChildren();
+    const raw = String(text || '');
+    if (!raw) return;
+    const tokBySym = new Map();
+    for (const t of Array.isArray(tokens) ? tokens : []) {
+      const sym = String(t?.symbol || '').trim().replace(/^\$/, '').toUpperCase();
+      if (sym && t?.href && !tokBySym.has(sym)) tokBySym.set(sym, t);
+    }
+    const re = /(\$[A-Za-z][A-Za-z0-9_]{0,19}|@[A-Za-z0-9_]{1,20}|https?:\/\/[^\s<>"')]+)/g;
+    let lastIdx = 0;
+    let match;
+    while ((match = re.exec(raw))) {
+      if (match.index > lastIdx) {
+        parentEl.append(raw.slice(lastIdx, match.index));
+      }
+      const tok = match[1];
+      if (tok.startsWith('$')) {
+        const symKey = tok.slice(1).toUpperCase();
+        const hit = tokBySym.get(symKey);
+        if (hit?.href) {
+          const a = document.createElement('a');
+          a.className = 'xxsb-tw-cashtag';
+          a.setAttribute('href', hit.href);
+          a.href = hit.href;
+          if (newTab) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+          a.textContent = tok;
+          a.addEventListener('click', e => triggerSpaNav(hit.href, e));
+          parentEl.append(a);
+        } else {
+          const sp = document.createElement('span');
+          sp.className = 'xxsb-tw-cashtag';
+          sp.textContent = tok;
+          parentEl.append(sp);
+        }
+      } else if (tok.startsWith('@')) {
+        const handleClean = tok.slice(1);
+        const a = document.createElement('a');
+        a.className = 'xxsb-tw-mention';
+        a.setAttribute('href', 'https://x.com/' + handleClean);
+        a.href = 'https://x.com/' + handleClean;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = tok;
+        a.addEventListener('click', e => e.stopPropagation());
+        parentEl.append(a);
+      } else {
+        const safeUrl = sanitizeTwitterHref(tok);
+        if (safeUrl) {
+          const a = document.createElement('a');
+          a.className = 'xxsb-tw-url';
+          a.setAttribute('href', safeUrl);
+          a.href = safeUrl;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = tok.replace(/^https?:\/\/(?:www\.)?/i, '').slice(0, 44);
+          a.title = safeUrl;
+          a.addEventListener('click', e => e.stopPropagation());
+          parentEl.append(a);
+        } else {
+          parentEl.append(tok);
+        }
+      }
+      lastIdx = match.index + tok.length;
+    }
+    if (lastIdx < raw.length) {
+      parentEl.append(raw.slice(lastIdx));
+    }
   }
 
   function readTwitter(rootDoc, chainHint = 'sol', maxItems = 300) {
@@ -3254,23 +3604,30 @@
 
       let quote = null;
       let fullQuoteText = '';
-      if (quoteCollapsible) {
-        const qSafe = quoteCollapsible.querySelector?.('[data-sentry-element="SafeHtml"]') || null;
-        fullQuoteText = extractRichText(qSafe || quoteCollapsible);
+      if (quoteCollapsible || quoteContainer) {
+        const qSafe = quoteCollapsible?.querySelector?.('[data-sentry-element="SafeHtml"]') || null;
+        fullQuoteText = quoteCollapsible
+          ? extractRichText(qSafe || quoteCollapsible)
+          : extractRichText(quoteContainer, { skipEls: [quoteContainer.querySelector?.('[data-sentry-component="XTitleView"]')] });
         let qAuthor = '';
+        let qHandle = '';
+        let qAvatar = '';
         if (quoteContainer) {
           const qTitle = quoteContainer.querySelector?.('[data-sentry-component="XTitleView"]') || null;
           if (qTitle) {
+            qAvatar = pickAvatarUrl(qTitle, true);
             for (const sp of qTitle.querySelectorAll?.('span') || []) {
               if (sp.closest?.('a, button, [role="button"], [data-sentry-component="XFollowerCountText"]') || sp.querySelector?.('span')) continue;
               const t = compact(sp.textContent || sp.innerText);
-              if (!isInvalidAuthor(t)) { qAuthor = t; break; }
+              if (/^@[A-Za-z0-9_]{1,20}$/.test(t) && !qHandle) { qHandle = t; continue; }
+              if (!isInvalidAuthor(t) && !qAuthor) qAuthor = t;
             }
           }
           if (!qAuthor) {
             for (const el of quoteContainer.querySelectorAll?.('span, a') || []) {
-              if (quoteCollapsible.contains?.(el) || el.closest?.('button, [role="button"], [data-sentry-component="XFollowerCountText"]')) continue;
+              if (quoteCollapsible?.contains?.(el) || el.closest?.('button, [role="button"], [data-sentry-component="XFollowerCountText"]')) continue;
               const t = compact(el.textContent || el.innerText);
+              if (/^@[A-Za-z0-9_]{1,20}$/.test(t) && !qHandle) { qHandle = t; continue; }
               if (t && !AGO_LINE_RE.test(t) && !FOLLOWER_RE.test(t) && !/^\d+$/.test(t) && !CHROME_RE.test(t)) {
                 qAuthor = t;
                 break;
@@ -3278,8 +3635,27 @@
             }
           }
         }
-        if (fullQuoteText) quote = { author: qAuthor, text: fullQuoteText.slice(0, 240) };
+        const qImages = [];
+        const seenQImg = new Set();
+        for (const img of quoteContainer?.querySelectorAll?.('img') || []) {
+          if (img.closest?.('[data-sentry-component="XTitleView"]')) continue;
+          const info = resolveImgInfo(img, baseOrigin);
+          if (!info?.src || info.src === qAvatar || /profile_images\/|\/emoji\//i.test(info.rawTarget)) continue;
+          if (!seenQImg.has(info.src)) {
+            seenQImg.add(info.src);
+            qImages.push(info.src);
+            if (qImages.length >= 4) break;
+          }
+        }
+        if (fullQuoteText || qImages.length) {
+          quote = { author: qAuthor, text: fullQuoteText.slice(0, 240) };
+          if (qHandle) quote.handle = qHandle;
+          if (qAvatar) quote.avatar = qAvatar;
+          if (qImages.length) quote.images = qImages;
+        }
       }
+
+      const verified = Boolean(headerRoot.querySelector?.('[data-icon*="Verify"], [data-icon*="Verified"], [data-icon*="verify"], [data-icon*="verified"], [aria-label*="Verified"], [aria-label*="verified"], [data-testid*="verified"], [data-testid*="Verified"]'));
 
       let authorAvatar = titleView ? pickAvatarUrl(titleView, true) : '';
       if (!authorAvatar) {
@@ -3297,20 +3673,80 @@
       }
       const authorRaw = unwrapImgUrl(authorAvatar, baseOrigin)?.rawTarget || authorAvatar;
 
-      let mediaUrl = '';
+      let linkCard = null;
+      const linkCardEls = new Set();
+      for (const a of card.querySelectorAll?.('a[href^="http"]') || []) {
+        if (titleView && titleView.contains?.(a)) continue;
+        if (quoteContainer && quoteContainer.contains?.(a)) continue;
+        if (a.closest?.('[data-sentry-component="WalletTrack"], [data-sentry-component="TrackerListItem"]')) continue;
+        const hrefRaw = String(a.getAttribute?.('href') || '').trim();
+        if (!hrefRaw || /\/token\//i.test(hrefRaw)) continue;
+        if (/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\//i.test(hrefRaw)) continue;
+        const safeUrl = sanitizeTwitterHref(hrefRaw, baseOrigin);
+        if (!safeUrl) continue;
+        const cardHost = a.closest?.('[data-testid="card.wrapper"], [data-sentry-component*="Card"], [data-sentry-component*="Link"], [data-sentry-component*="card"], [data-sentry-component*="link"]') || a;
+        const hasCardImg = Boolean(cardHost.querySelector?.('img'));
+        const cardLines = String(cardHost.innerText || cardHost.textContent || '').split(/\n+/).map(compact).filter(Boolean);
+        const looksLikeCard = Boolean(
+          cardHost !== a
+          || hasCardImg
+          || cardLines.length >= 2
+          || a.getAttribute?.('data-testid') === 'card.wrapper'
+        );
+        if (!looksLikeCard) continue;
+        let domain = '';
+        try { domain = new URL(safeUrl).hostname.replace(/^www\./i, ''); } catch {}
+        let cardImg = '';
+        for (const img of cardHost.querySelectorAll?.('img') || []) {
+          const info = resolveImgInfo(img, baseOrigin);
+          if (info?.src && info.src !== authorAvatar && !/\/emoji\//i.test(info.rawTarget)) {
+            cardImg = info.src;
+            break;
+          }
+        }
+        const titleCand = compact(cardHost.querySelector?.('[data-testid*="title"], [data-testid*="Title"], h3, h4, strong')?.textContent || cardLines[0] || '');
+        const descCand = compact(cardHost.querySelector?.('[data-testid*="desc"], [data-testid*="Desc"], p')?.textContent || (cardLines.length > 1 ? cardLines[1] : ''));
+        linkCard = {
+          url: safeUrl,
+          domain,
+          title: (titleCand && titleCand !== domain ? titleCand : (domain || safeUrl)).slice(0, 120),
+          description: (descCand && descCand !== titleCand ? descCand : '').slice(0, 180),
+          image: cardImg
+        };
+        linkCardEls.add(cardHost);
+        break;
+      }
+
+      const images = [];
+      const seenImg = new Set();
       for (const img of card.querySelectorAll?.('img') || []) {
         if (img.closest?.('[data-sentry-component="XTitleView"], [data-sentry-component="WalletTrack"], [data-sentry-component="TrackerListItem"], a[href*="/token/"]')) continue;
         if (quoteContainer && quoteContainer.contains?.(img)) continue;
+        if (linkCard && [...linkCardEls].some(el => el.contains?.(img))) continue;
         const info = resolveImgInfo(img, baseOrigin);
         if (!info) continue;
         if (info.src === authorAvatar || info.rawTarget === authorRaw) continue;
         if (/profile_images\/|\/emoji\//i.test(info.rawTarget)) continue;
         const w = img.naturalWidth || img.width || parseFloat(img.getAttribute?.('width') || '0');
-        if (w > 44 || /twimg\.com\/(?:media|tweet_video_thumb|ext_tw_video_thumb)/i.test(info.rawTarget)) {
-          mediaUrl = info.src;
-          break;
+        if (w > 44 || /twimg\.com\/(?:media|tweet_video_thumb|ext_tw_video_thumb)/i.test(info.rawTarget) || w === 0) {
+          if (!seenImg.has(info.src)) {
+            seenImg.add(info.src);
+            images.push(info.src);
+            if (images.length >= 4) break;
+          }
         }
       }
+
+      let video = null;
+      const vidEl = [...(card.querySelectorAll?.('video') || [])].find(v => !quoteContainer || !quoteContainer.contains?.(v));
+      if (vidEl) {
+        const posterInfo = unwrapImgUrl(vidEl.getAttribute?.('poster') || vidEl.poster || '', baseOrigin);
+        const srcSafe = sanitizeTwitterHref(vidEl.getAttribute?.('src') || vidEl.src || '', baseOrigin);
+        if (posterInfo?.src || srcSafe) {
+          video = { poster: posterInfo?.src || images[0] || '', url: srcSafe || '' };
+        }
+      }
+      const mediaUrl = images[0] || video?.poster || '';
 
       const tokens = [];
       const seenCa = new Set();
@@ -3363,6 +3799,25 @@
         || (handle ? ('https://x.com/' + handle.replace(/^@/, '')) : '');
       const docId = String(card.getAttribute?.('data-tweet-id') || card.getAttribute?.('data-message-id') || '').trim();
 
+      const hasRichDom = Boolean(
+        linkCard
+        || video
+        || images.length > 0
+        || quoteContainer
+        || transBox
+        || mainSafe
+        || card.querySelector?.('a[href*="/token/"], video, blockquote, [data-testid="card.wrapper"]')
+      );
+      const nativeCardHtml = hasRichDom
+        ? sanitizeTwitterSubtreeToHtml(card, baseOrigin, {
+          skipEls: [titleView],
+          chromeRe: CHROME_RE,
+          quoteContainer,
+          transBox,
+          linkCardSet: linkCardEls
+        })
+        : '';
+
       const twObj = {
         kind: 'twitter',
         author,
@@ -3378,6 +3833,11 @@
         tweetUrl,
         href: tokens[0]?.href || ''
       };
+      if (verified) twObj.verified = true;
+      if (images.length) twObj.images = images;
+      if (video) twObj.video = video;
+      if (linkCard) twObj.linkCard = linkCard;
+      if (nativeCardHtml) twObj.nativeCardHtml = nativeCardHtml;
       if (docId) twObj.docId = docId;
       if (twTime) twObj.time = twTime;
       if (twTsMs !== null) twObj.ts = twTsMs;
@@ -3921,7 +4381,7 @@
           count++;
         }
       }
-      for (const k of ['data', 'token', 'base_token', 'rank', 'tokens', 'list', 'items', 'rows', 'result']) {
+      for (const k of ['data', 'token', 'token_info', 'base_info', 'baseInfo', 'base_token', 'rank', 'tokens', 'list', 'items', 'rows', 'result']) {
         if (node[k] && typeof node[k] === 'object') stack.push(node[k]);
       }
     }
@@ -4276,6 +4736,7 @@
       clearTimeout(persistTimer);
       persistTimer = 0;
     }
+    flushLocalMetricsNow();
     cacheDirty = false;
     lastPersistAt = Date.now();
     const sorted = [...memCache.entries()]
@@ -4317,14 +4778,16 @@
   function persistMemCache(immediate = false) {
     cacheDirty = true;
     const now = Date.now();
-    if (immediate || now - lastPersistAt >= 350) {
+    if (immediate || (now - lastPersistAt >= 800 && lastPersistAt > 0 && !persistTimer)) {
       flushMemCacheNow();
       return;
     }
     if (!persistTimer && typeof setTimeout === 'function') {
       persistTimer = setTimeout(() => {
+        persistTimer = 0;
         if (cacheDirty) flushMemCacheNow();
-      }, 250);
+      }, 500);
+      if (typeof persistTimer?.unref === 'function') persistTimer.unref();
     }
   }
 
@@ -4346,13 +4809,14 @@
   }
 
   const GMGN_COMMON_QS_KEYS = ['device_id', 'fp_did', 'client_id', 'from_app', 'app_ver', 'tz_name', 'tz_offset', 'app_lang', 'os'];
-  const GMGN_API_FEEDS = new Set(['trending', 'twitter_all']);
-  const GMGN_API_REFRESH_MS = { trending: 4000, twitter_all: 3000 };
+  const GMGN_API_FEEDS = new Set(['trending', 'twitter_all', 'track', 'monitor', 'fav']);
+  const GMGN_API_REFRESH_MS = { trending: 4000, twitter_all: 3000, track: 3500, monitor: 4000, fav: 5000 };
   const GMGN_TWITTER_ALL_PARAMS = 'has_token=false&user_tags=kol&user_tags=trader&user_tags=master&user_tags=politics&user_tags=media&user_tags=companies&user_tags=founder&user_tags=exchange&user_tags=celebrity&user_tags=binance_square&user_tags=instagram&user_tags=exchange_listing&user_tags=other&tw_types=tweet&tw_types=repost&tw_types=quote&tw_types=reply&tw_types=delete_post&tw_types=pin&tw_types=unpin&tw_types=follow&tw_types=unfollow&tw_types=banner&tw_types=photo&tw_types=name&tw_types=handle&tw_types=description';
   const gmgnApiInFlight = new Map();
   const gmgnApiLastFetchAt = new Map();
   const GMGN_API_FALLBACK_COOLDOWN_MS = 20000;
   const gmgnApiFallbackScopes = new Map();
+  const gmgnApiFailCount = new Map();
   let cachedGmgnCommonQs = '';
 
   function isGmgnApiFallbackActive(tKey) {
@@ -4370,7 +4834,10 @@
   }
 
   function clearGmgnApiFallback(tKey) {
-    if (tKey) gmgnApiFallbackScopes.delete(tKey);
+    if (tKey) {
+      gmgnApiFallbackScopes.delete(tKey);
+      gmgnApiFailCount.delete(tKey);
+    }
   }
 
   function serializeQueryPairs(pairs) {
@@ -4438,7 +4905,16 @@
   function isGmgnApiManaged(feedKey, targetChain = activeChain, opts = null) {
     if (!GMGN_API_FEEDS.has(feedKey)) return false;
     if (!hasGmgnFetch(opts)) return false;
-    const normTarget = feedKey === 'twitter_all' ? '' : normChainSlug(targetChain || activeChain);
+    let normTarget = '';
+    if (feedKey === 'twitter_all') {
+      normTarget = '';
+    } else if (feedKey === 'track') {
+      const rawCh = targetChain === undefined ? activeChain : targetChain;
+      const nc = normChainSlug(rawCh);
+      normTarget = (nc && nc !== 'all') ? nc : '';
+    } else {
+      normTarget = normChainSlug(targetChain || activeChain);
+    }
     const tKey = cacheId(normTarget, feedKey);
     return !isGmgnApiFallbackActive(tKey);
   }
@@ -4602,33 +5078,99 @@
       .replace(/\n{3,}/g, '\n\n')
       .trim();
 
-    const pickMediaUrl = mediaArr => {
-      if (!Array.isArray(mediaArr)) return '';
+    const collectMediaImages = (mediaArr, outArr, seenSet) => {
+      if (!Array.isArray(mediaArr)) return;
       for (const med of mediaArr) {
-        if (!med || typeof med !== 'object') continue;
+        if (outArr.length >= 4) break;
+        if (!med) continue;
+        if (typeof med === 'string') {
+          if (/\.(?:mp4|m3u8|webm)(?:[?#]|$)/i.test(med)) continue;
+          const info = unwrapImgUrl(med, origin);
+          if (info?.src && !seenSet.has(info.src)) {
+            seenSet.add(info.src);
+            outArr.push(info.src);
+          }
+          continue;
+        }
+        if (typeof med !== 'object') continue;
         const mType = String(med.type || '').toLowerCase();
         const cands = (mType === 'video' || mType === 'animated_gif')
           ? [med.thumbnail, med.thumb, med.preview_url, med.poster, med.url]
-          : [med.url, med.thumbnail, med.thumb, med.preview_url];
+          : [med.url, med.media_url_https, med.media_url, med.src, med.thumbnail, med.thumb, med.preview_url];
         for (const cand of cands) {
           if (!cand || /\.(?:mp4|m3u8|webm)(?:[?#]|$)/i.test(String(cand))) continue;
           const info = unwrapImgUrl(cand, origin);
-          if (info?.src) return info.src;
+          if (info?.src) {
+            if (!seenSet.has(info.src)) {
+              seenSet.add(info.src);
+              outArr.push(info.src);
+            }
+            break;
+          }
         }
       }
-      return '';
+    };
+
+    const pickVideoMeta = (obj, mediaArr) => {
+      const rawVid = obj?.video && typeof obj.video === 'object' ? obj.video : null;
+      if (rawVid) {
+        const poster = unwrapImgUrl(rawVid.poster || rawVid.thumbnail || rawVid.thumb || rawVid.cover || '', origin)?.src || '';
+        const url = sanitizeTwitterHref(rawVid.url || rawVid.src || rawVid.video_url || '', origin);
+        if (poster || url) return { poster, url, isGif: Boolean(rawVid.isGif || rawVid.gif) };
+      }
+      if (typeof obj?.video_url === 'string' || typeof obj?.video === 'string') {
+        const url = sanitizeTwitterHref(obj.video_url || obj.video, origin);
+        const poster = unwrapImgUrl(obj.poster || obj.thumbnail || obj.thumb || '', origin)?.src || '';
+        if (poster || url) return { poster, url, isGif: false };
+      }
+      if (Array.isArray(mediaArr)) {
+        for (const med of mediaArr) {
+          if (!med || typeof med !== 'object') continue;
+          const mType = String(med.type || '').toLowerCase();
+          if (mType !== 'video' && mType !== 'animated_gif') continue;
+          const poster = unwrapImgUrl(med.thumbnail || med.thumb || med.preview_url || med.poster || '', origin)?.src || '';
+          const url = sanitizeTwitterHref(med.video_url || med.url || '', origin);
+          if (poster || url) return { poster, url, isGif: mType === 'animated_gif' };
+        }
+      }
+      return null;
+    };
+
+    const parseLinkCard = m => {
+      const rawCard = m.linkCard || m.link_card || m.card || m.link_preview
+        || m.content?.linkCard || m.content?.link_card || m.content?.card || m.content?.link_preview || null;
+      const rawUrls = Array.isArray(m.content?.urls) ? m.content.urls
+        : (Array.isArray(m.urls) ? m.urls : (Array.isArray(m.entities?.urls) ? m.entities.urls : []));
+      let cand = rawCard && typeof rawCard === 'object' ? rawCard : null;
+      if (!cand && rawUrls.length) {
+        cand = rawUrls.find(u => u && typeof u === 'object' && (u.title || u.description || u.image || u.thumbnail || u.expanded_url || u.url)
+          && !/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\//i.test(String(u.expanded_url || u.url || ''))) || null;
+      }
+      if (!cand) return null;
+      const safeUrl = sanitizeTwitterHref(cand.url || cand.expanded_url || cand.expandedUrl || cand.link || '', origin);
+      if (!safeUrl || /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\//i.test(safeUrl)) return null;
+      let domain = compact(cand.domain || cand.display_url || cand.displayUrl || '');
+      if (!domain) {
+        try { domain = new URL(safeUrl).hostname.replace(/^www\./i, ''); } catch {}
+      }
+      const title = compact(cand.title || cand.name || domain || safeUrl).slice(0, 140);
+      const description = compact(cand.description || cand.desc || cand.summary || '').slice(0, 200);
+      const image = unwrapImgUrl(cand.image || cand.thumbnail || cand.thumb || cand.cover || '', origin)?.src || '';
+      if (!title && !description && !image) return null;
+      return { url: safeUrl, domain, title, description, image };
     };
 
     for (const m of list) {
       if (!m || typeof m !== 'object') continue;
       const docId = String(m.id || m.tweet_id || '').trim();
       const user = (m.user && typeof m.user === 'object') ? m.user : {};
-      const screenName = String(user.screen_name || '').trim().replace(/^@+/, '');
+      const screenName = String(user.screen_name || user.username || '').trim().replace(/^@+/, '');
       const handle = screenName ? '@' + screenName : '';
       const author = compact(user.name || screenName || '') || handle || 'Unknown';
-      const authorAvatar = unwrapImgUrl(user.avatar || '', origin)?.src || '';
+      const authorAvatar = unwrapImgUrl(user.avatar || user.profile_image_url || '', origin)?.src || '';
+      const verified = Boolean(user.verified || user.is_verified || user.blue_verified || user.is_blue_verified || m.verified);
 
-      const ts = parseUnixTimestampMs(m.tw_timestamp);
+      const ts = parseUnixTimestampMs(m.tw_timestamp || m.timestamp || m.created_at);
       const time = ts !== null ? formatTs(String(ts)) : '';
       const ago = ts !== null ? formatRelativeAge(ts, nowMs) : '';
 
@@ -4642,34 +5184,78 @@
         ? (m.translation['zh-CN'] || m.translation.zh || null)
         : null;
 
-      let fullBody = cleanPostText(m.content?.text || '');
-      const translation = zh ? cleanPostText(transZh?.content || '').slice(0, 400) : '';
+      let fullBody = cleanPostText(m.content?.text || m.text || '');
+      const translation = typeof m.translation === 'string'
+        ? cleanPostText(m.translation).slice(0, 400)
+        : (zh ? cleanPostText(transZh?.content || m.textEn || '').slice(0, 400) : '');
 
+      const rawQuoteObj = (m.quotedTweet && typeof m.quotedTweet === 'object') ? m.quotedTweet
+        : ((m.quoted_tweet && typeof m.quoted_tweet === 'object') ? m.quoted_tweet
+          : ((m.quote && typeof m.quote === 'object') ? m.quote : null));
       const srcUser = (m.source_user && typeof m.source_user === 'object')
         ? m.source_user
         : ((m.source_quoted_user && typeof m.source_quoted_user === 'object') ? m.source_quoted_user : null);
       const srcContentObj = (m.source_content && typeof m.source_content === 'object' && m.source_content.text)
         ? m.source_content
         : ((m.source_quoted_content && typeof m.source_quoted_content === 'object') ? m.source_quoted_content : m.source_content);
-      const rawSrcText = cleanPostText(srcContentObj?.text || '');
-      const rawSrcTrans = zh ? cleanPostText(transZh?.source_content || '') : '';
-      const qAuthor = compact(srcUser?.name || (srcUser?.screen_name ? '@' + String(srcUser.screen_name).replace(/^@+/, '') : '') || '');
+
+      const rawSrcText = cleanPostText(rawQuoteObj?.text || rawQuoteObj?.content?.text || srcContentObj?.text || '');
+      const rawSrcTrans = zh ? cleanPostText(rawQuoteObj?.translation || transZh?.source_content || '') : '';
+      const qScreenName = String(rawQuoteObj?.handle || rawQuoteObj?.screen_name || rawQuoteObj?.user?.screen_name || srcUser?.screen_name || '').trim().replace(/^@+/, '');
+      const qHandle = qScreenName ? '@' + qScreenName : '';
+      const qAuthor = compact(rawQuoteObj?.author || rawQuoteObj?.user?.name || srcUser?.name || qHandle || '');
+      const qAvatar = unwrapImgUrl(rawQuoteObj?.avatar || rawQuoteObj?.user?.avatar || srcUser?.avatar || '', origin)?.src || '';
+      const qImages = [];
+      const qImgSeen = new Set();
+      collectMediaImages(rawQuoteObj?.images || rawQuoteObj?.media || srcContentObj?.media || srcContentObj?.images, qImages, qImgSeen);
 
       let quote = null;
-      if (rawSrcText || rawSrcTrans) {
+      if (rawSrcText || rawSrcTrans || qImages.length) {
         quote = {
           author: qAuthor,
           text: (rawSrcText || rawSrcTrans).slice(0, 240)
         };
+        if (qHandle) quote.handle = qHandle;
+        if (qAvatar) quote.avatar = qAvatar;
         if (rawSrcTrans && rawSrcTrans !== quote.text) {
           quote.translation = rawSrcTrans.slice(0, 240);
         }
+        if (qImages.length) quote.images = qImages;
+        const qTweetUrl = sanitizeTwitterHref(rawQuoteObj?.tweetUrl || rawQuoteObj?.url || '', origin);
+        if (qTweetUrl) quote.tweetUrl = qTweetUrl;
       } else if (!fullBody && srcUser && (twType === 'follow' || twType === 'unfollow')) {
         const targetDisp = [compact(srcUser.name || ''), srcUser.screen_name ? '@' + String(srcUser.screen_name).replace(/^@+/, '') : ''].filter(Boolean).join(' ');
         if (targetDisp) fullBody = targetDisp;
       }
 
-      const mediaUrl = pickMediaUrl(m.content?.media) || pickMediaUrl(srcContentObj?.media);
+      let replyTo = null;
+      const rawReply = (m.replyTo && typeof m.replyTo === 'object') ? m.replyTo
+        : ((m.reply_to && typeof m.reply_to === 'object') ? m.reply_to
+          : ((m.reply_user && typeof m.reply_user === 'object') ? m.reply_user : null));
+      const replyScreen = String(rawReply?.handle || rawReply?.screen_name || m.in_reply_to_screen_name || '').trim().replace(/^@+/, '');
+      if (rawReply || replyScreen) {
+        const rHandle = replyScreen ? '@' + replyScreen : '';
+        const rAuthor = compact(rawReply?.author || rawReply?.name || rHandle || '');
+        const rText = cleanPostText(rawReply?.text || '').slice(0, 160);
+        if (rHandle || rAuthor || rText) {
+          replyTo = { handle: rHandle, author: rAuthor };
+          if (rText) replyTo.text = rText;
+        }
+      }
+
+      const images = [];
+      const seenImages = new Set();
+      collectMediaImages(m.content?.media, images, seenImages);
+      collectMediaImages(m.media, images, seenImages);
+      collectMediaImages(m.content?.images, images, seenImages);
+      collectMediaImages(m.images, images, seenImages);
+      if (!images.length && !quote) {
+        collectMediaImages(srcContentObj?.media, images, seenImages);
+        collectMediaImages(srcContentObj?.images, images, seenImages);
+      }
+      const video = pickVideoMeta(m.content || m, m.content?.media || m.media) || pickVideoMeta(m, m.media);
+      const mediaUrl = images[0] || video?.poster || '';
+      const linkCard = parseLinkCard(m);
 
       const tokens = [];
       const seenCa = new Set();
@@ -4682,8 +5268,13 @@
         seenCa.add(normKey);
         const tokChain = normChainSlug(tokObj.chain || defaultChain) || defaultChain;
         const sym = compact(tokObj.symbol || tokObj.name || '') || (ca.slice(0, 5) + '…' + ca.slice(-4));
-        const av = unwrapImgUrl(tokObj.icon || tokObj.logo || '', origin)?.src || '';
-        tokens.push({ symbol: sym, href: '/' + tokChain + '/token/' + ca, avatar: av });
+        const av = unwrapImgUrl(tokObj.icon || tokObj.logo || tokObj.avatar || '', origin)?.src || '';
+        const tokEntry = { symbol: sym, href: '/' + tokChain + '/token/' + ca, avatar: av };
+        const mcVal = parseFiniteNum(tokObj.market_cap ?? tokObj.mcp ?? tokObj.mc);
+        if (Number.isFinite(mcVal) && mcVal > 0) tokEntry.mc = formatCompactUsd(mcVal);
+        const p24 = parseFiniteNum(tokObj.price_change_percent24h ?? tokObj.pct24h ?? tokObj.change24h);
+        if (Number.isFinite(p24)) tokEntry.pct24h = formatSignedPct(p24);
+        tokens.push(tokEntry);
       };
       if (m.token) pushTok(m.token);
       if (Array.isArray(m.tokens)) {
@@ -4733,6 +5324,11 @@
         tweetUrl,
         href: tokens[0]?.href || ''
       };
+      if (verified) twObj.verified = true;
+      if (images.length) twObj.images = images;
+      if (video) twObj.video = video;
+      if (linkCard) twObj.linkCard = linkCard;
+      if (replyTo) twObj.replyTo = replyTo;
       if (time) twObj.time = time;
       if (ts !== null) twObj.ts = ts;
 
@@ -4792,9 +5388,16 @@
   async function fetchGmgnFeedViaApi(feedKey, targetChain = activeChain, opts = {}) {
     if (!GMGN_API_FEEDS.has(feedKey)) return { ok: false, fallback: true, reason: 'unsupported_feed' };
     if (!hasGmgnFetch(opts)) return { ok: false, fallback: true, reason: 'no_fetch' };
-    const normTarget = feedKey === 'twitter_all'
-      ? ''
-      : (normChainSlug(targetChain || activeChain || 'sol') || 'sol');
+    let normTarget = '';
+    if (feedKey === 'twitter_all') {
+      normTarget = '';
+    } else if (feedKey === 'track') {
+      const rawCh = targetChain === undefined ? activeChain : targetChain;
+      const nc = normChainSlug(rawCh);
+      normTarget = (nc && nc !== 'all') ? nc : '';
+    } else {
+      normTarget = normChainSlug(targetChain || activeChain || 'sol') || 'sol';
+    }
     const tKey = cacheId(normTarget, feedKey);
     if (gmgnApiInFlight.has(tKey) && !opts?.force) {
       return gmgnApiInFlight.get(tKey);
@@ -4827,6 +5430,47 @@
         gmgnApiLastFetchAt.set(tKey, Date.now());
         clearGmgnApiFallback(tKey);
         return { ok: true, items: parsed, chain: '' };
+      }
+
+      if (feedKey === 'track') {
+        const chParam = normTarget ? `&chain=${encodeURIComponent(normTarget)}` : '';
+        const url = `/vas/api/v1/follow/follow_wallet_trade_list?${commonQs}${chParam}`;
+        const res = await fetchGmgnJsonWithTimeout(url, opts);
+        if (!res.ok) return { ok: false, fallback: true, status: res.status, code: res.code, reason: res.reason };
+        const parsed = parseGmgnTrackTradesPayload(res.json, normTarget);
+        if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
+        gmgnApiLastFetchAt.set(tKey, Date.now());
+        clearGmgnApiFallback(tKey);
+        return { ok: true, items: parsed, chain: normTarget };
+      }
+
+      if (feedKey === 'monitor') {
+        const ch = normTarget || 'sol';
+        let period = SORT_PERIODS.includes(String(opts?.period || '').toLowerCase()) ? String(opts.period).toLowerCase() : '';
+        if (!period) {
+          const activeMonCol = getCols().find(c => !c.collapsed && c.active === 'monitor' && resolveColChain(c) === ch);
+          period = cleanColTokSort(activeMonCol?.tokSort).period || '24h';
+        }
+        const url = `/vas/api/v1/follow_cards/cards/${encodeURIComponent(ch)}/${encodeURIComponent(period)}?${commonQs}`;
+        const res = await fetchGmgnJsonWithTimeout(url, opts);
+        if (!res.ok) return { ok: false, fallback: true, status: res.status, code: res.code, reason: res.reason };
+        const parsed = parseGmgnMonitorCardsPayload(res.json, ch, period);
+        if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
+        gmgnApiLastFetchAt.set(tKey, Date.now());
+        clearGmgnApiFallback(tKey);
+        return { ok: true, items: parsed, chain: ch };
+      }
+
+      if (feedKey === 'fav') {
+        const ch = normTarget || 'sol';
+        const url = `/api/v1/follow_token/following_group_tokens/${encodeURIComponent(ch)}?${commonQs}`;
+        const res = await fetchGmgnJsonWithTimeout(url, opts);
+        if (!res.ok) return { ok: false, fallback: true, status: res.status, code: res.code, reason: res.reason };
+        const parsed = parseGmgnFavTokensPayload(res.json, ch);
+        if (!parsed) return { ok: false, fallback: true, reason: 'unrecognized_shape' };
+        gmgnApiLastFetchAt.set(tKey, Date.now());
+        clearGmgnApiFallback(tKey);
+        return { ok: true, items: filterFavTombstones(parsed, ch), chain: ch };
       }
 
       return { ok: false, fallback: true, reason: 'unsupported_feed' };
@@ -5831,8 +6475,18 @@
     return true;
   }
 
+  function isSiteDisabled() {
+    try {
+      return document?.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true'
+        || currentOpts?.enabled === false;
+    } catch {
+      return false;
+    }
+  }
+
   function handleGmgnTapMessage(data, source = null, origin = undefined) {
     try {
+      if (isSiteDisabled()) return false;
       const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
       if (origin !== undefined) {
         if (!expectedOrigin || expectedOrigin === 'null' || origin !== expectedOrigin) return false;
@@ -6403,6 +7057,9 @@
     buildPinnedTopFavOrder,
     pinFavItemToTop,
     unfavoriteFavItem,
+    getFavNoteKey,
+    getFavNoteForItem,
+    saveFavTokenNote,
     isFavTombstoned,
     clearFavTombstones,
     getToken24hPct,
@@ -6455,7 +7112,8 @@
     readWatch,
     readTrending,
     readRecent,
-    readTwitter
+    readTwitter,
+    unmount: () => unmount(false)
   };
 
   const part = (tag, name) => { const n = document.createElement(tag); n.dataset.xxsbPart = name; return n; };
@@ -6827,6 +7485,14 @@
   function normPath(href) {
     if (!href) return '';
     try { return new URL(href, location.origin).pathname.toLowerCase(); } catch { return ''; }
+  }
+
+  function isCurrentTokenHref(hp, curPath) {
+    if (!hp || !curPath) return false;
+    if (hp === curPath) return true;
+    const a = parseTokenHrefInfo(hp);
+    const b = parseTokenHrefInfo(curPath);
+    return Boolean(a.key && b.key && a.key === b.key);
   }
 
   function triggerSpaNav(href, e) {
@@ -7440,7 +8106,9 @@
   }
 
   function makeFavActionSvg(kind) {
-    const paths = kind === 'pin' ? ICON_PATHS.pinTop : ICON_PATHS.star;
+    const paths = kind === 'pin'
+      ? ICON_PATHS.pinTop
+      : (kind === 'note' ? ICON_PATHS.note : ICON_PATHS.star);
     const svg = makeSvgIcon(paths, 12, '0 0 12 12');
     if (kind === 'unfav') {
       svg.setAttribute('fill', 'currentColor');
@@ -7450,6 +8118,228 @@
       }
     }
     return svg;
+  }
+
+  function resolveFavNoteFallbackChain(row, colIdOrChain = '') {
+    const raw = String(colIdOrChain || '').trim();
+    if (raw) {
+      const col = getCols().find(c => c.id === raw);
+      if (col) return resolveColChain(col);
+      const norm = normChainSlug(raw);
+      if (norm && norm !== 'all') return norm;
+    }
+    const pView = row?.parentElement?._xxView;
+    const pColId = pView?.id || row?.closest?.('[data-col-id]')?.dataset?.colId || '';
+    if (pColId) {
+      const col = getCols().find(c => c.id === pColId);
+      if (col) return resolveColChain(col);
+    }
+    return normChainSlug(row?.dataset?.xxsbChain || activeChain || '');
+  }
+
+  function getFavNoteKey(item, fallbackChain = '') {
+    return getFavOrderKey(item, fallbackChain);
+  }
+
+  function getFavNoteForItem(item, fallbackChain = '') {
+    const key = getFavNoteKey(item, fallbackChain);
+    if (!key) return '';
+    const rawMap = currentOpts?.favNotes;
+    if (!rawMap || typeof rawMap !== 'object') return '';
+    const cleaned = globalThis.xxPrefs?.cleanFavNotes ? globalThis.xxPrefs.cleanFavNotes(rawMap) : rawMap;
+    return typeof cleaned[key] === 'string' ? cleaned[key] : '';
+  }
+
+  function closeFavNoteEditor(row, item, feedName, zh, fallbackChain = '') {
+    if (!row) return;
+    delete row.dataset.favNoteEditing;
+    const pView = row.parentElement?._xxView;
+    if (pView) pView.editingFavNoteKey = '';
+    const editor = row.querySelector?.('[data-fav-note-editor="true"]');
+    if (editor) editor.remove();
+    syncFavRowNote(row, item, feedName, zh, fallbackChain);
+  }
+
+  function saveFavTokenNote(item, noteText, colIdOrChain = '') {
+    const fallbackChain = resolveFavNoteFallbackChain(null, colIdOrChain);
+    const key = getFavNoteKey(item, fallbackChain);
+    if (!key) return false;
+    const rawClean = globalThis.xxPrefs?.cleanFavNotes
+      ? (globalThis.xxPrefs.cleanFavNotes({ [key]: noteText })[key] || '')
+      : String(noteText ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+    const prevMap = (currentOpts?.favNotes && typeof currentOpts.favNotes === 'object') ? { ...currentOpts.favNotes } : {};
+    if (rawClean) prevMap[key] = rawClean;
+    else delete prevMap[key];
+    currentOpts = { ...(currentOpts || {}), favNotes: prevMap };
+    globalThis.xxPrefs?.setFavNote?.(key, rawClean);
+    const cols = getCols();
+    for (const c of cols) {
+      if (c.active !== 'fav') continue;
+      const v = colViews.get(c.id);
+      if (v && !c.collapsed) paintColumnView(v, c, cols.length);
+    }
+    return true;
+  }
+
+  function syncFavRowNote(row, item, feedName, zh, fallbackChain = '') {
+    if (!row || typeof row.querySelector !== 'function') return;
+    const fbChain = resolveFavNoteFallbackChain(row, fallbackChain);
+    const isFavToken = feedName === 'fav' && row.dataset?.xxsbKind === 'token' && (!item?.kind || item.kind === 'token');
+    if (!isFavToken) {
+      const staleLine = row.querySelector('[data-fav-note-line="true"]');
+      if (staleLine) staleLine.remove();
+      const staleEd = row.querySelector('[data-fav-note-editor="true"]');
+      if (staleEd) staleEd.remove();
+      delete row.dataset.favHasNote;
+      delete row.dataset.favNoteEditing;
+      return;
+    }
+
+    const noteText = getFavNoteForItem(item, fbChain);
+    const noteBtn = row.querySelector('[data-fav-act="note"]');
+    if (noteBtn) {
+      noteBtn.dataset.hasNote = String(Boolean(noteText));
+      const noteLbl = noteText ? (zh ? '编辑备注' : 'Edit note') : (zh ? '添加备注' : 'Add note');
+      if (noteBtn.title !== noteLbl) noteBtn.title = noteLbl;
+      if (noteBtn.getAttribute('aria-label') !== noteLbl) noteBtn.setAttribute('aria-label', noteLbl);
+    }
+
+    if (row.dataset?.favNoteEditing === 'true' && row.querySelector('[data-fav-note-editor="true"]')) {
+      if (noteText) row.dataset.favHasNote = 'true';
+      else delete row.dataset.favHasNote;
+      return;
+    }
+    const orphanEd = row.querySelector('[data-fav-note-editor="true"]');
+    if (orphanEd) orphanEd.remove();
+    delete row.dataset.favNoteEditing;
+
+    const existingLine = row.querySelector('[data-fav-note-line="true"]');
+    if (!noteText) {
+      if (existingLine) existingLine.remove();
+      delete row.dataset.favHasNote;
+      return;
+    }
+
+    row.dataset.favHasNote = 'true';
+    let line = existingLine;
+    let span = line?.querySelector?.('[data-fav-note-text="true"]') || null;
+    if (!line) {
+      line = document.createElement('div');
+      line.className = 'sb-fav-note-line';
+      line.dataset.favNoteLine = 'true';
+      span = document.createElement('span');
+      span.className = 'sb-fav-note-text';
+      span.dataset.favNoteText = 'true';
+      line.append(span);
+      row.append(line);
+    } else if (!span) {
+      span = document.createElement('span');
+      span.className = 'sb-fav-note-text';
+      span.dataset.favNoteText = 'true';
+      line.textContent = '';
+      line.append(span);
+    }
+    if (span.textContent !== noteText) span.textContent = noteText;
+    if (line.title !== noteText) line.title = noteText;
+  }
+
+  function openFavNoteEditor(row, item, colId = '') {
+    if (!row || row.dataset?.xxsbKind !== 'token') return;
+    const zh = isZh();
+    const fbChain = resolveFavNoteFallbackChain(row, colId);
+    const key = getFavNoteKey(item, fbChain);
+    const existingEd = row.querySelector?.('[data-fav-note-editor="true"]');
+    if (existingEd) {
+      row.dataset.favNoteEditing = 'true';
+      const inp = existingEd.querySelector?.('[data-fav-note-input="true"]');
+      inp?.focus?.();
+      return;
+    }
+    const existingLine = row.querySelector?.('[data-fav-note-line="true"]');
+    if (existingLine) existingLine.remove();
+
+    row.dataset.favNoteEditing = 'true';
+    const pView = row.parentElement?._xxView;
+    if (pView) pView.editingFavNoteKey = key;
+
+    const editor = document.createElement('div');
+    editor.className = 'sb-fav-note-editor';
+    editor.dataset.favNoteEditor = 'true';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'sb-fav-note-input';
+    input.dataset.favNoteInput = 'true';
+    input.maxLength = 120;
+    input.placeholder = zh ? '添加备注…' : 'Add note…';
+    input.value = getFavNoteForItem(item, fbChain);
+    input.setAttribute('aria-label', zh ? '代币备注' : 'Token note');
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'sb-fav-note-btn sb-fav-note-btn-save';
+    saveBtn.dataset.favNoteSave = 'true';
+    saveBtn.textContent = zh ? '保存' : 'Save';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'sb-fav-note-btn sb-fav-note-btn-cancel';
+    cancelBtn.dataset.favNoteCancel = 'true';
+    cancelBtn.textContent = zh ? '取消' : 'Cancel';
+
+    const stopOnly = e => {
+      e?.stopPropagation?.();
+    };
+    const commitSave = e => {
+      e?.preventDefault?.();
+      e?.stopImmediatePropagation?.();
+      e?.stopPropagation?.();
+      const liveItem = row._xxItem || item;
+      const liveColId = row.parentElement?._xxView?.id || row.closest?.('[data-col-id]')?.dataset?.colId || colId;
+      delete row.dataset.favNoteEditing;
+      if (pView) pView.editingFavNoteKey = '';
+      editor.remove();
+      saveFavTokenNote(liveItem, input.value, liveColId);
+      syncFavRowNote(row, liveItem, 'fav', isZh(), resolveFavNoteFallbackChain(row, liveColId));
+    };
+    const cancelEdit = e => {
+      e?.preventDefault?.();
+      e?.stopImmediatePropagation?.();
+      e?.stopPropagation?.();
+      const liveItem = row._xxItem || item;
+      closeFavNoteEditor(row, liveItem, 'fav', isZh(), resolveFavNoteFallbackChain(row, colId));
+    };
+
+    editor.addEventListener('pointerdown', stopOnly);
+    editor.addEventListener('mousedown', stopOnly);
+    editor.addEventListener('click', e => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+    });
+    input.addEventListener('pointerdown', stopOnly);
+    input.addEventListener('click', e => {
+      e?.stopPropagation?.();
+    });
+    input.addEventListener('keydown', e => {
+      e?.stopPropagation?.();
+      if (e.key === 'Enter') commitSave(e);
+      else if (e.key === 'Escape') cancelEdit(e);
+    });
+    saveBtn.addEventListener('pointerdown', e => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+    });
+    saveBtn.addEventListener('click', commitSave);
+    cancelBtn.addEventListener('pointerdown', e => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+    });
+    cancelBtn.addEventListener('click', cancelEdit);
+
+    editor.append(input, saveBtn, cancelBtn);
+    row.append(editor);
+    input.focus?.();
+    input.select?.();
   }
 
   function syncTrack24hBadge(r3, item) {
@@ -7510,19 +8400,29 @@
           const liveItem = row._xxItem || item;
           const liveColId = row.parentElement?._xxView?.id || row.closest?.('[data-col-id]')?.dataset?.colId || '';
           if (act === 'pin') pinFavItemToTop(liveItem, liveColId);
+          else if (act === 'note') openFavNoteEditor(row, liveItem, liveColId);
           else unfavoriteFavItem(liveItem, liveColId);
         });
         return b;
       };
 
+      const noteBtn = createActBtn('note');
       const pinBtn = createActBtn('pin');
       const unfavBtn = createActBtn('unfav');
-      box.append(pinBtn, unfavBtn);
+      box.append(noteBtn, pinBtn, unfavBtn);
       row.append(box);
     }
 
+    const noteBtn = box.querySelector('[data-fav-act="note"]');
     const pinBtn = box.querySelector('[data-fav-act="pin"]');
     const unfavBtn = box.querySelector('[data-fav-act="unfav"]');
+    if (noteBtn) {
+      const hasNote = Boolean(getFavNoteForItem(item, resolveFavNoteFallbackChain(row)));
+      noteBtn.dataset.hasNote = String(hasNote);
+      const noteLbl = hasNote ? (zh ? '编辑备注' : 'Edit note') : (zh ? '添加备注' : 'Add note');
+      if (noteBtn.title !== noteLbl) noteBtn.title = noteLbl;
+      if (noteBtn.getAttribute('aria-label') !== noteLbl) noteBtn.setAttribute('aria-label', noteLbl);
+    }
     if (pinBtn) {
       pinBtn.dataset.pinnedTop = String(Boolean(isAtTop));
       const pinLbl = isAtTop ? (zh ? '已置顶' : 'At top') : (zh ? '置顶' : 'Pin to top');
@@ -7547,7 +8447,7 @@
       card.tabIndex = 0;
       const hp = normPath(item.href);
       if (hp) card.dataset.xxsbHref = hp;
-      if (hp && hp === curPath) card.setAttribute('data-xxsb-current', 'true');
+      if (hp && isCurrentTokenHref(hp, curPath)) card.setAttribute('data-xxsb-current', 'true');
       card.addEventListener('click', e => triggerSpaNav(card._xxItem?.href || '', e));
       card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') triggerSpaNav(card._xxItem?.href || '', e); });
 
@@ -7628,7 +8528,7 @@
       if (key) card.dataset.xxsbItemId = key;
       const hp = normPath(item.href);
       if (hp) card.dataset.xxsbHref = hp;
-      if (hp && hp === curPath) card.setAttribute('data-xxsb-current', 'true');
+      if (hp && isCurrentTokenHref(hp, curPath)) card.setAttribute('data-xxsb-current', 'true');
       card.addEventListener('click', e => {
         const curHref = card._xxItem?.href || '';
         if (!curHref) return;
@@ -7645,10 +8545,18 @@
       const nameSpan = document.createElement('span');
       nameSpan.className = 'sb-tw-name';
       nameSpan.textContent = item.author;
+      who.append(nameSpan);
+      if (item.verified) {
+        const vBadge = document.createElement('span');
+        vBadge.className = 'xxsb-tw-verified';
+        vBadge.title = zh ? '已认证账号' : 'Verified';
+        vBadge.textContent = '✓';
+        who.append(vBadge);
+      }
       const handleSpan = document.createElement('span');
       handleSpan.className = 'sb-tw-handle';
       handleSpan.textContent = item.handle;
-      who.append(nameSpan, handleSpan);
+      who.append(handleSpan);
       head.append(av, who);
 
       if (item.action) {
@@ -7677,50 +8585,171 @@
       }
       card.append(head);
 
-      if (item.body) {
-        const body = document.createElement('p');
-        body.className = 'sb-tw-body';
-        body.textContent = item.body;
-        card.append(body);
-      }
-      if (item.translation) {
-        const trans = document.createElement('div');
-        trans.className = 'sb-tw-trans';
-        trans.textContent = item.translation;
-        card.append(trans);
-      }
-      if (item.quote?.text) {
-        const q = document.createElement('blockquote');
-        q.className = 'sb-tw-quote';
-        if (item.quote.author) {
-          const qa = document.createElement('div');
-          qa.className = 'sb-tw-quote-author';
-          qa.textContent = item.quote.author;
-          q.append(qa);
+      const renderStructuredTwitterParts = () => {
+        if (item.replyTo && (item.replyTo.handle || item.replyTo.author || item.replyTo.text)) {
+          const rep = document.createElement('div');
+          rep.className = 'xxsb-tw-reply';
+          const whoRep = item.replyTo.handle || item.replyTo.author || '';
+          rep.textContent = (zh ? '回复 ' : 'Replying to ') + whoRep + (item.replyTo.text ? (' · ' + item.replyTo.text) : '');
+          card.append(rep);
         }
-        const qt = document.createElement('p');
-        qt.className = 'sb-tw-quote-text';
-        qt.textContent = item.quote.text;
-        q.append(qt);
-        if (item.quote.translation && item.quote.translation !== item.quote.text) {
-          const qtr = document.createElement('p');
-          qtr.className = 'sb-tw-quote-trans';
-          qtr.textContent = item.quote.translation;
-          q.append(qtr);
+        if (item.body) {
+          const body = document.createElement('p');
+          body.className = 'sb-tw-body';
+          appendHighlightedTweetText(body, item.body, item.tokens, newTab);
+          card.append(body);
         }
-        card.append(q);
+        if (item.translation) {
+          const trans = document.createElement('div');
+          trans.className = 'sb-tw-trans xxsb-tw-trans';
+          trans.textContent = item.translation;
+          card.append(trans);
+        }
+        if (item.linkCard && item.linkCard.url) {
+          const lc = document.createElement('a');
+          lc.className = 'xxsb-tw-linkcard';
+          lc.href = item.linkCard.url;
+          lc.target = '_blank';
+          lc.rel = 'noopener noreferrer';
+          lc.addEventListener('click', e => e.stopPropagation());
+          if (item.linkCard.image) {
+            const lImg = document.createElement('img');
+            lImg.className = 'xxsb-tw-linkcard-img';
+            lImg.src = item.linkCard.image;
+            lImg.alt = '';
+            lImg.loading = 'lazy';
+            lImg.referrerPolicy = 'no-referrer';
+            lImg.onerror = () => lImg.remove();
+            lc.append(lImg);
+          }
+          const lcMeta = document.createElement('div');
+          lcMeta.className = 'xxsb-tw-linkcard-meta';
+          if (item.linkCard.domain) {
+            const ld = document.createElement('div');
+            ld.className = 'xxsb-tw-linkcard-domain';
+            ld.textContent = item.linkCard.domain;
+            lcMeta.append(ld);
+          }
+          if (item.linkCard.title) {
+            const lt = document.createElement('div');
+            lt.className = 'xxsb-tw-linkcard-title';
+            lt.textContent = item.linkCard.title;
+            lcMeta.append(lt);
+          }
+          if (item.linkCard.description) {
+            const ldesc = document.createElement('div');
+            ldesc.className = 'xxsb-tw-linkcard-desc';
+            ldesc.textContent = item.linkCard.description;
+            lcMeta.append(ldesc);
+          }
+          lc.append(lcMeta);
+          card.append(lc);
+        }
+        if (item.quote && (item.quote.text || item.quote.images?.length)) {
+          const q = document.createElement('blockquote');
+          q.className = 'sb-tw-quote xxsb-tw-quote';
+          if (item.quote.author || item.quote.handle || item.quote.avatar) {
+            const qHead = document.createElement('div');
+            qHead.className = 'xxsb-tw-quote-head';
+            if (item.quote.avatar) {
+              qHead.append(makeAvatarBox('xxsb-tw-quote-av', item.quote.avatar, item.quote.author || item.quote.handle));
+            }
+            if (item.quote.author) {
+              const qa = document.createElement('span');
+              qa.className = 'sb-tw-quote-author';
+              qa.textContent = item.quote.author;
+              qHead.append(qa);
+            }
+            if (item.quote.handle) {
+              const qh = document.createElement('span');
+              qh.className = 'xxsb-tw-quote-handle';
+              qh.textContent = item.quote.handle;
+              qHead.append(qh);
+            }
+            q.append(qHead);
+          }
+          if (item.quote.text) {
+            const qt = document.createElement('p');
+            qt.className = 'sb-tw-quote-text';
+            appendHighlightedTweetText(qt, item.quote.text, item.tokens, newTab);
+            q.append(qt);
+          }
+          if (item.quote.translation && item.quote.translation !== item.quote.text) {
+            const qtr = document.createElement('p');
+            qtr.className = 'sb-tw-quote-trans';
+            qtr.textContent = item.quote.translation;
+            q.append(qtr);
+          }
+          if (Array.isArray(item.quote.images) && item.quote.images.length) {
+            const qImg = document.createElement('img');
+            qImg.className = 'xxsb-tw-quote-media';
+            qImg.src = item.quote.images[0];
+            qImg.alt = '';
+            qImg.loading = 'lazy';
+            qImg.referrerPolicy = 'no-referrer';
+            qImg.onerror = () => qImg.remove();
+            q.append(qImg);
+          }
+          card.append(q);
+        }
+        const imgList = Array.isArray(item.images) && item.images.length
+          ? item.images
+          : (item.mediaUrl && !item.video?.poster ? [item.mediaUrl] : []);
+        if (imgList.length > 0 || item.video) {
+          const mediaWrap = document.createElement('div');
+          mediaWrap.className = 'xxsb-tw-media' + (imgList.length > 1 ? ' xxsb-tw-gallery' : '');
+          for (const srcUrl of imgList) {
+            const img = document.createElement('img');
+            img.className = 'sb-tw-media';
+            img.src = srcUrl;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.referrerPolicy = 'no-referrer';
+            img.onerror = () => img.remove();
+            mediaWrap.append(img);
+          }
+          if (item.video && (item.video.poster || item.video.url)) {
+            const vWrap = document.createElement('div');
+            vWrap.className = 'xxsb-tw-video-wrap';
+            if (item.video.poster && !imgList.includes(item.video.poster)) {
+              const vImg = document.createElement('img');
+              vImg.className = 'sb-tw-media';
+              vImg.src = item.video.poster;
+              vImg.alt = '';
+              vImg.loading = 'lazy';
+              vImg.referrerPolicy = 'no-referrer';
+              vImg.onerror = () => vImg.remove();
+              vWrap.append(vImg);
+            }
+            const playBadge = document.createElement('span');
+            playBadge.className = 'xxsb-tw-play';
+            playBadge.textContent = item.video.isGif ? 'GIF' : '▶';
+            vWrap.append(playBadge);
+            mediaWrap.append(vWrap);
+          }
+          card.append(mediaWrap);
+        }
+      };
+
+      let nativeHasTokenLinks = false;
+      if (item.nativeCardHtml) {
+        const nativeWrap = document.createElement('div');
+        nativeWrap.className = 'xxsb-tw-native-body';
+        mountSanitizedNativeHtml(nativeWrap, item.nativeCardHtml, newTab);
+        if (nativeWrap.childNodes?.length) {
+          card.append(nativeWrap);
+          nativeHasTokenLinks = Boolean(nativeWrap.querySelector?.('a[href*="/token/"]'));
+          card._twNativeSig = item.nativeCardHtml;
+        } else {
+          card._twNativeSig = '';
+          renderStructuredTwitterParts();
+        }
+      } else {
+        card._twNativeSig = '';
+        renderStructuredTwitterParts();
       }
-      if (item.mediaUrl) {
-        const img = document.createElement('img');
-        img.className = 'sb-tw-media';
-        img.src = item.mediaUrl;
-        img.alt = '';
-        img.loading = 'lazy';
-        img.referrerPolicy = 'no-referrer';
-        img.onerror = () => img.remove();
-        card.append(img);
-      }
-      if (item.tokens?.length) {
+
+      if (item.tokens?.length && !nativeHasTokenLinks) {
         const tokRow = document.createElement('div');
         tokRow.className = 'sb-tw-tokens';
         for (const tok of item.tokens) {
@@ -7737,7 +8766,8 @@
             btn.append(ti);
           }
           const ts = document.createElement('span');
-          ts.textContent = (tok.symbol || 'Token') + ' ↗';
+          const tokExtra = [tok.mc, tok.pct24h].filter(Boolean).join(' ');
+          ts.textContent = (tok.symbol || 'Token') + (tokExtra ? (' ' + tokExtra) : '') + ' ↗';
           btn.append(ts);
           btn.addEventListener('click', e => triggerSpaNav(tok.href, e));
           tokRow.append(btn);
@@ -7745,6 +8775,7 @@
         card.append(tokRow);
       }
       card._twTokSig = JSON.stringify(item.tokens || []);
+      card._twRichSig = JSON.stringify([item.replyTo || null, item.linkCard || null, item.images || null, item.video || null, item.quote || null]);
       return card;
     }
 
@@ -7757,12 +8788,12 @@
     if (feedName === 'fav') row.dataset.favDraggable = 'true';
     const hp = normPath(item.href);
     if (hp) row.dataset.xxsbHref = hp;
-    if (hp && hp === curPath) row.setAttribute('data-xxsb-current', 'true');
+    if (hp && isCurrentTokenHref(hp, curPath)) row.setAttribute('data-xxsb-current', 'true');
     if (item.href) {
       row.href = item.href;
       if (newTab) { row.target = '_blank'; row.rel = 'noopener noreferrer'; }
       row.addEventListener('click', e => {
-        if (e?.target?.closest?.('[data-fav-actions], [data-fav-act]')) {
+        if (e?.target?.closest?.('[data-fav-actions], [data-fav-act], [data-fav-note-editor], [data-fav-note-line]')) {
           e?.preventDefault?.();
           e?.stopImmediatePropagation?.();
           e?.stopPropagation?.();
@@ -7813,12 +8844,13 @@
       row.append(buildMonitorWalletsDom(item.wallets, zh, wChain));
     }
     syncFavRowActions(row, item, feedName, zh, isAtTop);
+    syncFavRowNote(row, item, feedName, zh);
     return row;
   }
 
   function syncCurrentMarkers(listEl, curPath) {
     for (const el of listEl.querySelectorAll('[data-xxsb-href]')) {
-      const match = el.dataset.xxsbHref && el.dataset.xxsbHref === curPath;
+      const match = el.dataset.xxsbHref && isCurrentTokenHref(el.dataset.xxsbHref, curPath);
       if (match) el.setAttribute('data-xxsb-current', 'true');
       else el.removeAttribute('data-xxsb-current');
     }
@@ -7829,7 +8861,7 @@
     const hp = normPath(item.href);
     if (hp) node.dataset.xxsbHref = hp;
     else delete node.dataset.xxsbHref;
-    if (hp && hp === curPath) node.setAttribute('data-xxsb-current', 'true');
+    if (hp && isCurrentTokenHref(hp, curPath)) node.setAttribute('data-xxsb-current', 'true');
     else node.removeAttribute('data-xxsb-current');
 
     if (item.kind === 'twitter') {
@@ -7855,6 +8887,21 @@
         }
         const nameEl = head.querySelector('.sb-tw-name');
         if (nameEl && item.author && nameEl.textContent !== item.author) nameEl.textContent = item.author;
+        const whoBox = head.querySelector('.sb-tw-who');
+        if (whoBox) {
+          let vBadge = whoBox.querySelector('.xxsb-tw-verified');
+          if (item.verified) {
+            if (!vBadge) {
+              vBadge = document.createElement('span');
+              vBadge.className = 'xxsb-tw-verified';
+              vBadge.title = zh ? '已认证账号' : 'Verified';
+              vBadge.textContent = '✓';
+              whoBox.insertBefore(vBadge, whoBox.querySelector('.sb-tw-handle') || null);
+            }
+          } else if (vBadge) {
+            vBadge.remove();
+          }
+        }
         const handleEl = head.querySelector('.sb-tw-handle');
         if (handleEl && item.handle !== undefined && handleEl.textContent !== item.handle) handleEl.textContent = item.handle;
         const extLink = head.querySelector('.sb-tw-ext');
@@ -7900,98 +8947,202 @@
           extLink.remove();
         }
       }
-      let bodyEl = node.querySelector('.sb-tw-body');
-      if (item.body) {
-        if (!bodyEl) {
-          bodyEl = document.createElement('p');
-          bodyEl.className = 'sb-tw-body';
-          if (head) node.insertBefore(bodyEl, head.nextSibling);
-          else node.prepend(bodyEl);
-        }
-        if (bodyEl.textContent !== item.body) bodyEl.textContent = item.body;
-      } else if (bodyEl) {
-        bodyEl.remove();
-        bodyEl = null;
-      }
-      let transEl = node.querySelector('.sb-tw-trans');
-      if (item.translation) {
-        if (!transEl) {
-          transEl = document.createElement('div');
-          transEl.className = 'sb-tw-trans';
-          const anchor = bodyEl || head;
-          if (anchor) node.insertBefore(transEl, anchor.nextSibling);
-          else node.append(transEl);
-        }
-        if (transEl.textContent !== item.translation) transEl.textContent = item.translation;
-      } else if (transEl) {
-        transEl.remove();
-        transEl = null;
-      }
-      let quoteEl = node.querySelector('.sb-tw-quote');
-      if (item.quote?.text) {
-        if (!quoteEl) {
-          quoteEl = document.createElement('blockquote');
-          quoteEl.className = 'sb-tw-quote';
-          const anchor = transEl || bodyEl || head;
-          if (anchor) node.insertBefore(quoteEl, anchor.nextSibling);
-          else node.append(quoteEl);
-        }
-        let qa = quoteEl.querySelector('.sb-tw-quote-author');
-        if (item.quote.author) {
-          if (!qa) {
-            qa = document.createElement('div');
-            qa.className = 'sb-tw-quote-author';
-            quoteEl.prepend(qa);
+      const nextNativeHtml = String(item.nativeCardHtml || '');
+      const prevNativeHtml = String(node._twNativeSig || '');
+      const newTab = Boolean(currentOpts.sidebarNewTab);
+      let nativeWrap = node.querySelector('.xxsb-tw-native-body');
+      let nativeHasTokenLinks = false;
+
+      if (nextNativeHtml) {
+        if (prevNativeHtml !== nextNativeHtml || !nativeWrap) {
+          for (const el of [...(node.children || [])]) {
+            if (el !== head) el.remove();
           }
-          if (qa.textContent !== item.quote.author) qa.textContent = item.quote.author;
-        } else if (qa) {
-          qa.remove();
+          nativeWrap = document.createElement('div');
+          nativeWrap.className = 'xxsb-tw-native-body';
+          mountSanitizedNativeHtml(nativeWrap, nextNativeHtml, newTab);
+          node.append(nativeWrap);
+          node._twNativeSig = nextNativeHtml;
+          node._twRichSig = '';
+          node._twTokSig = '';
         }
-        let qt = quoteEl.querySelector('.sb-tw-quote-text');
-        if (!qt) {
-          qt = document.createElement('p');
-          qt.className = 'sb-tw-quote-text';
-          quoteEl.append(qt);
+        nativeHasTokenLinks = Boolean(nativeWrap?.querySelector?.('a[href*="/token/"]'));
+      } else {
+        if (nativeWrap) {
+          nativeWrap.remove();
+          node._twNativeSig = '';
         }
-        if (qt.textContent !== item.quote.text) qt.textContent = item.quote.text;
-        let qtr = quoteEl.querySelector('.sb-tw-quote-trans');
-        if (item.quote.translation && item.quote.translation !== item.quote.text) {
-          if (!qtr) {
-            qtr = document.createElement('p');
-            qtr.className = 'sb-tw-quote-trans';
-            quoteEl.append(qtr);
+        const nextRichSig = JSON.stringify([item.replyTo || null, item.linkCard || null, item.images || null, item.video || null, item.quote || null]);
+        if ((node._twRichSig || '') !== nextRichSig) {
+          for (const el of [...(node.children || [])]) {
+            if (el !== head && !el.classList?.contains?.('sb-tw-tokens')) el.remove();
           }
-          if (qtr.textContent !== item.quote.translation) qtr.textContent = item.quote.translation;
-        } else if (qtr) {
-          qtr.remove();
+          const tokRowRef = node.querySelector('.sb-tw-tokens');
+          const insertBeforeTok = el => {
+            if (tokRowRef) node.insertBefore(el, tokRowRef);
+            else node.append(el);
+          };
+          if (item.replyTo && (item.replyTo.handle || item.replyTo.author || item.replyTo.text)) {
+            const rep = document.createElement('div');
+            rep.className = 'xxsb-tw-reply';
+            const whoRep = item.replyTo.handle || item.replyTo.author || '';
+            rep.textContent = (zh ? '回复 ' : 'Replying to ') + whoRep + (item.replyTo.text ? (' · ' + item.replyTo.text) : '');
+            insertBeforeTok(rep);
+          }
+          if (item.body) {
+            const bodyEl = document.createElement('p');
+            bodyEl.className = 'sb-tw-body';
+            appendHighlightedTweetText(bodyEl, item.body, item.tokens, newTab);
+            insertBeforeTok(bodyEl);
+          }
+          if (item.translation) {
+            const transEl = document.createElement('div');
+            transEl.className = 'sb-tw-trans xxsb-tw-trans';
+            transEl.textContent = item.translation;
+            insertBeforeTok(transEl);
+          }
+          if (item.linkCard && item.linkCard.url) {
+            const lc = document.createElement('a');
+            lc.className = 'xxsb-tw-linkcard';
+            lc.href = item.linkCard.url;
+            lc.target = '_blank';
+            lc.rel = 'noopener noreferrer';
+            lc.addEventListener('click', e => e.stopPropagation());
+            if (item.linkCard.image) {
+              const lImg = document.createElement('img');
+              lImg.className = 'xxsb-tw-linkcard-img';
+              lImg.src = item.linkCard.image;
+              lImg.alt = '';
+              lImg.loading = 'lazy';
+              lImg.referrerPolicy = 'no-referrer';
+              lImg.onerror = () => lImg.remove();
+              lc.append(lImg);
+            }
+            const lcMeta = document.createElement('div');
+            lcMeta.className = 'xxsb-tw-linkcard-meta';
+            if (item.linkCard.domain) {
+              const ld = document.createElement('div');
+              ld.className = 'xxsb-tw-linkcard-domain';
+              ld.textContent = item.linkCard.domain;
+              lcMeta.append(ld);
+            }
+            if (item.linkCard.title) {
+              const lt = document.createElement('div');
+              lt.className = 'xxsb-tw-linkcard-title';
+              lt.textContent = item.linkCard.title;
+              lcMeta.append(lt);
+            }
+            if (item.linkCard.description) {
+              const ldesc = document.createElement('div');
+              ldesc.className = 'xxsb-tw-linkcard-desc';
+              ldesc.textContent = item.linkCard.description;
+              lcMeta.append(ldesc);
+            }
+            lc.append(lcMeta);
+            insertBeforeTok(lc);
+          }
+          if (item.quote && (item.quote.text || item.quote.images?.length)) {
+            const quoteEl = document.createElement('blockquote');
+            quoteEl.className = 'sb-tw-quote xxsb-tw-quote';
+            if (item.quote.author || item.quote.handle || item.quote.avatar) {
+              const qHead = document.createElement('div');
+              qHead.className = 'xxsb-tw-quote-head';
+              if (item.quote.avatar) {
+                qHead.append(makeAvatarBox('xxsb-tw-quote-av', item.quote.avatar, item.quote.author || item.quote.handle));
+              }
+              if (item.quote.author) {
+                const qa = document.createElement('span');
+                qa.className = 'sb-tw-quote-author';
+                qa.textContent = item.quote.author;
+                qHead.append(qa);
+              }
+              if (item.quote.handle) {
+                const qh = document.createElement('span');
+                qh.className = 'xxsb-tw-quote-handle';
+                qh.textContent = item.quote.handle;
+                qHead.append(qh);
+              }
+              quoteEl.append(qHead);
+            }
+            if (item.quote.text) {
+              const qt = document.createElement('p');
+              qt.className = 'sb-tw-quote-text';
+              appendHighlightedTweetText(qt, item.quote.text, item.tokens, newTab);
+              quoteEl.append(qt);
+            }
+            if (item.quote.translation && item.quote.translation !== item.quote.text) {
+              const qtr = document.createElement('p');
+              qtr.className = 'sb-tw-quote-trans';
+              qtr.textContent = item.quote.translation;
+              quoteEl.append(qtr);
+            }
+            if (Array.isArray(item.quote.images) && item.quote.images.length) {
+              const qImg = document.createElement('img');
+              qImg.className = 'xxsb-tw-quote-media';
+              qImg.src = item.quote.images[0];
+              qImg.alt = '';
+              qImg.loading = 'lazy';
+              qImg.referrerPolicy = 'no-referrer';
+              qImg.onerror = () => qImg.remove();
+              quoteEl.append(qImg);
+            }
+            insertBeforeTok(quoteEl);
+          }
+          const imgList = Array.isArray(item.images) && item.images.length
+            ? item.images
+            : (item.mediaUrl && !item.video?.poster ? [item.mediaUrl] : []);
+          if (imgList.length > 0 || item.video) {
+            const mediaWrap = document.createElement('div');
+            mediaWrap.className = 'xxsb-tw-media' + (imgList.length > 1 ? ' xxsb-tw-gallery' : '');
+            for (const srcUrl of imgList) {
+              const img = document.createElement('img');
+              img.className = 'sb-tw-media';
+              img.src = srcUrl;
+              img.alt = '';
+              img.loading = 'lazy';
+              img.referrerPolicy = 'no-referrer';
+              img.onerror = () => img.remove();
+              mediaWrap.append(img);
+            }
+            if (item.video && (item.video.poster || item.video.url)) {
+              const vWrap = document.createElement('div');
+              vWrap.className = 'xxsb-tw-video-wrap';
+              if (item.video.poster && !imgList.includes(item.video.poster)) {
+                const vImg = document.createElement('img');
+                vImg.className = 'sb-tw-media';
+                vImg.src = item.video.poster;
+                vImg.alt = '';
+                vImg.loading = 'lazy';
+                vImg.referrerPolicy = 'no-referrer';
+                vImg.onerror = () => vImg.remove();
+                vWrap.append(vImg);
+              }
+              const playBadge = document.createElement('span');
+              playBadge.className = 'xxsb-tw-play';
+              playBadge.textContent = item.video.isGif ? 'GIF' : '▶';
+              vWrap.append(playBadge);
+              mediaWrap.append(vWrap);
+            }
+            insertBeforeTok(mediaWrap);
+          }
+          node._twRichSig = nextRichSig;
+        } else {
+          const bodyEl = node.querySelector('.sb-tw-body');
+          if (bodyEl && item.body && bodyEl.textContent !== item.body) {
+            appendHighlightedTweetText(bodyEl, item.body, item.tokens, newTab);
+          }
+          const transEl = node.querySelector('.sb-tw-trans');
+          if (transEl && item.translation && transEl.textContent !== item.translation) {
+            transEl.textContent = item.translation;
+          }
         }
-      } else if (quoteEl) {
-        quoteEl.remove();
-        quoteEl = null;
       }
-      let mediaEl = node.querySelector('.sb-tw-media');
-      if (item.mediaUrl) {
-        if (!mediaEl) {
-          mediaEl = document.createElement('img');
-          mediaEl.className = 'sb-tw-media';
-          mediaEl.alt = '';
-          mediaEl.loading = 'lazy';
-          mediaEl.referrerPolicy = 'no-referrer';
-          mediaEl.onerror = () => mediaEl.remove();
-          const anchor = quoteEl || transEl || bodyEl || head;
-          if (anchor) node.insertBefore(mediaEl, anchor.nextSibling);
-          else node.append(mediaEl);
-        }
-        if (mediaEl.getAttribute('src') !== item.mediaUrl) mediaEl.src = item.mediaUrl;
-      } else if (mediaEl) {
-        mediaEl.remove();
-        mediaEl = null;
-      }
+
       const nextTokSig = JSON.stringify(item.tokens || []);
       if ((node._twTokSig || '') !== nextTokSig) {
         node._twTokSig = nextTokSig;
         let tokRow = node.querySelector('.sb-tw-tokens');
-        if (item.tokens?.length) {
+        if (item.tokens?.length && !nativeHasTokenLinks) {
           if (!tokRow) {
             tokRow = document.createElement('div');
             tokRow.className = 'sb-tw-tokens';
@@ -7999,7 +9150,6 @@
           } else {
             tokRow.replaceChildren();
           }
-          const newTab = Boolean(currentOpts.sidebarNewTab);
           for (const tok of item.tokens) {
             const btn = document.createElement('a');
             btn.className = 'sb-tw-ca';
@@ -8014,7 +9164,8 @@
               btn.append(ti);
             }
             const ts = document.createElement('span');
-            ts.textContent = (tok.symbol || 'Token') + ' ↗';
+            const tokExtra = [tok.mc, tok.pct24h].filter(Boolean).join(' ');
+            ts.textContent = (tok.symbol || 'Token') + (tokExtra ? (' ' + tokExtra) : '') + ' ↗';
             btn.append(ts);
             btn.addEventListener('click', e => triggerSpaNav(tok.href, e));
             tokRow.append(btn);
@@ -8144,6 +9295,7 @@
       const nextWallets = Array.isArray(item.wallets) && item.wallets.length ? item.wallets : null;
       syncMonitorWalletsDom(node, nextWallets, zh, resolveItemUnitChain(item));
       syncFavRowActions(node, item, feedName, zh, isAtTop);
+      syncFavRowNote(node, item, feedName, zh);
     }
   }
 
@@ -8284,7 +9436,8 @@
     const track24hSig = (fk === 'track' && track24hOn && items.length)
       ? items.map(it => resolveTrackItem24h(it)?.text || '')
       : null;
-    const sig = JSON.stringify([scope, activePeriod, tokSort?.dir || 'none', items, newTab, currentLang, emptyOverride, track24hOn, track24hSig]);
+    const favNotesSig = isFavFeed ? items.map(it => getFavNoteForItem(it, colChain)) : null;
+    const sig = JSON.stringify([scope, activePeriod, tokSort?.dir || 'none', items, newTab, currentLang, emptyOverride, track24hOn, track24hSig, favNotesSig]);
 
     if (sig === view.lastSig && view.streamScope === scope) {
       syncCurrentMarkers(view.list, curPath);
@@ -8293,7 +9446,10 @@
         const tokRows = [...(view.list.children || [])].filter(ch => ch.dataset?.xxsbKind === 'token');
         for (let i = 0; i < tokRows.length; i++) {
           const r = tokRows[i];
-          if (r._xxItem) syncFavRowActions(r, r._xxItem, col.active, zh, i === 0 && isManualOrder);
+          if (r._xxItem) {
+            syncFavRowActions(r, r._xxItem, col.active, zh, i === 0 && isManualOrder);
+            syncFavRowNote(r, r._xxItem, col.active, zh, colChain);
+          }
         }
       }
       syncMoreFooter(view, col);
@@ -8366,7 +9522,7 @@
     const canReconcile = view.streamScope === scope
       && view.renderPrefs === renderPrefs
       && existingNodes.length > 0
-      && existingNodes[0].dataset.xxsbKind === items[0].kind;
+      && existingNodes[0].dataset.xxsbKind === (items[0].kind || 'token');
 
     if (!canReconcile) {
       view.streamScope = scope;
@@ -8376,7 +9532,11 @@
       const frag = document.createDocumentFragment();
       for (let i = 0; i < items.length; i++) {
         const isAtTop = isFavFeed && i === 0 && isManualOrder;
-        frag.append(buildItemNode(items[i], zh, newTab, curPath, col.active, activePeriod, itemKeys[i], Date.now(), isAtTop));
+        const row = buildItemNode(items[i], zh, newTab, curPath, col.active, activePeriod, itemKeys[i], Date.now(), isAtTop);
+        if (isFavFeed && (!items[i]?.kind || items[i].kind === 'token')) {
+          syncFavRowNote(row, items[i], col.active, zh, colChain);
+        }
+        frag.append(row);
       }
       view.list.replaceChildren(frag);
       syncMoreFooter(view, col);
@@ -8463,6 +9623,9 @@
           scheduleEnterCleanup(node);
           newlyAddedCount++;
         }
+      }
+      if (isFavFeed && (!item?.kind || item.kind === 'token')) {
+        syncFavRowNote(node, item, col.active, zh, colChain);
       }
       desiredNodes.push(node);
     }
@@ -8641,6 +9804,7 @@
     filter: ['M2.5 3.5h11l-4.2 5v4l-2.6 1.2V8.5z'],
     chevronDown: ['M3 4.5 6 7.5 9 4.5'],
     pinTop: ['M2.5 2.2h7', 'M6 4.2v5.8', 'M3.5 6.7 6 4.2l2.5 2.5'],
+    note: ['M8.6 1.8l1.6 1.6-6.2 6.2-2.1.5.5-2.1 6.2-6.2z', 'M7.4 3l1.6 1.6'],
     star: ['M6 1.5l1.38 2.8 3.09.45-2.24 2.18.53 3.08L6 8.56 3.24 10.01l.53-3.08L1.53 4.75l3.09-.45L6 1.5z']
   };
 
@@ -8759,11 +9923,12 @@
 
     listEl.addEventListener('pointerdown', e => {
       if (e.button !== undefined && e.button !== 0) return;
-      if (e?.target?.closest?.('[data-fav-actions], [data-fav-act], button, input, select, textarea, [data-xxsb-part="more-footer"]')) return;
+      if (e?.target?.closest?.('[data-fav-actions], [data-fav-act], [data-fav-note-editor], [data-fav-note-line], button, input, select, textarea, [data-xxsb-part="more-footer"]')) return;
       const curCol = getCols().find(c => c.id === colId);
       if (!curCol || curCol.collapsed || curCol.active !== 'fav') return;
       const row = e?.target?.closest?.('a[data-xxsb-kind="token"][data-fav-draggable="true"]');
       if (!row || row.parentElement !== listEl) return;
+      if (row.dataset?.favNoteEditing === 'true') return;
       const initialRows = [...(listEl.children || [])].filter(el => el.dataset?.xxsbKind === 'token');
       if (initialRows.length < 2) return;
 
@@ -9553,8 +10718,13 @@
             paintColumnView(view, updated, getCols().length);
             if (updated.active === 'monitor') {
               const monChain = resolveColChain(updated);
-              tapFreshAt.delete(cacheId(monChain, 'monitor'));
+              const monKey = cacheId(monChain, 'monitor');
+              tapFreshAt.delete(monKey);
+              gmgnApiLastFetchAt.delete(monKey);
               syncMonitorNativePeriod(updated.tokSort?.period || '24h', monChain);
+              if (isGmgnApiManaged('monitor', monChain) && !hasFrameForFeed('monitor', monChain)) {
+                triggerFeedLoad('monitor', false, monChain);
+              }
             }
           }
         });
@@ -10270,18 +11440,35 @@
       }
       if (patchByKey.size > 0) {
         const activePeriod = tokSort ? tokSort.period : '24h';
-        for (const node of [...(view.list.children || [])]) {
+        const isFavPatch = curCol.active === 'fav';
+        const isManualPatch = !tokSort || tokSort.dir === 'none';
+        const isTrackPatch = curFk === 'track';
+        const nodes = [...(view.list.children || [])];
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
           if (!node?.dataset?.xxsbItemId) continue;
           const href = node._xxItem?.href || node.getAttribute?.('href') || node.href || '';
           const info = parseTokenHrefInfo(href, curChain);
           const updated = (info.key && patchByKey.get(info.key)) || (info.normAddr && patchByKey.get('*:' + info.normAddr));
-          if (updated) {
-            updateExistingCard(node, updated, zh, curPath, curCol.active, activePeriod, nowMs);
+          if (!updated) continue;
+          if (isTrackPatch && node.dataset.xxsbKind === 'track' && node._xxItem) {
+            const nextTr = Number.isFinite(updated.pct24hNum)
+              ? { ...node._xxItem, pct24hNum: updated.pct24hNum, pct24h: updated.pct24h }
+              : node._xxItem;
+            node._xxItem = nextTr;
+            syncTrack24hBadge(node.querySelector('.sb-tr-trade'), nextTr);
+          } else {
+            updateExistingCard(node, updated, zh, curPath, curCol.active, activePeriod, nowMs, isFavPatch && i === 0 && isManualPatch);
           }
         }
       }
       const list = filterCacheScopeItems(patch.items, curChain, curFk);
-      view.lastSig = JSON.stringify([scope, tokSort ? tokSort.period : '24h', tokSort?.dir || 'none', list, newTab, currentLang, '']);
+      const track24hOn = currentOpts?.trackToken24h !== false;
+      const track24hSig = (curFk === 'track' && track24hOn && list.length)
+        ? list.map(it => resolveTrackItem24h(it)?.text || '')
+        : null;
+      const favNotesSig = curCol.active === 'fav' ? list.map(it => getFavNoteForItem(it, curChain)) : null;
+      view.lastSig = JSON.stringify([scope, tokSort ? tokSort.period : '24h', tokSort?.dir || 'none', list, newTab, currentLang, '', track24hOn, track24hSig, favNotesSig]);
     }
   }
 
@@ -10448,7 +11635,7 @@
       const feed = FEEDS[base];
       if (!feed || feed.localOnly) continue;
       const colChain = resolveColChain(c);
-      if (isGmgnApiManaged(fk, colChain)) continue;
+      if (isGmgnApiManaged(fk, colChain) && !hasFrameForFeed(fk, resolveFrameChain(fk, colChain))) continue;
       const tKey = cacheId(colChain, fk);
       const stMore = feedMoreState.get(tKey);
       if (fk === 'track' && !stMore?.loading && canUseMainDocTrack(colChain)) {
@@ -10480,7 +11667,7 @@
       }
       const wFk = frame.dataset?.xxsbFrame || '';
       const wChain = wFk.startsWith('twitter') ? '' : (frame.dataset?.xxsbChain || activeChain);
-      if (wFk && isGmgnApiManaged(wFk, wChain)) {
+      if (wFk && isGmgnApiManaged(wFk, wChain) && (gmgnApiLastFetchAt.get(cacheId(wChain, wFk)) || 0) > 0) {
         detachFeederObserver(normUrl);
         frame.remove();
         frames.delete(normUrl);
@@ -10566,7 +11753,7 @@
   }
 
   function syncFromGmgnMainDoc() {
-    if (typeof document === 'undefined' || document.hidden || !dock || !dock.isConnected) return;
+    if (typeof document === 'undefined' || document.hidden || isSiteDisabled() || !dock || !dock.isConnected) return;
     requestMainMetricsSync(false);
     const cols = getCols();
     const zh = isZh();
@@ -10620,16 +11807,16 @@
   }
 
   function ensureMainDocObserver() {
-    if (mainDocObserver || typeof MutationObserver !== 'function' || typeof document === 'undefined') return;
+    if (isSiteDisabled() || mainDocObserver || typeof MutationObserver !== 'function' || typeof document === 'undefined') return;
     const root = document.body || document.querySelector?.('main');
     if (!root) return;
     mainDocObserver = new MutationObserver(records => {
-      if (document.hidden || !dock || !dock.isConnected) return;
+      if (document.hidden || isSiteDisabled() || !dock || !dock.isConnected) return;
       if (Array.isArray(records) && records.length > 0 && records.every(isOwnGmgnMutRecord)) return;
       if (mainDocSyncTimer) return;
       mainDocSyncTimer = setTimeout(() => {
         mainDocSyncTimer = 0;
-        syncFromGmgnMainDoc();
+        if (!isSiteDisabled()) syncFromGmgnMainDoc();
       }, 32);
       if (typeof mainDocSyncTimer?.unref === 'function') mainDocSyncTimer.unref();
     });
@@ -10638,11 +11825,13 @@
     } catch {}
   }
 
-  function unmount() {
+  function unmount(fullDisable = false) {
     closeAllChainMenus();
     closeAllTrDrawers();
     clearPrewarmTimers();
     cancelGmgnNativePoll();
+    if (metricsEmitTimer) { clearTimeout(metricsEmitTimer); metricsEmitTimer = 0; }
+    pendingMetricsEmitKeys.clear();
     if (mainDocSyncTimer) { clearTimeout(mainDocSyncTimer); mainDocSyncTimer = 0; }
     if (mainDocObserver) { try { mainDocObserver.disconnect(); } catch {} mainDocObserver = null; }
     prewarmApiLastAt = 0;
@@ -10652,13 +11841,19 @@
     gmgnApiInFlight.clear();
     gmgnApiLastFetchAt.clear();
     gmgnApiFallbackScopes.clear();
+    gmgnApiFailCount.clear();
     destroyFrames();
     stopAgeTimer();
     if (cacheDirty) flushMemCacheNow();
+    else flushLocalMetricsNow();
     dock?.remove();
     dock = null;
     colViews.clear();
     activeChain = '';
+    if (fullDisable) {
+      currentOpts = { ...currentOpts, enabled: false };
+      try { document?.documentElement?.removeAttribute?.('data-xxyy-sidebar'); } catch {}
+    }
   }
 
   function ensureFrameForFeed(feedKey, force = false, targetChain = activeChain) {
@@ -10773,8 +11968,10 @@
     }
 
     markGmgnApiFallback(tKey);
+    const failCount = (gmgnApiFailCount.get(tKey) || 0) + 1;
+    gmgnApiFailCount.set(tKey, failCount);
     if (isPrewarm) return;
-    if (!dock || !dock.isConnected) {
+    if (!dock || !dock.isConnected || isSiteDisabled()) {
       loadingFeeds.delete(tKey);
       return;
     }
@@ -10783,10 +11980,21 @@
       loadingFeeds.delete(tKey);
       return;
     }
-    const frameChain = resolveFrameChain(feedKey, normTarget);
-    ensureFrameForFeed(feedKey, Boolean(opts?.force), frameChain);
-    startBurstPolling(2500);
-    pollAll();
+    const canLazyFallbackFrame = (Boolean(opts?.force) || failCount >= 2)
+      && frames.size < 1
+      && (typeof document === 'undefined' || !document.readyState || document.readyState === 'complete')
+      && !canUseMainDocFeed(feedKey, normTarget);
+    if (canLazyFallbackFrame) {
+      const frameChain = resolveFrameChain(feedKey, normTarget);
+      ensureFrameForFeed(feedKey, Boolean(opts?.force), frameChain);
+      startBurstPolling(2500);
+      pollAll();
+      return;
+    }
+    loadingFeeds.delete(tKey);
+    const cachedWait = getCache(normTarget, feedKey);
+    if (cachedWait?.length) syncViewsForFeed(normTarget, feedKey, cachedWait, '', [], immediate);
+    else syncViewsForFeed(normTarget, feedKey, [], feedEmptyMsg.get(tKey) || '', [], immediate);
   }
 
   function triggerFeedLoad(feedKey, force = false, targetChain = activeChain) {
@@ -10902,14 +12110,11 @@
       return;
     }
 
+    loadingFeeds.delete(tKey);
     if (!force && !hasCached) {
-      syncViewsForFeed(normTarget, feedKey, [], '', [], true);
+      syncViewsForFeed(normTarget, feedKey, [], feedEmptyMsg.get(tKey) || '', [], true);
     }
-
-    const frameChain = resolveFrameChain(feedKey, normTarget);
-    ensureFrameForFeed(feedKey, force, frameChain);
-    startBurstPolling(2500);
-    pollAll();
+    if (!clock) setTimer(1600);
   }
 
   function syncViewsForFeed(targetChain, feedKey, items, emptyOverride = '', newKeys = [], immediate = false) {
@@ -11161,8 +12366,8 @@
   }
 
   function pollAll() {
-    if (document.hidden || !dock || !dock.isConnected) {
-      if (document.hidden) {
+    if (document.hidden || isSiteDisabled() || !dock || !dock.isConnected) {
+      if (document.hidden || isSiteDisabled()) {
         stopTimer();
         stopAgeTimer();
       }
@@ -11277,8 +12482,8 @@
         }
       }
 
-      if (isGmgnApiManaged(feedKey, targetChain)) {
-        if (feedKey === 'twitter_all' && isTapFresh(tKey)) {
+      if (isGmgnApiManaged(feedKey, targetChain) && !hasFrameForFeed(feedKey, resolveFrameChain(feedKey, targetChain))) {
+        if (isTapFresh(tKey)) {
           feedTries.set(tKey, 0);
           loadingFeeds.delete(tKey);
           continue;
@@ -11299,7 +12504,18 @@
 
       const frameChain = resolveFrameChain(feedKey, targetChain);
       const normUrl = feedNormUrl(feedKey, frameChain);
-      const frame = (normUrl && frames.get(normUrl)) || ensureFrameForFeed(feedKey, false, frameChain);
+      const frame = normUrl ? (frames.get(normUrl) || null) : null;
+      if (!frame) {
+        loadingFeeds.delete(tKey);
+        const cachedWait = getCache(targetChain, feedKey);
+        if (cachedWait?.length) {
+          syncViewsForFeed(targetChain, feedKey, cachedWait);
+        } else {
+          const waitMsg = feedEmptyMsg.get(tKey) || '';
+          if (waitMsg) syncViewsForFeed(targetChain, feedKey, [], waitMsg);
+        }
+        continue;
+      }
       let doc = null;
       try { doc = frame && frame.contentDocument; } catch { doc = null; }
 
@@ -11813,14 +13029,20 @@
   globalThis.xxSidebarSync = function (on, lang = 'zh', opts = {}) {
     currentLang = lang;
     const prevFavOrder = (on && Array.isArray(currentOpts?.favOrder)) ? currentOpts.favOrder : null;
+    const prevFavNotes = (on && currentOpts?.favNotes && typeof currentOpts.favNotes === 'object') ? currentOpts.favNotes : null;
     currentOpts = opts || {};
     if (prevFavOrder && !('favOrder' in currentOpts)) {
       currentOpts = { ...currentOpts, favOrder: prevFavOrder };
     }
-    const chain = on ? matchTokenPath(location.pathname) : null;
+    if (prevFavNotes && !('favNotes' in currentOpts)) {
+      currentOpts = { ...currentOpts, favNotes: prevFavNotes };
+    }
+    const disabled = opts?.enabled === false
+      || (typeof document !== 'undefined' && document.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true');
+    const chain = (on && !disabled) ? matchTokenPath(location.pathname) : null;
 
-    if (!on || !chain) {
-      unmount();
+    if (!on || disabled || !chain) {
+      unmount(disabled);
       return;
     }
 
@@ -11877,7 +13099,6 @@
       const { feedKey: fk, base, targetChain } = t;
       const isLocal = Boolean(FEEDS[base]?.localOnly);
       const isApi = isGmgnApiManaged(fk, targetChain);
-      const frameChain = resolveFrameChain(fk, targetChain);
       if (isLocal) {
         toTrigger.push(t);
       } else if (isApi) {
@@ -11889,13 +13110,7 @@
         }
       } else if (fk === 'track') {
         toTrigger.push(t);
-        if (!hasFrameForFeed(fk, frameChain) && (canUseMainDocTrack(targetChain) ? !readTrack(document, targetChain).length : true)) {
-          needsFast = true;
-        }
-      } else if (!hasFrameForFeed(fk, frameChain)) {
-        toTrigger.push(t);
-        needsFast = true;
-      } else if (chainChanged && (!targetChain || targetChain === activeChain)) {
+      } else if (!hasFrameForFeed(fk, resolveFrameChain(fk, targetChain)) || (chainChanged && (!targetChain || targetChain === activeChain))) {
         toTrigger.push(t);
       }
     }
@@ -11905,94 +13120,16 @@
     scheduleGmgnTabPrewarm(cols);
   };
 
-  function runDeferredGmgnIframePrewarm(targetChain) {
-    if (typeof fetch !== 'function' || typeof setTimeout !== 'function') return;
-    if (!dock || !dock.isConnected || activeChain !== targetChain || (typeof document !== 'undefined' && document.hidden)) return;
-    if (loadingFeeds.size > 0) {
-      if (!prewarmDeferTimer && prewarmDeferCount < 20) {
-        prewarmDeferCount++;
-        prewarmDeferTimer = setTimeout(() => {
-          prewarmDeferTimer = 0;
-          runDeferredGmgnIframePrewarm(targetChain);
-        }, 900);
-        if (typeof prewarmDeferTimer?.unref === 'function') prewarmDeferTimer.unref();
-      }
-      return;
-    }
-    prewarmDeferCount = 0;
-    const now = Date.now();
-    if (prewarmIframeLastChain === targetChain && now - prewarmIframeLastAt < 45000) return;
-    if (frames.size >= 3) return;
-    const latestCols = getCols();
-    const tabSet = new Set();
-    for (const c of latestCols) {
-      for (const tab of (Array.isArray(c?.tabs) ? c.tabs : [])) tabSet.add(tab);
-    }
-    const activeKeys = new Set(collectActiveTargets(latestCols).map(t => t.key));
-    const iframeCandidates = ['track', 'fav', 'monitor'].filter(fk => {
-      if (tabSet.size > 0 && !tabSet.has(feedBaseKey(fk))) return false;
-      const tKey = cacheId(targetChain, fk);
-      if (activeKeys.has(tKey)) return false;
-      const fChain = resolveFrameChain(fk, targetChain);
-      if (hasFrameForFeed(fk, fChain)) return false;
-      if (fk === 'track' && canUseMainDocTrack(targetChain) && readTrack(document, targetChain).length > 0) return false;
-      const lastCacheTs = memCacheTs.get(tKey) || 0;
-      if (lastCacheTs > 0 && now - lastCacheTs < 90000) return false;
-      return true;
-    });
-    if (!iframeCandidates.length) return;
-    prewarmIframeLastAt = now;
-    prewarmIframeLastChain = targetChain;
-
-    let lastSpawnedFrame = null;
-    let waitBusyTicks = 0;
-    const spawnAt = idx => {
-      if (idx >= iframeCandidates.length) return;
-      const subId = setTimeout(() => {
-        prewarmSubTimers = prewarmSubTimers.filter(id => id !== subId);
-        if (!dock || !dock.isConnected || activeChain !== targetChain || (typeof document !== 'undefined' && document.hidden)) return;
-        if (loadingFeeds.size > 0) {
-          prewarmIframeLastAt = 0;
-          runDeferredGmgnIframePrewarm(targetChain);
-          return;
-        }
-        if (frames.size >= 3) return;
-        if (lastSpawnedFrame && lastSpawnedFrame.isConnected !== false) {
-          let prevReady = false;
-          try { prevReady = lastSpawnedFrame.contentDocument?.readyState === 'complete'; } catch { prevReady = true; }
-          if (!prevReady && waitBusyTicks < 3) {
-            waitBusyTicks++;
-            spawnAt(idx);
-            return;
-          }
-        }
-        waitBusyTicks = 0;
-        const fk = iframeCandidates[idx];
-        const effChain = resolveFrameChain(fk, targetChain);
-        if (!hasFrameForFeed(fk, effChain)) {
-          lastSpawnedFrame = ensureFrameForFeed(fk, false, effChain);
-        }
-        if (idx + 1 < iframeCandidates.length && frames.size < 3) {
-          spawnAt(idx + 1);
-        }
-      }, 1800);
-      if (typeof subId?.unref === 'function') subId.unref();
-      prewarmSubTimers.push(subId);
-    };
-    spawnAt(0);
-  }
-
   function scheduleGmgnTabPrewarm(cols = getCols()) {
     if (typeof fetch !== 'function' || typeof setTimeout !== 'function') return;
-    if (!dock || !dock.isConnected || !activeChain || (typeof document !== 'undefined' && document.hidden)) return;
+    if (isSiteDisabled() || !dock || !dock.isConnected || !activeChain || (typeof document !== 'undefined' && document.hidden)) return;
     const curChain = activeChain;
     const now = Date.now();
     const apiDue = !(prewarmApiLastChain === curChain && now - prewarmApiLastAt < 45000);
-    const iframeDue = !(prewarmIframeLastChain === curChain && now - prewarmIframeLastAt < 45000);
-    if ((!apiDue && !iframeDue) || prewarmTimer) return;
+    if (!apiDue || prewarmTimer) return;
     prewarmTimer = setTimeout(() => {
       prewarmTimer = 0;
-      if (!dock || !dock.isConnected || !activeChain || (typeof document !== 'undefined' && document.hidden)) return;
+      if (isSiteDisabled() || !dock || !dock.isConnected || !activeChain || (typeof document !== 'undefined' && document.hidden)) return;
       const targetChain = activeChain;
       const latestCols = Array.isArray(cols) && cols.length ? cols : getCols();
       const tabSet = new Set();
@@ -12018,13 +13155,12 @@
           }).catch(() => {});
         }
       }
-
-      runDeferredGmgnIframePrewarm(targetChain);
     }, 450);
     if (typeof prewarmTimer?.unref === 'function') prewarmTimer.unref();
   }
 
   window.addEventListener('xxyy:remarks-updated', () => {
+    if (isSiteDisabled()) return;
     let updatedTrack = false;
     let updatedMonitor = false;
     for (const [k, list] of memCache.entries()) {
@@ -12061,7 +13197,11 @@
   });
 
   if (typeof document?.addEventListener === 'function') {
+    document.addEventListener('xxyy:tap-enabled', ev => {
+      if (ev?.detail?.enabled === false) unmount(true);
+    });
     document.addEventListener('click', e => {
+      if (isSiteDisabled() || !dock) return;
       if (openChainMenuColId) {
         const openView = colViews.get(openChainMenuColId);
         if (!openView || (!openView.chainBtn?.contains?.(e.target) && !openView.chainMenu?.contains?.(e.target))) {
@@ -12076,13 +13216,14 @@
       }
     });
     document.addEventListener('keydown', e => {
+      if (isSiteDisabled() || !dock) return;
       if (e.key === 'Escape') {
         if (openChainMenuColId) closeAllChainMenus();
         if (openTrDrawerColId) closeAllTrDrawers();
       }
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
+      if (document.hidden || isSiteDisabled()) {
         stopTimer();
         stopAgeTimer();
         cancelPendingViewFlush();
@@ -12108,18 +13249,21 @@
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('message', e => {
       try {
+        if (isSiteDisabled()) return;
         const expectedOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
         if (!expectedOrigin || expectedOrigin === 'null' || !e || e.origin !== expectedOrigin) return;
         handleGmgnTapMessage(e.data, e.source, e.origin);
       } catch {}
     });
     window.addEventListener('xxsb:tok-metrics-updated', () => {
+      if (isSiteDisabled()) return;
       cachedSessionMetricsRaw = '';
       if (dock && dock.isConnected && !document?.hidden) {
         syncTrackCacheWith24hMetrics();
       }
     });
     window.addEventListener('storage', ev => {
+      if (isSiteDisabled()) return;
       const k = ev?.key ?? null;
       if (k === null || k === WARM_CACHE_KEY) {
         warmCacheMemoAt = 0;
@@ -12132,6 +13276,6 @@
         if (dock && dock.isConnected && !document?.hidden) syncTrackCacheWith24hMetrics();
       }
     });
-    window.addEventListener('pagehide', unmount);
+    window.addEventListener('pagehide', () => unmount(false));
   }
 })();

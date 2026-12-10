@@ -105,12 +105,11 @@
   }
 
   function fill(slot, src, isFeed, zh) {
+    // Batch all DOM reads before attribute/text/style writes.
     let state = cards.get(slot);
     if (!state || state.src !== src || !state.v.isConnected) { reset(slot); state = mount(slot, src); }
     const { v, refs: r } = state, key = slot.dataset.recyclerKey + '|' + (isFeed ? src.dataset.gdhFomoKey : src.dataset.gdhTrackTx || src.getAttribute('href'));
-    if (state.key !== key) { closeDetail(slot, v); state.key = key; }
-    set(slot, 'data-xxw-slot', isFeed ? 'feed' : 'native');
-    set(src, 'data-xxw-source', '');
+    const keyChanged = state.key !== key;
 
     const maker = isFeed ? src.querySelector('.gdh-fomofeed__name') : src.querySelector(tid('maker'));
     const addrLink = maker?.querySelector('a[href*="/address/"], a[href*="/wallet/"]')
@@ -133,11 +132,18 @@
     const cap = txt(m).match(/(?:\bMC|市值|Market cap)\s*[:：]?\s*([\$¥€]?[\d.,]+\s*[KMBT万亿]?)/i)?.[1] || '—';
     const role = txt(src.querySelector('.gdh-token-relation')), origin = isFeed ? txt(src.querySelector('.gdh-fomofeed__src')) : '';
     const favorite = src.querySelector('.gdh-star-button.is-starred'), perf = txt(src.querySelector(tid('pnl'))), rank = txt(src.querySelector('.gdh-fomofeed__rank'));
+    const nativeBuy = findQuickBuy(src);
+    const avImg = isFeed ? src.querySelector('.gdh-fomofeed__av img') : maker?.querySelector('img');
+    const tokImg = isFeed ? src.querySelector('img.gdh-fomofeed__logo,.gdh-fomofeed__logo img') : symBox?.querySelector('img');
 
     const who = v.querySelector('.btn-wallet');
     const nextDisabled = !(isFeed || addrLink);
-    if (who.disabled !== nextDisabled) who.disabled = nextDisabled;
     const nextStarColor = favorite?.style.color || '';
+
+    if (keyChanged) { closeDetail(slot, v); state.key = key; }
+    set(slot, 'data-xxw-slot', isFeed ? 'feed' : 'native');
+    set(src, 'data-xxw-source', '');
+    if (who.disabled !== nextDisabled) who.disabled = nextDisabled;
     if (r['.star'].style.color !== nextStarColor) r['.star'].style.color = nextStarColor;
 
     const fields = {
@@ -156,7 +162,6 @@
     };
     for (const [i, s] of Object.entries(fields)) setText(r[i], s);
 
-    const nativeBuy = findQuickBuy(src);
     const hideBuy = !nativeBuy;
     if (r['.xxw-buy'].hidden !== hideBuy) r['.xxw-buy'].hidden = hideBuy;
     const buyTitle = zh ? '快捷买入' : 'Quick buy';
@@ -168,8 +173,8 @@
     set(r['.xxw-details'], 'aria-label', zh ? '切换原卡详情' : 'Toggle original card');
     set(r['.xxw-details'], 'title', zh ? '点击切换原卡详情与操作' : 'Toggle original card & actions');
     set(r['.btn-wallet b'], 'title', name);
-    icon(r['.wallet-avatar canvas'], isFeed ? src.querySelector('.gdh-fomofeed__av img') : maker?.querySelector('img'), name);
-    icon(r['.pic canvas'], isFeed ? src.querySelector('img.gdh-fomofeed__logo,.gdh-fomofeed__logo img') : symBox?.querySelector('img'), symbol);
+    icon(r['.wallet-avatar canvas'], avImg, name);
+    icon(r['.pic canvas'], tokImg, symbol);
   }
 
   function header(p, on, zh) {
@@ -207,6 +212,7 @@
   }
 
   globalThis.xxWalletPaint = (p, on) => {
+    if (on && document.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true') on = false;
     if (!on) {
       for (const s of p.querySelectorAll('[data-xxw-slot]')) reset(s);
       for (const port of p.querySelectorAll('[data-xxw-port]')) {
@@ -217,30 +223,53 @@
       header(p, false, false);
       return;
     }
+    // Batch DOM reads across all ports before writing.
     const zh = /[\u3400-\u9fff]/.test(p.querySelector('.pi-tabs-tab-btn')?.textContent || '');
+    const portsPlan = [];
     let has = false;
     for (const port of p.querySelectorAll('[data-sentry-component="TrackingBody"] .g-table-recycler-scroll, .g-table-recycler-scroll:has([data-testid="follow-tracking-row-maker"])')) {
       const slots = [...port.querySelectorAll(':scope > div > [data-recycler-key]')];
       let slotH = 64.5;
+      let portHasSlots = false;
+      const slotPlan = [];
       for (const slot of slots) {
         const a = slot.querySelector(':scope > ' + native), f = slot.querySelector(':scope > ' + feed);
         const h = parseFloat(slot.style.height);
         const good = Number.isFinite(h) && h >= 52 && h <= 90 && ((a && !a.querySelector('table')) || (f && !f.querySelector('.gdh-fomofeed__thesis') && f.matches('.is-buy,.is-sell')));
-        if (!good) { if (cards.has(slot)) reset(slot); continue; }
-        slotH = h;
-        has = true;
-        fill(slot, a || f, !a, zh);
+        if (good) {
+          slotH = h;
+          portHasSlots = true;
+          has = true;
+          slotPlan.push({ slot, good: true, src: a || f, isFeed: !a });
+        } else {
+          slotPlan.push({ slot, good: false, shouldReset: cards.has(slot) });
+        }
       }
-      if (port.querySelector('[data-xxw-slot]')) {
-        set(port, 'data-xxw-port', '');
-        const zoom = String(102 / slotH);
-        const invZoom = String(slotH / 102);
-        if (port.style.getPropertyValue('--xxw-zoom') !== zoom) port.style.setProperty('--xxw-zoom', zoom);
-        if (port.style.getPropertyValue('--xxw-inv-zoom') !== invZoom) port.style.setProperty('--xxw-inv-zoom', invZoom);
+      portsPlan.push({
+        port,
+        slotPlan,
+        portHasSlots,
+        slotH,
+        hasPortAttr: port.hasAttribute('data-xxw-port'),
+        curZoom: port.style.getPropertyValue('--xxw-zoom'),
+        curInvZoom: port.style.getPropertyValue('--xxw-inv-zoom')
+      });
+    }
+    for (const plan of portsPlan) {
+      for (const item of plan.slotPlan) {
+        if (item.good) fill(item.slot, item.src, item.isFeed, zh);
+        else if (item.shouldReset) reset(item.slot);
+      }
+      if (plan.portHasSlots) {
+        if (!plan.hasPortAttr) set(plan.port, 'data-xxw-port', '');
+        const zoom = String(102 / plan.slotH);
+        const invZoom = String(plan.slotH / 102);
+        if (plan.curZoom !== zoom) plan.port.style.setProperty('--xxw-zoom', zoom);
+        if (plan.curInvZoom !== invZoom) plan.port.style.setProperty('--xxw-inv-zoom', invZoom);
       } else {
-        if (port.hasAttribute('data-xxw-port')) port.removeAttribute('data-xxw-port');
-        if (port.style.getPropertyValue('--xxw-zoom')) port.style.removeProperty('--xxw-zoom');
-        if (port.style.getPropertyValue('--xxw-inv-zoom')) port.style.removeProperty('--xxw-inv-zoom');
+        if (plan.hasPortAttr) plan.port.removeAttribute('data-xxw-port');
+        if (plan.curZoom) plan.port.style.removeProperty('--xxw-zoom');
+        if (plan.curInvZoom) plan.port.style.removeProperty('--xxw-inv-zoom');
       }
     }
     header(p, has, zh);
@@ -248,6 +277,7 @@
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('xxyy:remarks-updated', () => {
+      if (document.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true') return;
       const walletOn = document.documentElement?.dataset?.xxyyWallet === 'xxyy';
       for (const p of document.querySelectorAll('[data-sentry-component="WalletTrack"], [data-xxw-track-root]')) {
         if (walletOn || p.hasAttribute('data-xxw-track-root') || p.querySelector('[data-xxw-port], [data-xxw-slot]')) {

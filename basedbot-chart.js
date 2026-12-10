@@ -452,6 +452,10 @@
   }
 
   let timer = 0;
+  let syncRafId = 0;
+  const spaSyncTimers = new Set();
+  let cachedTvRef = null;
+  let cachedFiberMetrics = null;
   let lastPresetToken = root.dataset.xxyyBasedbotTriggerPreset || '';
   const forced = typeof matchMedia === 'function' ? matchMedia('(forced-colors: active)') : { matches: false };
   const wantPalette = () => root.dataset.xxyyBasedbotChart === 'xxyy' && !forced.matches;
@@ -462,12 +466,37 @@
   const wantChartZoom = () => !forced.matches && root.dataset.xxyyBasedbotViewZoomChart === 'on' && getViewZoom() > 1;
   const isEnabled = () => wantPalette() || wantChartZoom();
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
+  const isTapDisabled = () => (
+    root?.getAttribute?.('data-xxyy-tap-disabled') === 'true'
+    || root?.dataset?.xxyyTapDisabled === 'true'
+  );
 
   function stopTimer() {
     if (timer) {
       clearInterval(timer);
       timer = 0;
     }
+  }
+
+  function cancelPendingChartWork() {
+    stopTimer();
+    if (syncRafId && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(syncRafId); } catch {}
+      syncRafId = 0;
+    }
+    for (const id of spaSyncTimers) {
+      try { clearTimeout(id); } catch {}
+    }
+    spaSyncTimers.clear();
+  }
+
+  function scheduleSpaSync(fn, delayMs) {
+    if (typeof setTimeout !== 'function') return;
+    const id = setTimeout(() => {
+      spaSyncTimers.delete(id);
+      fn();
+    }, delayMs);
+    spaSyncTimers.add(id);
   }
 
   const BB_METRICS_LS_KEY = 'xxyy_basedbot_metrics';
@@ -560,6 +589,7 @@
   }
 
   function syncBasedbotFiberMetrics(force = false) {
+    if (isTapDisabled()) return 0;
     const now = Date.now();
     const req = root.dataset?.xxyyBbSyncMetrics || '';
     const reqChanged = Boolean(req && req !== lastFiberMetricsReq);
@@ -578,12 +608,14 @@
       extracted.set(key, num);
     };
 
-    const mPath = String(location?.pathname || '').match(/\/token\/([^/]+)\/([^/?#]+)/i);
+    const curPath = String(location?.pathname || '');
+    const mPath = curPath.match(/\/token\/([^/]+)\/([^/?#]+)/i);
     const routeChain = mPath ? normBbFiberChain(decodeURIComponent(mPath[1])) : '';
     const routeAddr = mPath ? decodeURIComponent(mPath[2]).trim() : '';
     const routeNormAddr = routeAddr ? (/^0x/i.test(routeAddr) ? routeAddr.toLowerCase() : routeAddr) : '';
 
     const seenClients = new WeakSet();
+    let foundClient = null;
     const harvestArr = (arr, defCh) => {
       if (!Array.isArray(arr)) return;
       for (let i = 0; i < arr.length && i < 120; i++) {
@@ -599,6 +631,7 @@
     const harvestClient = (client, defCh) => {
       if (!client || seenClients.has(client) || typeof client.getQueryCache !== 'function') return;
       seenClients.add(client);
+      if (!foundClient) foundClient = client;
       try {
         for (const q of client.getQueryCache()?.getAll?.() || []) {
           const d = q?.state?.data;
@@ -636,26 +669,9 @@
       }
     };
 
-    try {
-      const nextPp = window.__NEXT_DATA__?.props?.pageProps;
-      if (nextPp && typeof nextPp === 'object') inspectBag(nextPp, 0);
-    } catch {}
-
-    const seeds = [
-      document.querySelector?.('[data-xxbb-header-24h-host="true"]'),
-      document.querySelector?.('h1'),
-      document.querySelector?.('iframe[id^="tradingview_"], iframe[title="Financial Chart"]'),
-      document.querySelector?.('table.w-full.table-fixed'),
-      document.querySelector?.('main > div'),
-      document.querySelector?.('main'),
-      document.getElementById?.('__next'),
-      document.body?.firstElementChild,
-      ...(document.querySelectorAll?.('main a[href*="/token/"]') || [])
-    ].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 20);
-
-    for (const seed of seeds) {
-      inspectBag(findReactPropsOnEl(seed), 0);
-      let f = findFiberOnEl(seed);
+    const inspectFiberChain = (seed, startFiber) => {
+      if (seed) inspectBag(findReactPropsOnEl(seed), 0);
+      let f = (seed && findFiberOnEl(seed)) || startFiber;
       for (let hop = 0; f && hop < 40; hop++, f = f.return) {
         inspectBag(f.memoizedProps, hop);
         if (f.pendingProps && f.pendingProps !== f.memoizedProps) inspectBag(f.pendingProps, hop);
@@ -672,6 +688,53 @@
             inspectBag(hook.memoizedState, hop);
           }
           hook = hook.next;
+        }
+      }
+    };
+
+    try {
+      const nextPp = window.__NEXT_DATA__?.props?.pageProps;
+      if (nextPp && typeof nextPp === 'object') inspectBag(nextPp, 0);
+    } catch {}
+
+    let usedCache = false;
+    if (
+      cachedFiberMetrics
+      && cachedFiberMetrics.pathname === curPath
+      && (!cachedFiberMetrics.seedEl || cachedFiberMetrics.seedEl.isConnected !== false)
+    ) {
+      if (cachedFiberMetrics.queryClient) harvestClient(cachedFiberMetrics.queryClient, routeChain);
+      if (cachedFiberMetrics.seedEl || cachedFiberMetrics.fiber) {
+        inspectFiberChain(cachedFiberMetrics.seedEl, cachedFiberMetrics.fiber);
+      }
+      if (extracted.size > 0) usedCache = true;
+      else cachedFiberMetrics = null;
+    }
+
+    if (!usedCache) {
+      const seeds = [
+        document.querySelector?.('[data-xxbb-header-24h-host="true"]'),
+        document.querySelector?.('h1'),
+        document.querySelector?.('iframe[id^="tradingview_"], iframe[title="Financial Chart"]'),
+        document.querySelector?.('table.w-full.table-fixed'),
+        document.querySelector?.('main > div'),
+        document.querySelector?.('main'),
+        document.getElementById?.('__next'),
+        document.body?.firstElementChild,
+        ...(document.querySelectorAll?.('main a[href*="/token/"]') || [])
+      ].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 20);
+
+      for (const seed of seeds) {
+        const before = extracted.size;
+        const startF = findFiberOnEl(seed);
+        inspectFiberChain(seed, startF);
+        if (extracted.size > before && !cachedFiberMetrics) {
+          cachedFiberMetrics = {
+            pathname: curPath,
+            seedEl: seed,
+            fiber: startF,
+            queryClient: foundClient
+          };
         }
       }
     }
@@ -711,7 +774,43 @@
     return changed;
   }
 
+  function getChartFrames(curPath) {
+    if (
+      cachedTvRef
+      && cachedTvRef.pathname === curPath
+      && cachedTvRef.frames.length > 0
+      && cachedTvRef.frames.every(f => f && f.isConnected !== false)
+    ) {
+      return cachedTvRef.frames;
+    }
+    const found = [...(document.querySelectorAll?.(selector) || [])];
+    if (found.length > 0 && found.every(f => f && f.isConnected !== false)) {
+      cachedTvRef = { pathname: curPath, frames: found };
+    } else {
+      cachedTvRef = null;
+    }
+    return found;
+  }
+
   function sync(arg) {
+    if (isTapDisabled()) {
+      for (const f of [...sessions.keys()]) drop(f);
+      cancelPendingChartWork();
+      cachedTvRef = null;
+      cachedFiberMetrics = null;
+      cachedSpaRoot = null;
+      cachedSpaRouter = null;
+      cachedSpaPath = '';
+      try {
+        for (const f of document.querySelectorAll?.('[data-xxbb-chart], [data-xxbb-preset-active]') || []) {
+          f.removeAttribute?.('data-xxbb-chart');
+          f.removeAttribute?.('data-xxbb-preset-active');
+        }
+        root?.removeAttribute?.('data-xxbb-spa-nav-ack');
+      } catch {}
+      return;
+    }
+
     const reqNow = root.dataset?.xxyyBbSyncMetrics || '';
     const forceFiber = arg === true || Boolean(reqNow && reqNow !== lastFiberMetricsReq);
     if (!isHidden() && root.getAttribute?.('data-xxyy-basedbot-mode') === 'xxyy') {
@@ -732,12 +831,13 @@
     }
     if (!timer) {
       timer = setInterval(() => {
-        if (!isHidden()) sync();
+        if (!isHidden() && !isTapDisabled()) sync();
       }, 1800);
     }
 
     const palette = wantPalette();
-    for (const f of document.querySelectorAll(selector)) {
+    const curPath = String(location?.pathname || '');
+    for (const f of getChartFrames(curPath)) {
       try {
         const rawSrc = f.getAttribute('src') || '';
         const sameOrigin = !rawSrc
@@ -849,6 +949,7 @@
 
   let cachedSpaRoot = null;
   let cachedSpaRouter = null;
+  let cachedSpaPath = '';
   let lastSpaHref = '';
   let lastSpaTs = 0;
 
@@ -918,9 +1019,11 @@
       document.documentElement
     ].filter(Boolean);
     if (!hosts.length) return null;
+    const curPath = String(location?.pathname || '');
     if (
       cachedSpaRoot
       && cachedSpaRoot.isConnected !== false
+      && cachedSpaPath === curPath
       && cachedSpaRouter
       && typeof cachedSpaRouter.push === 'function'
     ) {
@@ -941,6 +1044,7 @@
         if (hit) {
           cachedSpaRoot = hosts[0];
           cachedSpaRouter = hit;
+          cachedSpaPath = curPath;
           return hit;
         }
         cur = cur.return;
@@ -983,6 +1087,7 @@
       if (hit) {
         cachedSpaRoot = hosts[0];
         cachedSpaRouter = hit;
+        cachedSpaPath = curPath;
         return hit;
       }
 
@@ -990,6 +1095,18 @@
       if (fiber.sibling) queue.push(fiber.sibling);
     }
     return null;
+  }
+
+  function pushBasedbotRouterNoScroll(router, targetPath) {
+    if (!router || typeof router.push !== 'function') return null;
+    const isPages = Boolean('asPath' in router || 'pathname' in router || 'query' in router || 'events' in router);
+    try {
+      return isPages
+        ? router.push(targetPath, undefined, { scroll: false })
+        : router.push(targetPath, { scroll: false });
+    } catch {
+      return router.push(targetPath);
+    }
   }
 
   function spaNavigateBasedbot(rawHref) {
@@ -1021,7 +1138,7 @@
     try {
       const nextRouter = window.next?.router;
       if (nextRouter && typeof nextRouter.push === 'function') {
-        const ret = nextRouter.push(targetPath);
+        const ret = pushBasedbotRouterNoScroll(nextRouter, targetPath);
         if (ret && typeof ret.catch === 'function') ret.catch(() => {});
         handledByRouter = true;
       }
@@ -1031,7 +1148,7 @@
       const fiberRouter = findBasedbotSpaRouter();
       if (fiberRouter) {
         try {
-          const ret = fiberRouter.push(targetPath);
+          const ret = pushBasedbotRouterNoScroll(fiberRouter, targetPath);
           if (ret && typeof ret.catch === 'function') ret.catch(() => {});
           handledByRouter = true;
         } catch {
@@ -1086,12 +1203,13 @@
     }
 
     root.setAttribute?.('data-xxbb-spa-nav-ack', targetPath);
-    setTimeout(() => sync(true), 40);
-    setTimeout(() => sync(true), 350);
+    scheduleSpaSync(() => { if (!isTapDisabled()) sync(true); }, 40);
+    scheduleSpaSync(() => { if (!isTapDisabled()) sync(true); }, 350);
     return true;
   }
 
   function onSpaNavEvent(ev) {
+    if (isTapDisabled()) return;
     const detailHref = typeof ev?.detail === 'string'
       ? ev.detail
       : (ev?.detail?.href || root.getAttribute?.('data-xxbb-spa-nav') || root.dataset?.xxbbSpaNav || '');
@@ -1099,6 +1217,10 @@
   }
 
   function handleRootMutation(records) {
+    if (isTapDisabled()) {
+      sync();
+      return;
+    }
     const navAttr = root.getAttribute?.('data-xxbb-spa-nav') || root.dataset?.xxbbSpaNav || '';
     if (navAttr) spaNavigateBasedbot(navAttr);
     else if (
@@ -1115,9 +1237,14 @@
 
   root.addEventListener?.('xxbb:spa-nav', onSpaNavEvent);
   window.addEventListener('xxbb:spa-nav', onSpaNavEvent);
+  document.addEventListener?.('xxyy:tap-enabled', ev => {
+    if (ev?.detail?.enabled === false) sync();
+    else if (!isHidden()) sync(true);
+  });
   new MutationObserver(handleRootMutation).observe(root, {
     attributes: true,
     attributeFilter: [
+      'data-xxyy-tap-disabled',
       'data-xxyy-basedbot-chart',
       'data-xxyy-basedbot-view-zoom',
       'data-xxyy-basedbot-view-zoom-chart',
@@ -1129,19 +1256,21 @@
     ]
   });
   window.addEventListener?.('popstate', () => {
-    setTimeout(() => { if (!isHidden()) sync(true); }, 180);
+    scheduleSpaSync(() => { if (!isHidden() && !isTapDisabled()) sync(true); }, 180);
   });
   window.addEventListener?.('hashchange', () => {
-    setTimeout(() => { if (!isHidden()) sync(true); }, 180);
+    scheduleSpaSync(() => { if (!isHidden() && !isTapDisabled()) sync(true); }, 180);
   });
   document.addEventListener?.('visibilitychange', () => {
-    if (isHidden()) stopTimer();
+    if (isHidden() || isTapDisabled()) stopTimer();
     else sync();
   });
   window.addEventListener('pagehide', () => {
-    stopTimer();
+    cancelPendingChartWork();
     for (const f of [...sessions.keys()]) drop(f);
   });
-  window.addEventListener('pageshow', sync);
+  window.addEventListener('pageshow', () => {
+    if (!isTapDisabled()) sync();
+  });
   sync();
 })();

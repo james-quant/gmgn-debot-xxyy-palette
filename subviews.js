@@ -19,6 +19,8 @@
     return pills.some(n => /^(老鼠仓|Insiders?|Rat traders?)$/i.test(compact(n.textContent)));
   }
 
+  const isSiteDisabled = () => document.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true' || globalThis.xxPrefs?.isEnabled?.() === false;
+
   globalThis.xxMakeSubpage = (root, bar, update, actions = {}) => {
     const host = document.createElement('section');
     host.dataset.xxPart = 'subview';
@@ -35,6 +37,11 @@
       if (host.style.getPropertyValue('--xx-sub-h') !== '0px') host.style.setProperty('--xx-sub-h', '0px');
       if (host.childNodes.length) host.replaceChildren();
     }
+
+    const onTapEnabled = ev => {
+      if (ev?.detail?.enabled === false || isSiteDisabled()) clearHost(true);
+    };
+    document.addEventListener?.('xxyy:tap-enabled', onTapEnabled);
 
     function renderOrderTabs(group, zh) {
       const list = add(group, 'list', 'div');
@@ -61,6 +68,10 @@
     }
 
     function render(k, zh, pane, applied) {
+      if (isSiteDisabled()) {
+        clearHost(true);
+        return { i: 0, variant: null, missing: false, host };
+      }
       const tr = (en, cn) => (zh ? cn : en);
       if (k === 'orders') {
         const i = state.orders || 0;
@@ -133,7 +144,11 @@
       render,
       selectInsider() { sig = ''; },
       leave() { sig = ''; },
-      stop() { host.remove(); }
+      stop() {
+        document.removeEventListener?.('xxyy:tap-enabled', onTapEnabled);
+        clearHost(true);
+        host.remove();
+      }
     };
   };
 })();

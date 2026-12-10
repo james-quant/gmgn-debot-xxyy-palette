@@ -5,6 +5,7 @@ globalThis.xxDebotPrefs = (() => {
   const navPool = ['recent', 'hold', 'fav', 'hot', 'track', 'social', 'ai'];
   const defaultNavItems = ['recent', 'hold', 'fav', 'hot', 'track', 'social'];
   const defaults = {
+    enabled: true,
     forceDark: false,
     chartDensity: true,
     quickNav: false,
@@ -20,7 +21,11 @@ globalThis.xxDebotPrefs = (() => {
   const SCOPES_KEY = 'debot_viewZoomScopes';
   const FAV_ORDER_KEY = 'debot_favOrder';
   const FAV_ORDER_MAX = 500;
-  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'favOrder', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
+  const FAV_NOTES_KEY = 'debot_favNotes';
+  const FAV_NOTES_MAX = 500;
+  const FAV_NOTE_MAX_LEN = 120;
+  const NATIVE_PANE_KEY = 'debot_nativePane';
+  const keys = ['mode', 'language', ...parts, ...optKeys, 'navItems', 'viewZoom', 'viewZoomScopes', 'favOrder', 'favNotes', 'nativePane', 'sidebarCols', 'sidebarColsVer', 'sidebarColsTs'].map(storageKeyFor);
   const LS_COLS_KEY = 'xxyy_debot_sidebar_cols_v1';
   const LS_PREFS_KEY = 'xxyy_debot_prefs_v1';
 
@@ -86,6 +91,99 @@ globalThis.xxDebotPrefs = (() => {
   const VIEW_ZOOM_PRESETS = Object.freeze([1, 2, 3, 5, 10, 20]);
   const VIEW_ZOOM_SCOPE_KEYS = Object.freeze(['chart', 'dashboard', 'panels', 'sidebar']);
   const DEFAULT_VIEW_ZOOM_SCOPES = Object.freeze({ chart: true, dashboard: true, panels: false, sidebar: false });
+
+  const NATIVE_PANE_TRACK_PX_MIN = 120;
+  const NATIVE_PANE_TRACK_PX_MAX = 420;
+  const NATIVE_PANE_TRACK_WIDTHS = Object.freeze(['auto', 'compact', 'normal', 'wide', 'custom']);
+  const NATIVE_PANE_TRACK_FIELDS = Object.freeze(['pct24h', 'mc', 'amount', 'time', 'wallet', 'quickBuy']);
+  const DEFAULT_NATIVE_PANE = Object.freeze({
+    enabled: true,
+    bg: '',
+    cardBg: '',
+    textColor: '',
+    mutedColor: '',
+    trackTextColor: '',
+    remarkColor: '#ffffff',
+    remarkBold: true,
+    greenColor: '#25ad75',
+    greenBold: true,
+    redColor: '',
+    show24h: true,
+    trackBoxWidth: 'auto',
+    trackBoxPx: 220,
+    trackFields: Object.freeze({ pct24h: true, mc: true, amount: true, time: true, wallet: true, quickBuy: true }),
+    favPctTop: true,
+    favPctBold: true,
+    favMcPriceSwap: true,
+    dividers: true,
+    navDrawer: true
+  });
+  const NATIVE_PANE_XXYY_PRESET = Object.freeze({
+    enabled: true,
+    bg: '#111114',
+    cardBg: '#18181a',
+    textColor: '#fdfbfc',
+    mutedColor: '#8d8f9e',
+    trackTextColor: '#fdfbfc',
+    remarkColor: '#ffffff',
+    remarkBold: true,
+    greenColor: '#25ad75',
+    greenBold: true,
+    redColor: '#f0616d',
+    show24h: true,
+    favPctTop: true,
+    favPctBold: true,
+    favMcPriceSwap: true,
+    dividers: true,
+    navDrawer: true
+  });
+  const NATIVE_PANE_HEX_KEYS = Object.freeze(['bg', 'cardBg', 'textColor', 'mutedColor', 'trackTextColor', 'remarkColor', 'greenColor', 'redColor']);
+  const NATIVE_PANE_BOOL_KEYS = Object.freeze(['enabled', 'remarkBold', 'greenBold', 'show24h', 'favPctTop', 'favPctBold', 'favMcPriceSwap', 'dividers', 'navDrawer']);
+
+  function cleanNativeHex(raw, fallback = '') {
+    if (typeof raw !== 'string') return fallback;
+    const s = raw.trim();
+    if (s === '') return '';
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : fallback;
+  }
+
+  function cleanNativeTrackBoxPx(raw) {
+    if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') {
+      return DEFAULT_NATIVE_PANE.trackBoxPx;
+    }
+    if (typeof raw === 'string' && raw.trim() === '') {
+      return DEFAULT_NATIVE_PANE.trackBoxPx;
+    }
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return DEFAULT_NATIVE_PANE.trackBoxPx;
+    return Math.max(NATIVE_PANE_TRACK_PX_MIN, Math.min(NATIVE_PANE_TRACK_PX_MAX, Math.round(n)));
+  }
+
+  function cleanNativePane(raw) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+    const out = {};
+    for (const k of NATIVE_PANE_BOOL_KEYS) {
+      out[k] = src && typeof src[k] === 'boolean' ? src[k] : DEFAULT_NATIVE_PANE[k];
+    }
+    for (const k of NATIVE_PANE_HEX_KEYS) {
+      out[k] = src ? cleanNativeHex(src[k], DEFAULT_NATIVE_PANE[k]) : DEFAULT_NATIVE_PANE[k];
+    }
+    out.trackBoxWidth = (src && typeof src.trackBoxWidth === 'string' && NATIVE_PANE_TRACK_WIDTHS.includes(src.trackBoxWidth))
+      ? src.trackBoxWidth
+      : DEFAULT_NATIVE_PANE.trackBoxWidth;
+    out.trackBoxPx = cleanNativeTrackBoxPx(src?.trackBoxPx);
+    const rawFields = (src && src.trackFields && typeof src.trackFields === 'object' && !Array.isArray(src.trackFields))
+      ? src.trackFields
+      : null;
+    const trackFields = {};
+    for (const field of NATIVE_PANE_TRACK_FIELDS) {
+      trackFields[field] = rawFields && typeof rawFields[field] === 'boolean'
+        ? rawFields[field]
+        : DEFAULT_NATIVE_PANE.trackFields[field];
+    }
+    out.trackFields = trackFields;
+    return out;
+  }
 
   function cleanViewZoom(raw) {
     if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return VIEW_ZOOM_DEFAULT;
@@ -260,6 +358,26 @@ globalThis.xxDebotPrefs = (() => {
     return out;
   }
 
+  function cleanFavNoteText(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/\s+/g, ' ').trim().slice(0, FAV_NOTE_MAX_LEN);
+  }
+
+  function cleanFavNotes(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(raw)) {
+      const k = typeof rawKey === 'string' ? rawKey.trim().slice(0, 128) : '';
+      if (!k) continue;
+      const v = cleanFavNoteText(rawVal);
+      if (!v) continue;
+      out[k] = v;
+      if (++count >= FAV_NOTES_MAX) break;
+    }
+    return out;
+  }
+
   function getLs() {
     try {
       if (typeof location !== 'undefined' && location?.protocol === 'chrome-extension:') return null;
@@ -304,6 +422,15 @@ globalThis.xxDebotPrefs = (() => {
   let chromeFavOrderWriteChain = Promise.resolve();
   let latestFavOrderSnapshot = null;
   const pendingLocalFavOrderSigs = [];
+  let favNotesOpChain = Promise.resolve();
+  let chromeFavNotesWriteChain = Promise.resolve();
+  let latestFavNotesSnapshot = null;
+  const pendingLocalFavNotesSigs = [];
+  let nativePaneOpChain = Promise.resolve();
+  let chromeNativePaneWriteChain = Promise.resolve();
+  let latestNativePaneSnapshot = null;
+  const pendingLocalNativePaneSigs = [];
+  let latestEnabledSnapshot = null;
 
   function updateLatestColsSnapshot(cols, ts) {
     if (!Array.isArray(cols) || !cols.length) return;
@@ -350,6 +477,32 @@ globalThis.xxDebotPrefs = (() => {
       if (patch) writePromise = persistFavOrderPatch(patch);
     });
     favOrderOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function enqueueFavNotesMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = favNotesOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavNotesPatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistFavNotesPatch(patch);
+    });
+    favNotesOpChain = stateDone.catch(() => {});
+    return stateDone.then(() => writePromise);
+  }
+
+  function enqueueNativePaneMutation(fn) {
+    let writePromise = Promise.resolve();
+    const stateDone = nativePaneOpChain.then(async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistNativePanePatch(patch);
+    }, async () => {
+      const patch = await fn();
+      if (patch) writePromise = persistNativePanePatch(patch);
+    });
+    nativePaneOpChain = stateDone.catch(() => {});
     return stateDone.then(() => writePromise);
   }
 
@@ -497,6 +650,88 @@ globalThis.xxDebotPrefs = (() => {
     return Promise.resolve();
   }
 
+  function persistFavNotesPatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasFavNotes = Object.hasOwn(patch, FAV_NOTES_KEY);
+    const cleanedFavNotes = hasFavNotes ? cleanFavNotes(patch[FAV_NOTES_KEY]) : null;
+    if (cleanedFavNotes) {
+      latestFavNotesSnapshot = cleanedFavNotes;
+      patch = { ...patch, [FAV_NOTES_KEY]: cleanedFavNotes };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedFavNotes && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedFavNotes) : '';
+      if (trackEcho) pendingLocalFavNotesSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalFavNotesSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalFavNotesSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalFavNotesSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalFavNotesSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalFavNotesSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeFavNotesWriteChain.then(runWrite, runWrite);
+      chromeFavNotesWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
+  function persistNativePanePatch(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve();
+    const hasNativePane = Object.hasOwn(patch, NATIVE_PANE_KEY);
+    const cleanedPane = hasNativePane ? cleanNativePane(patch[NATIVE_PANE_KEY]) : null;
+    if (cleanedPane) {
+      latestNativePaneSnapshot = cleanedPane;
+      patch = { ...patch, [NATIVE_PANE_KEY]: cleanedPane };
+    }
+    writeLsPrefsPatch(patch);
+    if (hasChromeStorage()) {
+      const trackEcho = Boolean(cleanedPane && chrome.storage.onChanged?.addListener);
+      const sig = trackEcho ? JSON.stringify(cleanedPane) : '';
+      if (trackEcho) pendingLocalNativePaneSigs.push(sig);
+      const runWrite = async () => {
+        let wrote = false;
+        try {
+          await chrome.storage.local.set(patch);
+          wrote = true;
+          if (trackEcho && pendingLocalNativePaneSigs.includes(sig)) {
+            const t = setTimeout(() => {
+              const idx = pendingLocalNativePaneSigs.indexOf(sig);
+              if (idx !== -1) pendingLocalNativePaneSigs.splice(idx, 1);
+            }, 500);
+            t?.unref?.();
+          }
+          if (chrome.storage.onChanged?.addListener) return;
+        } catch {}
+        if (trackEcho && !wrote) {
+          const idx = pendingLocalNativePaneSigs.lastIndexOf(sig);
+          if (idx !== -1) pendingLocalNativePaneSigs.splice(idx, 1);
+        }
+        for (const w of watchers) w(patch);
+      };
+      const writeTask = chromeNativePaneWriteChain.then(runWrite, runWrite);
+      chromeNativePaneWriteChain = writeTask;
+      return writeTask;
+    }
+    for (const w of watchers) w(patch);
+    return Promise.resolve();
+  }
+
   function hasChromeStorage() {
     return typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local?.get && chrome?.storage?.local?.set);
   }
@@ -542,6 +777,14 @@ globalThis.xxDebotPrefs = (() => {
     if (latestFavOrderSnapshot && reqKeys.includes(FAV_ORDER_KEY)) {
       merged[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
     }
+    if (latestFavNotesSnapshot !== null && reqKeys.includes(FAV_NOTES_KEY)) {
+      merged[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
+    }
+    if (reqKeys.includes(NATIVE_PANE_KEY)) {
+      merged[NATIVE_PANE_KEY] = latestNativePaneSnapshot !== null
+        ? cleanNativePane(latestNativePaneSnapshot)
+        : cleanNativePane(merged[NATIVE_PANE_KEY]);
+    }
     return merged;
   }
 
@@ -571,6 +814,8 @@ globalThis.xxDebotPrefs = (() => {
       opts.viewZoom = cleanViewZoom(srcState[ZOOM_KEY]);
       opts.viewZoomScopes = cleanViewZoomScopes(srcState[SCOPES_KEY]);
       opts.favOrder = cleanFavOrder(srcState[FAV_ORDER_KEY]);
+      opts.favNotes = cleanFavNotes(srcState[FAV_NOTES_KEY]);
+      opts.nativePane = cleanNativePane(srcState[NATIVE_PANE_KEY]);
       opts.sidebarCols = cleanCols(srcState.debot_sidebarCols, srcState.debot_sidebarCollapsed);
       opts.sidebarCollapsed = opts.sidebarCols.every(c => c.collapsed);
       const set = new Set(Object.values(modes));
@@ -645,9 +890,34 @@ globalThis.xxDebotPrefs = (() => {
             }
             latestFavOrderSnapshot = cleanedFavOrder;
           }
+          if (key === FAV_NOTES_KEY) {
+            const cleanedFavNotes = cleanFavNotes(val);
+            const incomingSig = JSON.stringify(cleanedFavNotes);
+            const matchIdx = pendingLocalFavNotesSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalFavNotesSigs.splice(0, matchIdx + 1);
+              if (pendingLocalFavNotesSigs.length > 0) continue;
+            } else {
+              pendingLocalFavNotesSigs.length = 0;
+            }
+            latestFavNotesSnapshot = cleanedFavNotes;
+          }
+          if (key === NATIVE_PANE_KEY) {
+            const cleanedPane = cleanNativePane(val);
+            const incomingSig = JSON.stringify(cleanedPane);
+            const matchIdx = pendingLocalNativePaneSigs.indexOf(incomingSig);
+            if (matchIdx !== -1) {
+              pendingLocalNativePaneSigs.splice(0, matchIdx + 1);
+              if (pendingLocalNativePaneSigs.length > 0) continue;
+            } else {
+              pendingLocalNativePaneSigs.length = 0;
+            }
+            latestNativePaneSnapshot = cleanedPane;
+          }
           state[key] = val;
           liveUpdates[key] = val;
           patchForLs[key] = val;
+          if (key === 'debot_enabled') latestEnabledSnapshot = cleanOpt('enabled', val);
           hit = true;
         }
       }
@@ -669,7 +939,7 @@ globalThis.xxDebotPrefs = (() => {
     const lsAll = readLsJson(LS_PREFS_KEY);
     const lsCols = readLsColsMeta();
     let hadSyncEmit = false;
-    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot) {
+    if ((lsAll && typeof lsAll === 'object' && Object.keys(lsAll).length > 0) || lsCols || latestColsSnapshot || latestScopesSnapshot || latestFavOrderSnapshot || latestFavNotesSnapshot !== null || latestNativePaneSnapshot !== null) {
       if (lsAll && typeof lsAll === 'object') {
         for (const k of keys) {
           if (k in lsAll) state[k] = lsAll[k];
@@ -677,6 +947,8 @@ globalThis.xxDebotPrefs = (() => {
       }
       if (latestScopesSnapshot) state[SCOPES_KEY] = { ...latestScopesSnapshot };
       if (latestFavOrderSnapshot) state[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+      if (latestFavNotesSnapshot !== null) state[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
+      if (latestNativePaneSnapshot !== null) state[NATIVE_PANE_KEY] = cleanNativePane(latestNativePaneSnapshot);
       if (lsCols) {
         const curTs = Number(state.debot_sidebarColsTs) || 0;
         const hasCols = Array.isArray(state.debot_sidebarCols) && state.debot_sidebarCols.length > 0;
@@ -694,6 +966,7 @@ globalThis.xxDebotPrefs = (() => {
         }
       }
       observeColsTs(state.debot_sidebarColsTs);
+      if ('debot_enabled' in state) latestEnabledSnapshot = cleanOpt('enabled', state.debot_enabled);
       ready = true;
       hadSyncEmit = true;
       emit(true);
@@ -731,6 +1004,8 @@ globalThis.xxDebotPrefs = (() => {
     observeColsTs(baseLoaded.debot_sidebarColsTs);
     if (latestScopesSnapshot) baseLoaded[SCOPES_KEY] = { ...latestScopesSnapshot };
     if (latestFavOrderSnapshot) baseLoaded[FAV_ORDER_KEY] = [...latestFavOrderSnapshot];
+    if (latestFavNotesSnapshot !== null) baseLoaded[FAV_NOTES_KEY] = { ...latestFavNotesSnapshot };
+    if (latestNativePaneSnapshot !== null) baseLoaded[NATIVE_PANE_KEY] = cleanNativePane(latestNativePaneSnapshot);
     const mergedState = { ...baseLoaded, ...liveUpdates };
     const liveHasCols = Array.isArray(liveUpdates.debot_sidebarCols) && liveUpdates.debot_sidebarCols.length > 0;
     const baseHasCols = Array.isArray(baseLoaded.debot_sidebarCols) && baseLoaded.debot_sidebarCols.length > 0;
@@ -758,6 +1033,7 @@ globalThis.xxDebotPrefs = (() => {
       state.debot_sidebarColsTs = lsColsAfter.t;
     }
     if (Object.keys(state).length) writeLsPrefsPatch(state);
+    if ('debot_enabled' in state) latestEnabledSnapshot = cleanOpt('enabled', state.debot_enabled);
     ready = true;
     emit(!hadSyncEmit);
 
@@ -782,6 +1058,7 @@ globalThis.xxDebotPrefs = (() => {
   function setOpt(k, v) {
     if (!Object.hasOwn(defaults, k)) return Promise.resolve();
     const val = Boolean(v);
+    if (k === 'enabled') latestEnabledSnapshot = val;
     if (k === 'sidebarCollapsed') {
       return enqueueColMutation(async () => {
         const { cols, prevTs } = await readColsState();
@@ -1025,8 +1302,66 @@ globalThis.xxDebotPrefs = (() => {
     return setOpt('trackToken24h', Boolean(enabled));
   }
 
+  function setEnabled(enabled) {
+    return setOpt('enabled', Boolean(enabled));
+  }
+
+  function isEnabled() {
+    if (typeof latestEnabledSnapshot === 'boolean') return latestEnabledSnapshot;
+    const lsAll = readLsJson(LS_PREFS_KEY);
+    if (lsAll && typeof lsAll === 'object' && Object.hasOwn(lsAll, 'debot_enabled')) {
+      return cleanOpt('enabled', lsAll.debot_enabled);
+    }
+    return defaults.enabled;
+  }
+
   function setHeaderToken24h(enabled) {
     return setOpt('headerToken24h', Boolean(enabled));
+  }
+
+  async function readNativePaneState() {
+    const s = await storageGet([NATIVE_PANE_KEY]);
+    return cleanNativePane(s[NATIVE_PANE_KEY]);
+  }
+
+  function setNativePane(patchOrFull) {
+    if (!patchOrFull || typeof patchOrFull !== 'object' || Array.isArray(patchOrFull)) {
+      return Promise.resolve();
+    }
+    return enqueueNativePaneMutation(async () => {
+      const cur = await readNativePaneState();
+      const nextTrackFields = Object.hasOwn(patchOrFull, 'trackFields')
+        ? (patchOrFull.trackFields && typeof patchOrFull.trackFields === 'object' && !Array.isArray(patchOrFull.trackFields)
+          ? { ...cur.trackFields, ...patchOrFull.trackFields }
+          : patchOrFull.trackFields)
+        : { ...cur.trackFields };
+      const next = cleanNativePane({
+        ...cur,
+        ...patchOrFull,
+        trackFields: nextTrackFields
+      });
+      return { [NATIVE_PANE_KEY]: next };
+    });
+  }
+
+  function applyNativePaneXxyyPreset() {
+    return enqueueNativePaneMutation(async () => {
+      const cur = await readNativePaneState();
+      const next = cleanNativePane({
+        ...cur,
+        ...NATIVE_PANE_XXYY_PRESET,
+        trackBoxWidth: cur.trackBoxWidth,
+        trackBoxPx: cur.trackBoxPx,
+        trackFields: { ...cur.trackFields }
+      });
+      return { [NATIVE_PANE_KEY]: next };
+    });
+  }
+
+  function resetNativePane() {
+    return enqueueNativePaneMutation(() => ({
+      [NATIVE_PANE_KEY]: cleanNativePane(DEFAULT_NATIVE_PANE)
+    }));
   }
 
   function setFavOrder(nextOrder) {
@@ -1034,6 +1369,33 @@ globalThis.xxDebotPrefs = (() => {
     latestFavOrderSnapshot = next;
     writeLsPrefsPatch({ [FAV_ORDER_KEY]: next });
     return enqueueFavOrderMutation(() => ({ [FAV_ORDER_KEY]: next }));
+  }
+
+  function setFavNotes(nextNotes) {
+    const cleaned = cleanFavNotes(nextNotes);
+    latestFavNotesSnapshot = cleaned;
+    writeLsPrefsPatch({ [FAV_NOTES_KEY]: cleaned });
+    return enqueueFavNotesMutation(() => ({ [FAV_NOTES_KEY]: cleaned }));
+  }
+
+  function setFavNote(key, note) {
+    const cleanKey = typeof key === 'string' ? key.trim().slice(0, 128) : '';
+    if (!cleanKey) return Promise.resolve();
+    const seed = cleanFavNotes(latestFavNotesSnapshot ?? (readLsJson(LS_PREFS_KEY)?.[FAV_NOTES_KEY]) ?? {});
+    const cleanVal = cleanFavNoteText(note == null ? '' : String(note));
+    if (cleanVal) seed[cleanKey] = cleanVal;
+    else delete seed[cleanKey];
+    const next = cleanFavNotes(seed);
+    latestFavNotesSnapshot = next;
+    writeLsPrefsPatch({ [FAV_NOTES_KEY]: next });
+    return enqueueFavNotesMutation(() => {
+      const cur = cleanFavNotes(latestFavNotesSnapshot ?? next);
+      if (cleanVal) cur[cleanKey] = cleanVal;
+      else delete cur[cleanKey];
+      const finalMap = cleanFavNotes(cur);
+      latestFavNotesSnapshot = finalMap;
+      return { [FAV_NOTES_KEY]: finalMap };
+    });
   }
 
   function applyColFontPreset(colIdOrIndex, presetKey, feed) {
@@ -1068,6 +1430,7 @@ globalThis.xxDebotPrefs = (() => {
     BG_SWATCHES,
     cleanNavItems,
     cleanFavOrder,
+    cleanFavNotes,
     cleanCols,
     DEBOT_NATIVE_CHAINS,
     CHAIN_FILTERS,
@@ -1100,10 +1463,24 @@ globalThis.xxDebotPrefs = (() => {
     setViewZoom,
     setViewZoomScope,
     setViewZoomScopes,
+    NATIVE_PANE_TRACK_PX_MIN,
+    NATIVE_PANE_TRACK_PX_MAX,
+    NATIVE_PANE_TRACK_WIDTHS,
+    NATIVE_PANE_TRACK_FIELDS,
+    DEFAULT_NATIVE_PANE,
+    NATIVE_PANE_XXYY_PRESET,
+    cleanNativePane,
+    setNativePane,
+    applyNativePaneXxyyPreset,
+    resetNativePane,
     setFavOrder,
+    setFavNotes,
+    setFavNote,
     setTokenPriceTop,
     setTrackToken24h,
     setHeaderToken24h,
+    setEnabled,
+    isEnabled,
     part: (k, v) => parts.includes(k) && storageSet({ ['debot_' + k]: cleanMode(v) }),
     mode: v => storageSet(Object.fromEntries(['mode', ...parts].map(k => ['debot_' + k, cleanMode(v)]))),
     opt: setOpt,
@@ -1128,6 +1505,13 @@ globalThis.xxDebotPrefs = (() => {
       latestFavOrderSnapshot = null;
       favOrderOpChain = Promise.resolve();
       pendingLocalFavOrderSigs.length = 0;
+      latestFavNotesSnapshot = {};
+      favNotesOpChain = Promise.resolve();
+      pendingLocalFavNotesSigs.length = 0;
+      latestNativePaneSnapshot = cleanNativePane(DEFAULT_NATIVE_PANE);
+      nativePaneOpChain = Promise.resolve();
+      pendingLocalNativePaneSigs.length = 0;
+      latestEnabledSnapshot = defaults.enabled;
       return buildColsPatch(defaultCols(), 0, {
         debot_mode: 'xxyy',
         language: defaultLang(),
@@ -1136,7 +1520,9 @@ globalThis.xxDebotPrefs = (() => {
         debot_navItems: [...defaultNavItems],
         [ZOOM_KEY]: VIEW_ZOOM_DEFAULT,
         [SCOPES_KEY]: { ...DEFAULT_VIEW_ZOOM_SCOPES },
-        [FAV_ORDER_KEY]: []
+        [FAV_ORDER_KEY]: [],
+        [FAV_NOTES_KEY]: {},
+        [NATIVE_PANE_KEY]: cleanNativePane(DEFAULT_NATIVE_PANE)
       });
     })
   };

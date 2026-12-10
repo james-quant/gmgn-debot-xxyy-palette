@@ -36,6 +36,7 @@
 
   const owned = 'data-xx-part', attr = (n, k, v) => { if (n.getAttribute(k) !== String(v)) n.setAttribute(k, v); };
   const text = (n, v) => { if (n.textContent !== v) n.textContent = v; };
+  const isSiteDisabled = () => document.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true';
   function part(tag, kind) { const e = document.createElement(tag); e.setAttribute(owned, kind); return e; }
   const compact = s => (s || '').replace(/[\u200b\ue000-\uf8ff]/gu, '').replace(/\s+/g, ' ').trim();
   const children = n => Array.from(n.children).filter(e => !e.hasAttribute(owned));
@@ -160,9 +161,10 @@
     return { src: keys.map((_, i) => i), cols: keys.slice() };
   }
 
-  function fill(row, model, isHead, forceHeadCaption = false) {
+  function fill(row, model, isHead, forceHeadCaption = false, gridKey = '') {
     const all = children(row), tag = row.tagName === 'TR' ? (isHead ? 'th' : 'td') : 'div', { src, cols } = model;
     const extra = new Map(Array.from(row.children).filter(e => e.getAttribute(owned) === 'cell').map(e => [+e.dataset.xxCell, e]));
+    const k = gridKey || (!isHead ? (row.closest('[data-xx-grid]')?.dataset.xxGrid || '') : '');
     const tagged = new Set();
     for (let j = 0; j < src.length; j++) {
       const native = all[src[j]];
@@ -173,7 +175,6 @@
         extra.delete(j + 1);
         let value = isHead ? cols[j] : '—';
         if (!isHead) {
-          const k = row.closest('[data-xx-grid]')?.dataset.xxGrid;
           if ((k === 'holders' && j === 7) || (k === 'topTraders' && j === 2)) {
             const amount = row.querySelector('[data-sentry-component="Balance"] [data-sentry-component="ChainAmount"]');
             if (amount) value = compact(amount.textContent) || '—';
@@ -183,7 +184,7 @@
             if (amount) value = compact(amount.textContent) || '—';
           }
         }
-        if (!isHead && row.closest('[data-xx-grid="scanning"]') && j === 1) {
+        if (!isHead && k === 'scanning' && j === 1) {
           const a = all[src[0]]?.querySelector('a[href*="/token/"]');
           if (a) try {
             const u = new URL(a.href), id = u.pathname.split('/token/')[1]?.split('/').pop();
@@ -215,7 +216,7 @@
       e.querySelector(':scope > [data-xx-part="caption"]')?.remove();
     }
     attr(row, 'data-xx-row', isHead ? 'head' : 'body');
-    if (!isHead && row.closest('[data-xx-grid="trades"]')) {
+    if (!isHead && k === 'trades') {
       const cell = all[src[6]], op = cell?.querySelector(':scope > ' + sc('OperationCellView'));
       if (op) {
         attr(cell, 'data-xx-split', '');
@@ -255,19 +256,23 @@
       } else if (k === 'trades' && h.length === 7 && table.querySelector(sc('OperationCellView'))) {
         trackCount = 8;
       }
+      const isNativeTable = table.tagName === 'TABLE';
+      const bodyRows = isNativeTable
+        ? [...table.querySelectorAll(':scope > tbody > tr')].filter(r => children(r).length === h.length && !r.querySelector('td[colspan]:not([colspan="1"])'))
+        : [...table.querySelectorAll('[data-recycler-key] .flex-row,' + sc('ActivityItemViewNew'))].filter(r => children(r).length === h.length && r.closest('table,' + sc('TableNew') + ',.g-table-wrapper') === table);
+      const curMin = table.style.getPropertyValue('--xx-min');
+
       const usedCols = layout(table, k, sub?.variant, trackCount, model.cols);
       const minPx = Math.max(rectGrid(k), (k === 'holders' || k === 'topTraders') ? sumTrackMinPx(usedCols) : 0);
-      if (table.style.getPropertyValue('--xx-min') !== minPx + 'px') table.style.setProperty('--xx-min', minPx + 'px');
-      fill(header, model, true, forceCaption);
+      if (curMin !== minPx + 'px') table.style.setProperty('--xx-min', minPx + 'px');
+      fill(header, model, true, forceCaption, k);
 
-      if (table.tagName === 'TABLE') {
-        for (const r of table.querySelectorAll(':scope > tbody > tr')) {
-          if (children(r).length === h.length && !r.querySelector('td[colspan]:not([colspan="1"])')) {
-            fill(r, model, false);
-            if (k === 'orders') {
-              const hide = orderKind(r) !== (sub?.i || 0);
-              r.toggleAttribute('data-xx-order-unmatched', hide);
-            }
+      if (isNativeTable) {
+        for (const r of bodyRows) {
+          fill(r, model, false, false, k);
+          if (k === 'orders') {
+            const hide = orderKind(r) !== (sub?.i || 0);
+            r.toggleAttribute('data-xx-order-unmatched', hide);
           }
         }
         if (k === 'orders') {
@@ -279,8 +284,7 @@
           else if (note) text(note, zh ? 'GMGN 当前列表没有可识别为此类型的订单。' : 'No matching order type in the current GMGN list.');
         }
       } else {
-        const rows = table.querySelectorAll('[data-recycler-key] .flex-row,' + sc('ActivityItemViewNew'));
-        for (const r of rows) if (children(r).length === h.length && r.closest('table,' + sc('TableNew') + ',.g-table-wrapper') === table) fill(r, model, false);
+        for (const r of bodyRows) fill(r, model, false, false, k);
       }
     }
   }
@@ -306,7 +310,7 @@
     nav.before(bar);
     root.append(local);
 
-    let manual = '', previous = '', lastLocal = '', timer = 0, mut, stopMonitor = null, applied = null, ticket = 0, dirtyWhileHidden = false;
+    let manual = '', previous = '', lastLocal = '', timer = 0, rafId = 0, stopped = false, mut, stopMonitor = null, applied = null, ticket = 0, dirtyWhileHidden = false;
     const original = () => [...nav.querySelectorAll('[role="tab"]')];
     const zh = () => {
       const native = original();
@@ -496,6 +500,7 @@
     }
 
     function update() {
+      if (stopped || isSiteDisabled()) return;
       const native = original(), sel = native.find(n => n.getAttribute('aria-selected') === 'true') || nav.querySelector('.pi-tabs-tab-active [role=tab]');
       if (manual && previous && sel && sel.id !== previous) manual = '';
       const nk = nativeKey(sel);
@@ -594,9 +599,24 @@
     }
 
     function schedule() {
-      if (!timer) timer = setTimeout(() => { timer = 0; if (root.isConnected) update(); }, 85);
+      if (stopped || isSiteDisabled() || timer) return;
+      timer = setTimeout(() => {
+        timer = 0;
+        if (stopped || isSiteDisabled() || !root.isConnected) return;
+        if (typeof requestAnimationFrame === 'function') {
+          if (!rafId) {
+            rafId = requestAnimationFrame(() => {
+              rafId = 0;
+              if (!stopped && !isSiteDisabled() && root.isConnected) update();
+            });
+          }
+        } else {
+          update();
+        }
+      }, 85);
     }
     mut = new MutationObserver(records => {
+      if (stopped || isSiteDisabled()) return;
       const relevant = !Array.isArray(records) || records.length === 0 || records.some(r => {
         const el = r?.target?.nodeType === 1 ? r.target : r?.target?.parentElement;
         if (el?.closest?.('[data-xx-part]')) return false;
@@ -614,6 +634,7 @@
       schedule();
     });
     const onVis = () => {
+      if (stopped || isSiteDisabled()) return;
       if (typeof document !== 'undefined' && !document.hidden && dirtyWhileHidden) {
         dirtyWhileHidden = false;
         if (root.isConnected) schedule();
@@ -623,12 +644,16 @@
     mut.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-selected'] });
     update();
     return () => {
+      stopped = true;
       ticket++;
       root.removeEventListener('pointerdown', invalidate, true);
       root.removeEventListener('keydown', invalidate, true);
       document.removeEventListener?.('visibilitychange', onVis);
       mut.disconnect();
       clearTimeout(timer);
+      timer = 0;
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+      rafId = 0;
       stopMonitor?.();
       inner.stop();
       detach(root);
@@ -636,7 +661,8 @@
   }
 
   globalThis.xxDashboardSync = function (on) {
-    for (const [r, stop] of mounts) if (!on || !r.isConnected || !r.querySelector(':scope > [data-xx-part="nav"]')) { stop(); mounts.delete(r); }
-    if (on) for (const r of findDashboardRoots()) if (!mounts.has(r)) mounts.set(r, mount(r));
+    const active = Boolean(on) && !isSiteDisabled();
+    for (const [r, stop] of mounts) if (!active || !r.isConnected || !r.querySelector(':scope > [data-xx-part="nav"]')) { stop(); mounts.delete(r); }
+    if (active) for (const r of findDashboardRoots()) if (!mounts.has(r)) mounts.set(r, mount(r));
   };
 })();

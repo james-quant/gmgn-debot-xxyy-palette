@@ -9,6 +9,181 @@
   }
 
   const MAX_TAP_BYTES = 3000000;
+  let tapDisabled = false;
+  try {
+    const doc = window.document || (typeof document !== 'undefined' ? document : null);
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('xxyy:tap-enabled', ev => {
+        tapDisabled = ev?.detail?.enabled === false;
+      });
+    }
+  } catch {}
+
+  function isSiteTapEnabled() {
+    if (tapDisabled) return false;
+    try {
+      const doc = window.document || (typeof document !== 'undefined' ? document : null);
+      if (doc?.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true') return false;
+    } catch {}
+    try {
+      if (
+        window.top &&
+        window.top !== window &&
+        window.top.document?.documentElement?.getAttribute?.('data-xxyy-tap-disabled') === 'true'
+      ) {
+        return false;
+      }
+    } catch {}
+    return true;
+  }
+
+  function isTapObjectWithinBudget(obj, maxBytes = MAX_TAP_BYTES) {
+    if (!obj || typeof obj !== 'object') return false;
+    let nodesLeft = 64;
+    let estBytes = 0;
+    const seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+    function measure(val, depth) {
+      if (estBytes > maxBytes) return false;
+      if (val === null || val === undefined) {
+        estBytes += 4;
+        return estBytes <= maxBytes;
+      }
+      const t = typeof val;
+      if (t === 'string') {
+        estBytes += val.length + 2;
+        return estBytes <= maxBytes;
+      }
+      if (t === 'number' || t === 'boolean') {
+        estBytes += 8;
+        return estBytes <= maxBytes;
+      }
+      if (t !== 'object') return true;
+      if (seen) {
+        if (seen.has(val)) return true;
+        seen.add(val);
+      }
+      if (nodesLeft <= 0 || depth > 8) {
+        estBytes += 64;
+        return estBytes <= maxBytes;
+      }
+      nodesLeft--;
+      if (Array.isArray(val)) {
+        const len = val.length;
+        estBytes += 2 + len * 2;
+        if (estBytes > maxBytes) return false;
+        const sampleLimit = Math.min(len, 16);
+        const before = estBytes;
+        let sampled = 0;
+        for (let i = 0; i < sampleLimit && nodesLeft > 0; i++) {
+          if (!measure(val[i], depth + 1)) return false;
+          sampled++;
+        }
+        if (sampled > 0 && len > sampled) {
+          estBytes += ((estBytes - before) / sampled) * (len - sampled);
+        }
+        return estBytes <= maxBytes;
+      }
+      const keys = Object.keys(val);
+      const len = keys.length;
+      estBytes += 2 + len * 4;
+      if (estBytes > maxBytes) return false;
+      const sampleLimit = Math.min(len, 32);
+      const before = estBytes;
+      let sampled = 0;
+      for (let i = 0; i < sampleLimit && nodesLeft > 0; i++) {
+        const k = keys[i];
+        estBytes += k.length + 4;
+        if (!measure(val[k], depth + 1)) return false;
+        sampled++;
+      }
+      if (sampled > 0 && len > sampled) {
+        estBytes += ((estBytes - before) / sampled) * (len - sampled);
+      }
+      return estBytes <= maxBytes;
+    }
+    try {
+      return measure(obj, 0);
+    } catch {
+      return false;
+    }
+  }
+
+  let utf8Decoder = null;
+  function getUtf8Decoder() {
+    if (utf8Decoder) return utf8Decoder;
+    if (typeof TextDecoder === 'function') {
+      try { utf8Decoder = new TextDecoder('utf-8'); } catch {}
+    }
+    return utf8Decoder;
+  }
+
+  function isArrayBufferLike(rawData) {
+    if (!rawData || typeof rawData !== 'object') return false;
+    if (typeof ArrayBuffer !== 'undefined' && rawData instanceof ArrayBuffer) return true;
+    try {
+      return Object.prototype.toString.call(rawData) === '[object ArrayBuffer]';
+    } catch {
+      return false;
+    }
+  }
+
+  function isArrayBufferViewLike(rawData) {
+    if (!rawData || typeof rawData !== 'object') return false;
+    if (typeof ArrayBuffer !== 'undefined' && typeof ArrayBuffer.isView === 'function' && ArrayBuffer.isView(rawData)) {
+      return true;
+    }
+    try {
+      return Boolean(
+        rawData.buffer &&
+        isArrayBufferLike(rawData.buffer) &&
+        typeof rawData.byteLength === 'number' &&
+        typeof rawData.byteOffset === 'number'
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function isBlobLike(rawData) {
+    if (!rawData || typeof rawData !== 'object') return false;
+    if (typeof Blob !== 'undefined' && rawData instanceof Blob) return true;
+    try {
+      return Object.prototype.toString.call(rawData) === '[object Blob]' && typeof rawData.text === 'function';
+    } catch {
+      return false;
+    }
+  }
+
+  function decodeTapBinaryText(rawData) {
+    try {
+      if (!rawData || typeof rawData !== 'object') return null;
+      let bytes = null;
+      if (isArrayBufferLike(rawData)) {
+        bytes = new Uint8Array(rawData);
+      } else if (isArrayBufferViewLike(rawData)) {
+        bytes = new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+      } else {
+        return null;
+      }
+      if (!bytes.byteLength || bytes.byteLength > MAX_TAP_BYTES) return null;
+      let i = 0;
+      const scanCap = Math.min(bytes.byteLength, 256);
+      while (i < scanCap) {
+        const b = bytes[i];
+        if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) break;
+        i++;
+      }
+      if (i >= bytes.byteLength) return null;
+      const first = bytes[i];
+      const looksLikeFrame = first === 0x7b || first === 0x5b || (first >= 0x30 && first <= 0x39);
+      if (!looksLikeFrame) return null;
+      const decoder = getUtf8Decoder();
+      if (!decoder) return null;
+      return decoder.decode(bytes);
+    } catch {
+      return null;
+    }
+  }
   const WHITELIST_PREFIXES = [
     '/vas/api/v1/follow/follow_wallet_trade_list',
     '/vas/api/v1/follow_cards/cards/',
@@ -159,7 +334,7 @@
     return null;
   }
 
-  function parseStreamFrameText(rawText) {
+  function parseSingleStreamFrame(rawText) {
     if (typeof rawText !== 'string') return null;
     const s = rawText.trim();
     if (!s || s.length > MAX_TAP_BYTES) return null;
@@ -194,9 +369,23 @@
     return { event: eventName, body };
   }
 
+  function parseStreamFrames(rawText) {
+    if (typeof rawText !== 'string') return [];
+    const single = parseSingleStreamFrame(rawText);
+    if (single) return [single];
+    if (rawText.length > MAX_TAP_BYTES || rawText.indexOf('\n') === -1) return [];
+    const lines = rawText.split(/\r?\n/);
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const frame = parseSingleStreamFrame(lines[i]);
+      if (frame) out.push(frame);
+    }
+    return out;
+  }
+
   function emitTap(u, body, transport = 'http', eventName = '') {
     try {
-      if (!isEligibleFrame()) return;
+      if (!isSiteTapEnabled() || !isEligibleFrame()) return;
       const loc = getLocation();
       const targetOrigin = loc && typeof loc.origin === 'string' ? loc.origin : '';
       if (!targetOrigin || targetOrigin === 'null') return;
@@ -228,7 +417,7 @@
     if (typeof origOpen === 'function' && typeof origSend === 'function') {
       XHR.prototype.open = function (method, url) {
         try {
-          if (isEligibleFrame()) {
+          if (isSiteTapEnabled() && isEligibleFrame()) {
             const prev = xhrMeta.get(this);
             xhrMeta.set(this, {
               method: normalizeTapMethod(method),
@@ -243,6 +432,7 @@
 
       const handleXhrDone = function () {
         try {
+          if (!isSiteTapEnabled()) return;
           const meta = xhrMeta.get(this);
           if (!meta || meta.done) return;
           if (typeof this.readyState === 'number' && this.readyState !== 4) return;
@@ -263,11 +453,8 @@
             }
           } else if (rt === 'json') {
             const resp = this.response;
-            if (resp && typeof resp === 'object') {
-              try {
-                const serialized = JSON.stringify(resp);
-                if (serialized && serialized.length <= MAX_TAP_BYTES) body = resp;
-              } catch {}
+            if (resp && typeof resp === 'object' && isTapObjectWithinBudget(resp)) {
+              body = resp;
             }
           } else if (!isMut) {
             return;
@@ -282,7 +469,7 @@
 
       XHR.prototype.send = function () {
         try {
-          if (isEligibleFrame()) {
+          if (isSiteTapEnabled() && isEligibleFrame()) {
             const meta = xhrMeta.get(this);
             if (meta) {
               meta.done = false;
@@ -312,6 +499,135 @@
     }
   }
 
+  function parseFetchStreamLine(rawLine) {
+    if (typeof rawLine !== 'string') return null;
+    let s = rawLine.trim();
+    if (!s || s.length > MAX_TAP_BYTES) return null;
+    if (s.startsWith('data:')) {
+      s = s.slice(5).trim();
+      if (!s) return null;
+    } else if (
+      s[0] === ':' ||
+      s.startsWith('event:') ||
+      s.startsWith('id:') ||
+      s.startsWith('retry:')
+    ) {
+      return null;
+    }
+    if (s === '[DONE]') return null;
+    if (s[0] !== '{' && s[0] !== '[') return null;
+    try {
+      const parsed = JSON.parse(s);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function tryReadFetchStream(cloned, u, isMut) {
+    if (!cloned?.body || typeof cloned.body.getReader !== 'function' || typeof TextDecoder !== 'function') {
+      return false;
+    }
+    let reader;
+    let decoder;
+    try {
+      reader = cloned.body.getReader();
+      decoder = new TextDecoder('utf-8');
+    } catch {
+      return false;
+    }
+    if (!reader || typeof reader.read !== 'function') return false;
+
+    (async () => {
+      let lineBuf = '';
+      let fullText = '';
+      let emittedAny = false;
+      let overBudget = false;
+      try {
+        while (true) {
+          if (!isSiteTapEnabled()) {
+            try { reader.cancel?.().catch(() => {}); } catch {}
+            return;
+          }
+          const step = await reader.read();
+          if (!step) break;
+          if (!isSiteTapEnabled()) {
+            try { reader.cancel?.().catch(() => {}); } catch {}
+            return;
+          }
+          if (step.value !== undefined && step.value !== null) {
+            const chunkText = typeof step.value === 'string'
+              ? step.value
+              : decoder.decode(step.value, { stream: !step.done });
+            if (chunkText) {
+              if (!emittedAny && !overBudget) {
+                if (fullText.length + chunkText.length <= MAX_TAP_BYTES) {
+                  fullText += chunkText;
+                } else {
+                  overBudget = true;
+                  fullText = '';
+                }
+              }
+              lineBuf += chunkText;
+              if (lineBuf.length > MAX_TAP_BYTES) {
+                lineBuf = '';
+                if (!emittedAny && overBudget) {
+                  try { reader.cancel?.().catch(() => {}); } catch {}
+                  return;
+                }
+              }
+              let nl = lineBuf.indexOf('\n');
+              while (nl !== -1) {
+                const line = lineBuf.slice(0, nl);
+                lineBuf = lineBuf.slice(nl + 1);
+                const obj = parseFetchStreamLine(line);
+                if (obj) {
+                  emittedAny = true;
+                  fullText = '';
+                  emitTap(u, obj, 'http', isMut ? 'mutation' : '');
+                }
+                nl = lineBuf.indexOf('\n');
+              }
+            }
+          }
+          if (step.done) break;
+        }
+        const tail = decoder.decode();
+        if (tail) {
+          lineBuf += tail;
+          if (!emittedAny && !overBudget) {
+            if (fullText.length + tail.length <= MAX_TAP_BYTES) fullText += tail;
+            else { overBudget = true; fullText = ''; }
+          }
+        }
+        if (!isSiteTapEnabled()) return;
+        if (lineBuf.trim()) {
+          const obj = parseFetchStreamLine(lineBuf);
+          if (obj) {
+            emittedAny = true;
+            emitTap(u, obj, 'http', isMut ? 'mutation' : '');
+          }
+        }
+        if (!emittedAny && !overBudget) {
+          let body = null;
+          if (fullText && fullText.length <= MAX_TAP_BYTES) {
+            try { body = JSON.parse(fullText); } catch {}
+          }
+          if ((!body || typeof body !== 'object') && isMut) body = { ok: true };
+          if (body && typeof body === 'object') {
+            emitTap(u, body, 'http', isMut ? 'mutation' : '');
+          }
+        }
+      } catch {
+        if (!emittedAny && isMut && isSiteTapEnabled()) {
+          emitTap(u, { ok: true }, 'http', 'mutation');
+        }
+      }
+    })();
+    return true;
+  }
+
   const origFetch = typeof window.fetch === 'function'
     ? window.fetch
     : (typeof fetch === 'function' ? fetch : null);
@@ -319,7 +635,7 @@
     const wrappedFetch = function (input, init) {
       const promise = origFetch.apply(this, arguments);
       try {
-        if (!isEligibleFrame()) return promise;
+        if (!isSiteTapEnabled() || !isEligibleFrame()) return promise;
         const rawUrl = (typeof input === 'string' || (typeof URL !== 'undefined' && input instanceof URL))
           ? String(input)
           : (input && typeof input === 'object' && input.url ? String(input.url) : '');
@@ -332,6 +648,7 @@
         if (!isMut && !isWhitelistTapUrl(u)) return promise;
         promise.then(res => {
           try {
+            if (!isSiteTapEnabled()) return;
             if (!res || !res.ok || (isMut ? (res.status < 200 || res.status >= 300) : res.status !== 200)) return;
             if (typeof res.clone !== 'function') {
               if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
@@ -342,9 +659,11 @@
               if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
               return;
             }
+            if (tryReadFetchStream(cloned, u, isMut)) return;
             if (typeof cloned.text === 'function') {
               cloned.text().then(txt => {
                 try {
+                  if (!isSiteTapEnabled()) return;
                   let body = null;
                   if (typeof txt === 'string' && txt && txt.length <= MAX_TAP_BYTES) {
                     try { body = JSON.parse(txt); } catch {}
@@ -354,22 +673,20 @@
                   emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
               }, () => {
-                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+                if (isMut && isSiteTapEnabled()) emitTap(u, { ok: true }, 'http', 'mutation');
               });
             } else if (typeof cloned.json === 'function') {
               cloned.json().then(obj => {
                 try {
+                  if (!isSiteTapEnabled()) return;
                   let body = (obj && typeof obj === 'object') ? obj : null;
-                  if (body) {
-                    const serialized = JSON.stringify(body);
-                    if (!serialized || serialized.length > MAX_TAP_BYTES) body = null;
-                  }
+                  if (body && !isTapObjectWithinBudget(body)) body = null;
                   if (!body && isMut) body = { ok: true };
                   if (!body) return;
                   emitTap(u, body, 'http', isMut ? 'mutation' : '');
                 } catch {}
               }, () => {
-                if (isMut) emitTap(u, { ok: true }, 'http', 'mutation');
+                if (isMut && isSiteTapEnabled()) emitTap(u, { ok: true }, 'http', 'mutation');
               });
             } else if (isMut) {
               emitTap(u, { ok: true }, 'http', 'mutation');
@@ -387,28 +704,29 @@
     } catch {}
   }
 
-  function parseStreamPayload(rawData, allowObject = false) {
-    if (typeof rawData === 'string') return parseStreamFrameText(rawData);
-    if (!allowObject || !rawData || typeof rawData !== 'object') return null;
-    if (typeof ArrayBuffer !== 'undefined' && (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData))) return null;
-    if (typeof Blob !== 'undefined' && rawData instanceof Blob) return null;
+  function parseStreamObjectPayload(rawData) {
+    if (!rawData || typeof rawData !== 'object') return null;
+    if (isArrayBufferLike(rawData) || isArrayBufferViewLike(rawData) || isBlobLike(rawData)) return null;
     const eventName = String(rawData.event || rawData.type || rawData.channel || rawData.topic || rawData.op || '');
     const evLower = eventName.toLowerCase();
     if (
       evLower === 'ping' || evLower === 'pong' || evLower === 'heartbeat' || evLower === 'hb'
       || evLower === 'ack' || evLower === 'auth' || evLower === 'login' || evLower === 'logout'
-      || evLower === 'ready' || evLower === 'init' || evLower === 'subscribed' || evLower === 'unsubscribed'
+      || evLower === 'ready' || evLower === 'init' || evLower === 'unsubscribed'
     ) {
       return null;
     }
     if (Array.isArray(rawData) ? rawData.length === 0 : Object.keys(rawData).length === 0) return null;
-    try {
-      const serialized = JSON.stringify(rawData);
-      if (!serialized || serialized.length > MAX_TAP_BYTES) return null;
-    } catch {
-      return null;
-    }
+    if (!isTapObjectWithinBudget(rawData)) return null;
     return { event: eventName, body: rawData };
+  }
+
+  function emitStreamFrames(frames, u, transport) {
+    if (!Array.isArray(frames) || !frames.length) return;
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f && f.body) emitTap(u, f.body, transport, f.event);
+    }
   }
 
   function attachStreamTap(target, u, transport, allowObject = false) {
@@ -416,10 +734,32 @@
       if (!target || typeof target.addEventListener !== 'function') return;
       target.addEventListener('message', ev => {
         try {
-          if (!isEligibleFrame()) return;
-          const parsed = parseStreamPayload(ev?.data, allowObject);
-          if (!parsed) return;
-          emitTap(u, parsed.body, transport, parsed.event);
+          if (!isSiteTapEnabled() || !isEligibleFrame()) return;
+          const rawData = ev?.data;
+          if (typeof rawData === 'string') {
+            emitStreamFrames(parseStreamFrames(rawData), u, transport);
+            return;
+          }
+          if (isArrayBufferLike(rawData) || isArrayBufferViewLike(rawData)) {
+            const decoded = decodeTapBinaryText(rawData);
+            if (decoded) emitStreamFrames(parseStreamFrames(decoded), u, transport);
+            return;
+          }
+          if (isBlobLike(rawData)) {
+            if (rawData.size > 0 && rawData.size <= MAX_TAP_BYTES && typeof rawData.text === 'function') {
+              rawData.text().then(txt => {
+                try {
+                  if (!isSiteTapEnabled() || !isEligibleFrame()) return;
+                  emitStreamFrames(parseStreamFrames(txt), u, transport);
+                } catch {}
+              }, () => {});
+            }
+            return;
+          }
+          if (allowObject && rawData && typeof rawData === 'object') {
+            const parsed = parseStreamObjectPayload(rawData);
+            if (parsed) emitTap(u, parsed.body, transport, parsed.event);
+          }
         } catch {}
       });
     } catch {}

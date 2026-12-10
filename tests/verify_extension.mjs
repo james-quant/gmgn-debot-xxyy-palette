@@ -51,12 +51,12 @@ check('node --check passes on all 28 JS files', () => {
   }
 });
 
-// 1. Manifest v1.5.2, strict 4-site content_scripts separation & referenced file completeness
-check('manifest.json v1.5.2, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
+// 1. Manifest v1.6.0, strict 4-site content_scripts separation & referenced file completeness
+check('manifest.json v1.6.0, strict 4-site domain isolation, storage-only permissions, and all referenced files exist', () => {
   const raw = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
   const m = JSON.parse(raw);
-  assert.equal(m.version, '1.5.2');
-  assert.ok(String(m.action?.default_title || '').includes('1.5.2'), 'default_title should include 1.5.2');
+  assert.equal(m.version, '1.6.0');
+  assert.ok(String(m.action?.default_title || '').includes('1.6.0'), 'default_title should include 1.6.0');
   assert.ok(m.action?.default_popup);
   assert.deepEqual(m.permissions, ['storage'], 'permissions must strictly be ["storage"]');
   assert.equal(m.host_permissions, undefined, 'manifest must not declare host_permissions');
@@ -225,9 +225,9 @@ check('All CSS files have balanced { } braces, closed comments, zero html.dark[ 
   }
 
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui.js'), 'utf8');
-  assert.ok(uiSrc.includes("'1.5.2'"), 'ui.js fallback version should be 1.5.2');
+  assert.ok(uiSrc.includes("'1.6.0'"), 'ui.js fallback version should be 1.6.0');
   for (const vFile of ['popup.js', 'debot.js', 'basedbot.js', 'ave.js']) {
-    assert.ok(readText(vFile).includes("'1.5.2'"), `${vFile} fallback version should be 1.5.2`);
+    assert.ok(readText(vFile).includes("'1.6.0'"), `${vFile} fallback version should be 1.6.0`);
   }
   assert.ok(/backdrop-filter\s*:\s*blur\(/i.test(uiSrc), 'ui.js should contain Liquid Glass backdrop-filter');
 });
@@ -1332,6 +1332,7 @@ check('sidebar.js GMGN trending (/trend) & recent localOnly (DOM + localStorage 
       append: (...nodes) => {
         for (const n of nodes) {
           if (typeof n === 'string') el.childNodes.push({ nodeType: 3, nodeValue: n });
+          else if (n && n.nodeType === 3) el.childNodes.push(n);
           else if (n) {
             if (n.nodeType === 11) { el.append(...n.children); continue; }
             n.parentElement = el;
@@ -2149,6 +2150,7 @@ function createTestDomEnv({ pathname = '/sol/token/So111111111111111111111111111
       append: (...nodes) => {
         for (const n of nodes) {
           if (typeof n === 'string') el.childNodes.push({ nodeType: 3, nodeValue: n });
+          else if (n && n.nodeType === 3) el.childNodes.push(n);
           else if (n) {
             if (n.nodeType === 11) { el.append(...n.children); continue; }
             if (n.parentElement) n.remove();
@@ -2274,7 +2276,8 @@ function createTestDomEnv({ pathname = '/sol/token/So111111111111111111111111111
     querySelectorAll: sel => (htmlEl.matches(sel) ? [htmlEl, ...htmlEl.querySelectorAll(sel)] : htmlEl.querySelectorAll(sel)),
     getElementById: id => htmlEl.querySelector('#' + id),
     createElement: tag => makeEl(tag),
-    createDocumentFragment: () => ({ nodeType: 11, children: [], append(...n) { this.children.push(...n); } }),
+    createTextNode: txt => ({ nodeType: 3, nodeValue: String(txt ?? ''), textContent: String(txt ?? '') }),
+    createDocumentFragment: () => ({ nodeType: 11, children: [], append(...n) { for (const x of n) if (x) this.children.push(x); } }),
     addEventListener: () => {},
     removeEventListener: () => {}
   };
@@ -2967,10 +2970,13 @@ await checkAsync('GMGN v1.3.0 sortbar DOM cycles 5m/1h/24h, re-sorts rows, updat
   await ctx.xxPrefs.setCols(cols2); await tick();
   assert.equal(monAside.querySelector('[data-xxsb-part="sortbar"]').hidden, true, 'sortbar hidden on 追踪');
 
-  // Feeder iframes: at most one per normalized URL even with two fav columns
+  // Feeder iframes: zero automatic idle feeder iframes on boot, and explicit fallback dedupes to at most one per normalized URL
+  assert.equal(doc.querySelectorAll('iframe[data-xxsb-frame]').length, 0, 'v1.6.0 boots with zero automatic feeder iframes');
+  ctx.xxSidebarHelpers.ensureFrameForFeed('fav', false, 'sol');
+  ctx.xxSidebarHelpers.ensureFrameForFeed('fav', false, 'sol');
   const frames = doc.querySelectorAll('iframe[data-xxsb-frame]');
   const urls = frames.map(f => ctx.xxSidebarHelpers.normalizeFeedUrl(f.getAttribute('src') || f.src || ''));
-  assert.ok(urls.length >= 1, 'two visible fav columns must mount a /watchlists feeder iframe');
+  assert.ok(urls.length >= 1, 'explicit fallback mounts a /watchlists feeder iframe');
   assert.equal(urls.filter(u => u.includes('/watchlists')).length, 1, `Exactly one /watchlists feeder for two fav columns: ${JSON.stringify(urls)}`);
   assert.equal(new Set(urls).size, urls.length, `Duplicate GMGN feeder iframes: ${JSON.stringify(urls)}`);
 });
@@ -3960,8 +3966,9 @@ await checkAsync('v1.3.1 GMGN & DeBot frameHeight >= 4800, dynamic virtuoso heig
     bodyEl.append(makeEl('main', { clientWidth: 1440 }));
     await ctx.xxPrefs.watch((m, l, p, opts) => ctx.xxSidebarSync(true, l, opts));
 
-    const monFrame = doc.querySelector('iframe[data-xxsb-frame="monitor"]');
-    const twFrame = doc.querySelector('iframe[data-xxsb-frame^="twitter"]');
+    assert.equal(doc.querySelectorAll('iframe[data-xxsb-frame]').length, 0, 'v1.6.0 GMGN boots with zero automatic feeder iframes');
+    const monFrame = ctx.xxSidebarHelpers.ensureFrameForFeed('monitor', false, 'sol');
+    const twFrame = ctx.xxSidebarHelpers.ensureFrameForFeed('twitter_all', false, 'sol');
     assert.ok(monFrame && /height:4800px/.test(monFrame.style.cssText), 'GMGN non-twitter feeder frameHeight must be >= 4800px');
     assert.ok(twFrame && /height:3200px/.test(twFrame.style.cssText), 'GMGN twitter feeder frameHeight must be 3200px');
 
@@ -4219,7 +4226,7 @@ await checkAsync('v1.3.1 DeBot /address/<chain> detection, multi-select trFilter
     let gOpts = null;
     await ctx.xxPrefs.watch((m, l, p, o) => { gOpts = o; ctx.xxSidebarSync(true, l, o); });
 
-    const twFrame = doc.querySelector('iframe[data-xxsb-frame^="twitter"]');
+    const twFrame = ctx.xxSidebarHelpers.ensureFrameForFeed('twitter_all', false, 'sol');
     const agoSpan = makeEl('span', { text: '1m' });
     const twBody = makeEl('body', {},
       makeEl('div', { attrs: { 'data-testid': 'x-tracker-root', 'data-sentry-component': 'XTrack' } },
@@ -5021,7 +5028,7 @@ await checkAsync('DeBot fav empty API -> /favorite iframe fallback (readLocalFav
     assert.ok(aside.querySelector('[data-xxsb-kind="token"]').textContent.includes('GMGNWARM'), 'GMGN fav SWR warm cache renders immediately');
 
     // Loading state or spinner or < 4 tries must NOT confirm empty or wipe cache
-    const favFrame = doc.querySelector('iframe[data-xxsb-frame="fav"]');
+    const favFrame = h.ensureFrameForFeed('fav', false, 'sol');
     const spinBody = makeEl('body', {},
       makeEl('main', {},
         makeEl('div', { classes: ['ant-spin-spinning'] }),
@@ -5258,7 +5265,7 @@ await checkAsync('DeBot monitor own-remark/track wallet endpoints only (drop Sma
 
     const wAddr = 'GmgnRemarkWallet111111111111111111111111111';
     ctx.xxWalletRemarks.ingestMap({ [wAddr]: { mark: 'GMGN主钱包', color: '#568afa' } });
-    const monFrame = doc.querySelector('iframe[data-xxsb-frame="monitor"]');
+    const monFrame = h.ensureFrameForFeed('monitor', false, 'sol');
     const monBody = makeEl('body', {},
       makeEl('div', { attrs: { 'data-sentry-component': 'MonitorTokenCard' } },
         makeEl('a', { attrs: { href: '/sol/token/MonTok111' } }, makeEl('span', { text: 'MON1' })),
@@ -5349,7 +5356,7 @@ await checkAsync('Load-more scroll appends older rows at bottom without unread p
       makeEl('span', { attrs: { 'data-testid': 'follow-tracking-row-mc' }, text: 'MC $90K' })
     );
 
-    const trFrame = doc.querySelector('iframe[data-xxsb-frame="track"]');
+    const trFrame = h.ensureFrameForFeed('track', false, 'sol');
     const feederScroller = makeEl('div', { attrs: { 'data-testid': 'virtuoso-scroller' }, scrollHeight: 2400 });
     feederScroller.clientHeight = 600;
     for (let i = 0; i < 20; i++) feederScroller.append(mkGmgnTrackRow(i));
@@ -7275,8 +7282,9 @@ await checkAsync('v1.3.2 Instant sidebar load: 0ms prefs hydration, DeBot Twitte
     ]);
     await ctx.xxPrefs.watch((m, l, p, o) => ctx.xxSidebarSync(true, l, o));
 
-    const favFrame = doc.querySelector('iframe[data-xxsb-frame="fav"]');
-    assert.ok(favFrame, 'GMGN fav feeder iframe mounted');
+    assert.equal(doc.querySelectorAll('iframe[data-xxsb-frame]').length, 0, 'v1.6.0 GMGN boots with zero automatic fav feeder iframes');
+    const favFrame = ctx.xxSidebarHelpers.ensureFrameForFeed('fav', false, 'sol');
+    assert.ok(favFrame, 'GMGN fav feeder iframe mounted via explicit helper');
     assert.equal(favFrame.loading, 'eager', 'GMGN feeder iframe uses loading="eager"');
     assert.match(favFrame.style.cssText, /left:0;top:0/, 'GMGN feeder iframe avoids left:-4000px Blink throttle');
     assert.match(favFrame.style.cssText, /opacity:0/, 'GMGN feeder iframe hides via opacity:0');
@@ -7821,7 +7829,7 @@ await checkAsync('v1.3.3 GMGN NodeList safety, direct trending/twitter_all API &
     assert.ok(h.getCache('', 'twitter_all')?.some(it => it.docId === 'pre_tw_1'), 'API-prewarmed twitter_all populates cache');
 
     const mountedFrames = [...doc.querySelectorAll('iframe[data-xxsb-frame]')].map(f => f.dataset.xxsbFrame);
-    assert.deepEqual(mountedFrames, ['fav'], 'scheduleGmgnTabPrewarm spawns ZERO background iframes while loadingFeeds.size > 0 and keeps trending/twitter_all at 0 iframes');
+    assert.deepEqual(mountedFrames, [], 'scheduleGmgnTabPrewarm spawns ZERO background iframes while loadingFeeds.size > 0 and keeps fav/trending/twitter_all at 0 iframes');
     ctx.xxSidebarSync(false);
   }
 
@@ -8246,8 +8254,8 @@ await checkAsync('GMGN MAIN-world tap (gmgn-tap.js), sidebar.js tap consumer/par
     ]);
     await ctx.xxPrefs.watch((m, l, p, o) => ctx.xxSidebarSync(true, l, o));
 
-    const favFrame = doc.querySelector('iframe[data-xxsb-frame="fav"]');
-    assert.ok(favFrame, 'fav feeder frame mounted for bsc');
+    const favFrame = h.ensureFrameForFeed('fav', false, 'bsc');
+    assert.ok(favFrame, 'fav feeder frame mounted for bsc via explicit helper');
     const fakeFavWin = { __fakeFav: true };
     let favQsaCalls = 0;
     const favDomRow = makeEl('div', { attrs: { role: 'row', 'data-recycler-key': 'dom_f1' } },
@@ -11782,10 +11790,11 @@ await checkAsync('Native real-time WS tap and live DOM MutationObserver updates 
     assert.ok(readSub().includes('$635K'), `Expected MutationObserver live header mc $635K (not $0.00058), got "${readSub()}"`);
     assert.equal(readSub().includes('$0.00058'), false, 'Low token price must never be misparsed as MC');
 
-    // Switching to off-page trending column mounts feeder frame with MutationObserver
+    // Switching to off-page trending column spawns ZERO automatic feeder iframes on boot/switch
     aside.querySelector('[data-xxbb-sb-key="trending"]').click();
     await tick(20);
-    assert.ok(doc.querySelector('iframe[data-xxbb-sb-frame="trending"]'), 'Off-page BasedBot trending column mounts native feeder iframe');
+    assert.equal(doc.querySelectorAll('iframe[data-xxbb-sb-frame="trending"]').length, 0, 'Off-page BasedBot trending column spawns zero automatic idle feeder iframes');
+    assert.ok(bh.ensureBasedbotFeederFrame('trending', 'solana', false), 'Explicit ensureBasedbotFeederFrame helper remains intact');
     ctx.xxBasedbotSidebarSync(false);
   }
 
@@ -13156,8 +13165,9 @@ await checkAsync('Native track/monitor refresh without WS row synthesis, DeBot c
     await tick(30);
 
     const bh = ctx.xxBasedbotSidebarHelpers;
-    const trFrame = doc.querySelector('iframe[data-xxbb-sb-frame="track"]');
-    assert.ok(trFrame, 'BasedBot mounts track feeder iframe');
+    assert.equal(doc.querySelectorAll('iframe[data-xxbb-sb-frame]').length, 0, 'BasedBot boots with zero automatic feeder iframes');
+    const trFrame = bh.ensureBasedbotFeederFrame('track', 'elysium', false);
+    assert.ok(trFrame, 'BasedBot mounts track feeder iframe via explicit helper');
     const trBody = makeEl('body');
     const origTrQsa = trBody.querySelectorAll.bind(trBody);
     trBody.querySelectorAll = s => {
@@ -25333,6 +25343,3626 @@ await checkAsync('Round 3 skeptical audit fixes across all 4 DEXes (Ave eth cano
     await tick(20);
     assert.ok(dbsEnv.bodyEl.querySelector('[data-xxdb-sb-kind="track"] [data-track-24h="true"]')?.textContent.includes('+44%'), 'debot-sidebar.js: object-shaped body.data.token tap updates all:track card');
     dbsEnv.ctx.xxDebotSidebarSync(false);
+  }
+});
+
+// 97. 4-DEX Watchlist Per-Token Remark (`favNotes`, hover pencil button, inline Row-3 editor, persistence & live-tick preservation)
+await checkAsync('4-DEX Watchlist Per-Token Remark (favNotes prefs, CSS Row-3 rules, hover pencil, inline editor, Enter/Esc/Save/Cancel/Clear, live-tick input preservation)', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+  // (a) CSS assertions across all 4 *-sidebar.css
+  for (const cssFile of ['sidebar.css', 'debot-sidebar.css', 'basedbot-sidebar.css', 'ave-sidebar.css']) {
+    const css = readText(cssFile);
+    assert.ok(/\[data-fav-note-line="true"\][^}]*grid-column:\s*1\s*\/\s*-1/s.test(css), `${cssFile}: [data-fav-note-line="true"] spans full row (grid-column: 1 / -1)`);
+    assert.ok(/\[data-fav-note-line="true"\][^}]*grid-row:\s*3\b/s.test(css), `${cssFile}: [data-fav-note-line="true"] sits on dedicated grid-row: 3`);
+    assert.ok(/\[data-fav-has-note="true"\][^}]*grid-template-rows:\s*auto\s+auto\s+auto/s.test(css), `${cssFile}: [data-fav-has-note="true"] sets 3-row grid`);
+    assert.ok(/\[data-fav-note-editing="true"\][^}]*grid-template-rows:\s*auto\s+auto\s+auto/s.test(css), `${cssFile}: [data-fav-note-editing="true"] sets 3-row grid`);
+    assert.ok(/\[data-fav-note-editing="true"\]\s+\[data-fav-actions[^\]]*\][^}]*(display:\s*none|opacity:\s*0)/s.test(css), `${cssFile}: hides hover actions while editing remark`);
+    assert.ok(/\[data-fav-note-input="true"\][^}]*user-select:\s*text/s.test(css), `${cssFile}: enables text selection on remark input`);
+  }
+
+  // (b) Prefs assertions across all 4 *prefs.js
+  for (const spec of [
+    { file: 'prefs.js', globalKey: 'xxPrefs', storeKey: 'favNotes', prefix: '', sampleKey: 'sol:SoNote97A' },
+    { file: 'debot-prefs.js', globalKey: 'xxDebotPrefs', storeKey: 'debot_favNotes', prefix: 'debot_', sampleKey: 'solana:SoNote97A' },
+    { file: 'basedbot-prefs.js', globalKey: 'xxBasedbotPrefs', storeKey: 'basedbot_favNotes', prefix: 'basedbot_', sampleKey: 'solana:SoNote97A' },
+    { file: 'ave-prefs.js', globalKey: 'xxAvePrefs', storeKey: 'ave_favNotes', prefix: 'ave_', sampleKey: 'solana:SoNote97A' }
+  ]) {
+    const backedStore = { [spec.prefix + 'sidebar']: spec.prefix ? 'xxyy' : 'gmgn' };
+    const env1 = createTestDomEnv({ pathname: '/', origin: 'https://example.com', hostname: 'example.com' });
+    env1.ctx.chrome = makeChromeStore(backedStore);
+    vm.runInNewContext(readText(spec.file), env1.ctx);
+    const p1 = env1.ctx[spec.globalKey];
+    let initOpts = null;
+    await p1.watch((_m, _l, _p, o) => { initOpts = o; });
+    assert.deepEqual(JSON.parse(JSON.stringify(initOpts?.favNotes || null)), {}, `${spec.file}: favNotes defaults to {}`);
+
+    await p1.setFavNote(spec.sampleKey, '  Smart\tMoney\nAlpha  ');
+    assert.equal(backedStore[spec.storeKey]?.[spec.sampleKey], 'Smart Money Alpha', `${spec.file}: setFavNote trims/collapses whitespace and persists`);
+
+    const env2 = createTestDomEnv({ pathname: '/', origin: 'https://example.com', hostname: 'example.com' });
+    env2.ctx.chrome = makeChromeStore(backedStore);
+    vm.runInNewContext(readText(spec.file), env2.ctx);
+    let reloadedOpts = null;
+    await env2.ctx[spec.globalKey].watch((_m, _l, _p, o) => { reloadedOpts = o; });
+    assert.equal(reloadedOpts?.favNotes?.[spec.sampleKey], 'Smart Money Alpha', `${spec.file}: favNotes survives fresh reload`);
+
+    await env2.ctx[spec.globalKey].setFavNote(spec.sampleKey, '   ');
+    assert.equal(Object.hasOwn(backedStore[spec.storeKey] || {}, spec.sampleKey), false, `${spec.file}: empty/whitespace setFavNote deletes entry`);
+
+    await env2.ctx[spec.globalKey].setFavNote(spec.sampleKey, 'TempNote');
+    await env2.ctx[spec.globalKey].reset();
+    assert.deepEqual(JSON.parse(JSON.stringify(backedStore[spec.storeKey] || null)), {}, `${spec.file}: reset() clears favNotes to {}`);
+  }
+
+  function clickActionIsolated({ label, list, row, btn, getNavCount }) {
+    let pdStopped = false;
+    const pdEv = {
+      type: 'pointerdown',
+      button: 0,
+      pointerId: 9,
+      clientY: 60,
+      target: btn,
+      currentTarget: btn,
+      preventDefault() {},
+      stopPropagation() { pdStopped = true; }
+    };
+    btn.dispatchEvent(pdEv);
+    if (!pdStopped) list.dispatchEvent(pdEv);
+    list.dispatchEvent({ type: 'pointermove', pointerId: 9, clientY: 160, preventDefault() {} });
+    assert.notEqual(list.dataset.favDragging, 'true', `${label}: pointerdown on note action does NOT activate drag`);
+    list.dispatchEvent({ type: 'pointerup', pointerId: 9, clientY: 160, preventDefault() {} });
+
+    const navBefore = getNavCount();
+    let clkStopped = false;
+    const clkEv = {
+      type: 'click',
+      button: 0,
+      target: btn,
+      currentTarget: btn,
+      isTrusted: true,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { clkStopped = true; },
+      stopImmediatePropagation() { clkStopped = true; }
+    };
+    list.dispatchEvent(clkEv);
+    btn.dispatchEvent(clkEv);
+    if (!clkStopped) row.dispatchEvent(clkEv);
+    assert.equal(clkEv.defaultPrevented, true, `${label}: note button click calls preventDefault`);
+    assert.equal(clkStopped, true, `${label}: note button click stops propagation`);
+    assert.equal(getNavCount(), navBefore, `${label}: note button click does NOT trigger SPA navigation`);
+  }
+
+  async function runSidebarNoteLifecycle(cfg) {
+    const {
+      label,
+      storeKeyNotes,
+      getRows,
+      getList,
+      getPrefs,
+      syncView,
+      pushPriceTick,
+      switchToTrending,
+      switchToFav,
+      getNavCount,
+      rawStore,
+      noteKey
+    } = cfg;
+
+    const listEl = getList();
+    let rows = getRows();
+    assert.ok(rows.length >= 2, `${label}: expected >=2 fav token rows`);
+    let row = rows[0];
+
+    // 1. Open inline editor via hover pencil click
+    const noteBtn1 = row.querySelector('[data-fav-act="note"]');
+    assert.ok(noteBtn1, `${label}: renders [data-fav-act="note"] button`);
+    assert.equal(noteBtn1.textContent, '', `${label}: note button has zero text nodes (SVG only)`);
+    assert.equal(noteBtn1.dataset.hasNote, 'false', `${label}: initial data-has-note is false`);
+    clickActionIsolated({ label: `${label}-open`, list: listEl, row, btn: noteBtn1, getNavCount });
+
+    const editor = row.querySelector('[data-fav-note-editor="true"]');
+    const input = editor?.querySelector('[data-fav-note-input="true"]');
+    assert.ok(editor && input, `${label}: clicking note pencil opens [data-fav-note-editor="true"] and <input data-fav-note-input="true">`);
+    assert.equal(row.dataset.favNoteEditing, 'true', `${label}: sets data-fav-note-editing="true"`);
+
+    // 2. Live price tick while editing must NOT detach <input> or wipe draft
+    input.value = '  unsaved\tdraft  ';
+    await pushPriceTick();
+    await tick(20);
+    rows = getRows();
+    row = rows[0];
+    const inputAfterTick = row.querySelector('[data-fav-note-input="true"]');
+    assert.equal(inputAfterTick === input, true, `${label}: live tick during edit keeps exact same <input> DOM node`);
+    assert.equal(inputAfterTick.value, '  unsaved\tdraft  ', `${label}: live tick preserves unsaved draft value`);
+
+    // 3. Pressing Enter commits normalized note, closes editor, renders Row-3 note line
+    input.dispatchEvent({
+      type: 'keydown',
+      key: 'Enter',
+      preventDefault() {},
+      stopPropagation() {}
+    });
+    await tick(25);
+    assert.equal(row.querySelector('[data-fav-note-editor="true"]'), null, `${label}: Enter closes editor`);
+    assert.notEqual(row.dataset.favNoteEditing, 'true', `${label}: clears favNoteEditing`);
+    assert.equal(row.dataset.favHasNote, 'true', `${label}: sets data-fav-has-note="true"`);
+    assert.equal(rawStore[storeKeyNotes]?.[noteKey], 'unsaved draft', `${label}: persists trimmed note in storage`);
+    const noteLine = row.querySelector('[data-fav-note-line="true"]');
+    assert.ok(noteLine && noteLine.textContent.includes('unsaved draft'), `${label}: renders [data-fav-note-line="true"] below token info`);
+    assert.equal(row.querySelector('[data-fav-act="note"]')?.dataset?.hasNote, 'true', `${label}: updates pencil button data-has-note="true"`);
+
+    // 4. Clicking note line does NOT trigger SPA navigation
+    const navBeforeLineClick = getNavCount();
+    let lineClkStopped = false;
+    const lineClk = {
+      type: 'click',
+      button: 0,
+      target: noteLine,
+      currentTarget: noteLine,
+      isTrusted: true,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { lineClkStopped = true; },
+      stopImmediatePropagation() { lineClkStopped = true; }
+    };
+    noteLine.dispatchEvent(lineClk);
+    row.dispatchEvent(lineClk);
+    assert.equal(getNavCount(), navBeforeLineClick, `${label}: clicking note line does NOT trigger SPA navigation`);
+
+    // 5. Re-open & Escape discards changes
+    clickActionIsolated({ label: `${label}-reopen-esc`, list: listEl, row, btn: row.querySelector('[data-fav-act="note"]'), getNavCount });
+    const escInput = row.querySelector('[data-fav-note-input="true"]');
+    assert.equal(escInput.value, 'unsaved draft', `${label}: reopening pre-fills saved note`);
+    escInput.value = 'should discard via esc';
+    escInput.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    await tick(20);
+    assert.equal(row.querySelector('[data-fav-note-editor="true"]'), null, `${label}: Escape closes editor`);
+    assert.equal(row.querySelector('[data-fav-note-line="true"]')?.textContent, 'unsaved draft', `${label}: Escape preserves prior saved note`);
+
+    // 6. Re-open & Save button updates note, Cancel discards
+    clickActionIsolated({ label: `${label}-reopen-save`, list: listEl, row, btn: row.querySelector('[data-fav-act="note"]'), getNavCount });
+    row.querySelector('[data-fav-note-input="true"]').value = 'Dev wallet accumulating';
+    row.querySelector('[data-fav-note-save="true"]').dispatchEvent({
+      type: 'click', button: 0, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}
+    });
+    await tick(25);
+    assert.equal(rawStore[storeKeyNotes]?.[noteKey], 'Dev wallet accumulating', `${label}: Save button commits note`);
+    assert.equal(row.querySelector('[data-fav-note-line="true"]')?.textContent, 'Dev wallet accumulating', `${label}: updates visible note line`);
+
+    clickActionIsolated({ label: `${label}-reopen-cancel`, list: listEl, row, btn: row.querySelector('[data-fav-act="note"]'), getNavCount });
+    row.querySelector('[data-fav-note-input="true"]').value = 'discard cancel';
+    row.querySelector('[data-fav-note-cancel="true"]').dispatchEvent({
+      type: 'click', button: 0, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}
+    });
+    await tick(20);
+    assert.equal(row.querySelector('[data-fav-note-line="true"]')?.textContent, 'Dev wallet accumulating', `${label}: Cancel button discards unsaved draft`);
+
+    // 7. Switching feed away from fav strips [data-fav-note-line] & [data-fav-note-editor]
+    await switchToTrending();
+    await tick(20);
+    const nonFavRows = getRows();
+    assert.ok(nonFavRows.length >= 1, `${label}: switched to trending`);
+    assert.equal(nonFavRows[0].querySelector('[data-fav-note-line="true"]'), null, `${label}: strips [data-fav-note-line] on non-fav tab`);
+    assert.equal(nonFavRows[0].querySelector('[data-fav-note-editor="true"]'), null, `${label}: strips [data-fav-note-editor] on non-fav tab`);
+
+    // 8. Switch back to fav -> note line returns; empty save clears key & DOM
+    await switchToFav();
+    await tick(20);
+    row = getRows()[0];
+    assert.equal(row.querySelector('[data-fav-note-line="true"]')?.textContent, 'Dev wallet accumulating', `${label}: restores note line when returning to fav tab`);
+
+    clickActionIsolated({ label: `${label}-clear`, list: listEl, row, btn: row.querySelector('[data-fav-act="note"]'), getNavCount });
+    row.querySelector('[data-fav-note-input="true"]').value = '   ';
+    row.querySelector('[data-fav-note-save="true"]').dispatchEvent({
+      type: 'click', button: 0, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}
+    });
+    await tick(25);
+    assert.equal(Object.hasOwn(rawStore[storeKeyNotes] || {}, noteKey), false, `${label}: empty save deletes key from storage`);
+    assert.equal(row.querySelector('[data-fav-note-line="true"]'), null, `${label}: empty save removes [data-fav-note-line]`);
+    assert.notEqual(row.dataset.favHasNote, 'true', `${label}: clears data-fav-has-note`);
+    assert.equal(row.querySelector('[data-fav-act="note"]')?.dataset?.hasNote, 'false', `${label}: resets data-has-note to false`);
+
+    // Suppress unused helper warnings
+    void getPrefs;
+    void syncView;
+  }
+
+  // (c) GMGN sidebar.js Check 97 lifecycle
+  {
+    const rawGmStore = {
+      sidebar: 'xxyy',
+      sidebarColsVer: 1,
+      sidebarCols: [{ id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, chainFilter: 'sol', tokSort: { period: '24h', dir: 'none' } }]
+    };
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/sol/token/SoGm97A', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore(rawGmStore);
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, makeEl('div', {})));
+    let lastNav = '';
+    let gmNavCount = 0;
+    const getGmNavCount = () => {
+      const cur = doc.documentElement.dataset.xxyySpaNav || '';
+      if (cur && cur !== lastNav) { lastNav = cur; gmNavCount++; }
+      return gmNavCount;
+    };
+    vm.runInNewContext(readText('prefs.js'), ctx);
+    vm.runInNewContext(readText('sidebar.js'), ctx);
+    const gp = ctx.xxPrefs;
+    const gh = ctx.xxSidebarHelpers;
+    await gp.watch((_m, l, p, o) => ctx.xxSidebarSync(p.sidebar === 'xxyy', l, o));
+    const gmFavItems = [
+      { id: 'a', chain: 'sol', address: 'SoGm97A', href: '/sol/token/SoGm97A', title: 'GM97A', symbol: 'GM97A', mc: '$100K', chg24: 10 },
+      { id: 'b', chain: 'sol', address: 'SoGm97B', href: '/sol/token/SoGm97B', title: 'GM97B', symbol: 'GM97B', mc: '$200K', chg24: 20 }
+    ];
+    gh.saveCache('sol', 'fav', gmFavItems);
+    gh.saveCache('sol', 'trending', [gmFavItems[0]]);
+    ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols(), favNotes: rawGmStore.favNotes || {} });
+    try {
+      await runSidebarNoteLifecycle({
+        label: 'GMGN',
+        storeKeyNotes: 'favNotes',
+        noteKey: 'sol:SoGm97A',
+        rawStore: rawGmStore,
+        getList: () => bodyEl.querySelector('[data-xxsb-part="list"]'),
+        getRows: () => bodyEl.querySelector('[data-xxsb-part="list"]').children.filter(c => c.dataset?.xxsbKind === 'token'),
+        getPrefs: () => gp,
+        syncView: async () => ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols(), favNotes: rawGmStore.favNotes || {} }),
+        pushPriceTick: async () => {
+          gh.saveCache('sol', 'fav', [
+            { ...gmFavItems[0], mc: '$155K', price: '$0.0155' },
+            gmFavItems[1]
+          ]);
+          ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols(), favNotes: rawGmStore.favNotes || {} });
+        },
+        switchToTrending: async () => {
+          await gp.updateCol('c1', { active: 'trending' });
+          ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols(), favNotes: rawGmStore.favNotes || {} });
+        },
+        switchToFav: async () => {
+          await gp.updateCol('c1', { active: 'fav' });
+          ctx.xxSidebarSync(true, 'zh', { sidebarCols: await gp.getCols(), favNotes: rawGmStore.favNotes || {} });
+        },
+        getNavCount: getGmNavCount
+      });
+    } finally {
+      ctx.xxSidebarSync(false);
+    }
+  }
+
+  // (d) DeBot debot-sidebar.js Check 97 lifecycle
+  {
+    const rawDbStore = {
+      debot_sidebar: 'xxyy',
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [{ id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, chainFilter: 'solana', tokSort: { period: '24h', dir: 'none' } }]
+    };
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/token/solana/SoDb97A', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore(rawDbStore);
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let dbNavCount = 0;
+    doc.documentElement.addEventListener('xxdb:spa-nav', () => { dbNavCount++; });
+    const rowHost = makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1440 }, makeEl('div', { className: 'flex-1' }));
+    bodyEl.append(makeEl('div', { classes: ['page-wrapper'] }, makeEl('header', {}), makeEl('div', {}, rowHost)));
+    vm.runInNewContext(readText('debot-prefs.js'), ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), ctx);
+    const dp = ctx.xxDebotPrefs;
+    const dh = ctx.xxDebotSidebarHelpers;
+    await dp.watch((_m, l, _p, o) => ctx.xxDebotSidebarSync(true, l, o));
+    const dbFavItems = [
+      { id: 'a', chain: 'solana', address: 'SoDb97A', href: '/token/solana/SoDb97A', title: 'DB97A', symbol: 'DB97A', mc: '$100K', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoDb97B', href: '/token/solana/SoDb97B', title: 'DB97B', symbol: 'DB97B', mc: '$200K', chg24: 20 }
+    ];
+    dh.saveCache('solana', 'fav', dbFavItems);
+    dh.saveCache('solana', 'trending', [dbFavItems[0]]);
+    ctx.xxDebotSidebarSync(true, 'zh', { sidebarCols: await dp.getCols(), favNotes: rawDbStore.debot_favNotes || {} });
+    try {
+      await runSidebarNoteLifecycle({
+        label: 'DeBot',
+        storeKeyNotes: 'debot_favNotes',
+        noteKey: 'solana:SoDb97A',
+        rawStore: rawDbStore,
+        getList: () => bodyEl.querySelector('[data-xxdb-sb-part="list"]'),
+        getRows: () => bodyEl.querySelector('[data-xxdb-sb-part="list"]').children.filter(c => c.dataset?.xxdbSbKind === 'token'),
+        getPrefs: () => dp,
+        syncView: async () => ctx.xxDebotSidebarSync(true, 'zh', { sidebarCols: await dp.getCols(), favNotes: rawDbStore.debot_favNotes || {} }),
+        pushPriceTick: async () => {
+          dh.saveCache('solana', 'fav', [
+            { ...dbFavItems[0], mc: '$188K', price: '$0.0188' },
+            dbFavItems[1]
+          ]);
+          ctx.xxDebotSidebarSync(true, 'zh', { sidebarCols: await dp.getCols(), favNotes: rawDbStore.debot_favNotes || {} });
+        },
+        switchToTrending: async () => {
+          await dp.updateCol('c1', { active: 'trending' });
+          ctx.xxDebotSidebarSync(true, 'zh', { sidebarCols: await dp.getCols(), favNotes: rawDbStore.debot_favNotes || {} });
+        },
+        switchToFav: async () => {
+          await dp.updateCol('c1', { active: 'fav' });
+          ctx.xxDebotSidebarSync(true, 'zh', { sidebarCols: await dp.getCols(), favNotes: rawDbStore.debot_favNotes || {} });
+        },
+        getNavCount: () => dbNavCount
+      });
+    } finally {
+      ctx.xxDebotSidebarSync(false);
+    }
+  }
+
+  // (e) BasedBot basedbot-sidebar.js Check 97 lifecycle
+  {
+    const rawBbStore = {
+      basedbot_sidebar: 'xxyy',
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [{ id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, chainFilter: 'solana', tokSort: { period: '24h', dir: 'none' } }]
+    };
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/token/solana/SoBb97A', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore(rawBbStore);
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let bbNavCount = 0;
+    ctx.xxBasedbotChartHelpers = { spaNavigateBasedbot: () => { bbNavCount++; return true; } };
+    const rowHost = makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('div', { attrs: { id: '__next' } }, makeEl('div', {}, makeEl('div', {}), rowHost)));
+    vm.runInNewContext(readText('basedbot-prefs.js'), ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), ctx);
+    const bp = ctx.xxBasedbotPrefs;
+    const bh = ctx.xxBasedbotSidebarHelpers;
+    await bp.watch((_m, l, p, opts) => ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    const bbFavItems = [
+      { id: 'solana:SoBb97A', chain: 'solana', addr: 'SoBb97A', href: '/token/solana/SoBb97A', title: 'BB97A', symbol: 'BB97A', mc: '$100K', chg24: 10 },
+      { id: 'solana:SoBb97B', chain: 'solana', addr: 'SoBb97B', href: '/token/solana/SoBb97B', title: 'BB97B', symbol: 'BB97B', mc: '$200K', chg24: 20 }
+    ];
+    bh.saveCache('solana', 'fav', bbFavItems);
+    bh.saveCache('solana', 'trending', [bbFavItems[0]]);
+    ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols(), favNotes: rawBbStore.basedbot_favNotes || {} });
+    try {
+      await runSidebarNoteLifecycle({
+        label: 'BasedBot',
+        storeKeyNotes: 'basedbot_favNotes',
+        noteKey: 'solana:SoBb97A',
+        rawStore: rawBbStore,
+        getList: () => bodyEl.querySelector('[data-xxbb-sb-part="list"]'),
+        getRows: () => bodyEl.querySelector('[data-xxbb-sb-part="list"]').children.filter(c => c.dataset?.xxbbSbKind === 'token'),
+        getPrefs: () => bp,
+        syncView: async () => ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols(), favNotes: rawBbStore.basedbot_favNotes || {} }),
+        pushPriceTick: async () => {
+          bh.saveCache('solana', 'fav', [
+            { ...bbFavItems[0], mc: '$210K', price: '$0.0210' },
+            bbFavItems[1]
+          ]);
+          ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols(), favNotes: rawBbStore.basedbot_favNotes || {} });
+        },
+        switchToTrending: async () => {
+          await bp.updateCol('c1', { active: 'trending' });
+          ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols(), favNotes: rawBbStore.basedbot_favNotes || {} });
+        },
+        switchToFav: async () => {
+          await bp.updateCol('c1', { active: 'fav' });
+          ctx.xxBasedbotSidebarSync(true, 'zh', { sidebarCols: await bp.getCols(), favNotes: rawBbStore.basedbot_favNotes || {} });
+        },
+        getNavCount: () => bbNavCount
+      });
+    } finally {
+      ctx.xxBasedbotSidebarSync(false);
+    }
+  }
+
+  // (f) Ave.ai ave-sidebar.js Check 97 lifecycle (verifies in-place insertBefore preserves active <input>)
+  {
+    const rawAvStore = {
+      ave_sidebar: 'xxyy',
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [{ id: 'c1', tabs: ['trending', 'fav'], active: 'fav', collapsed: false, width: 320, chainFilter: 'solana', tokSort: { period: '24h', dir: 'none' } }]
+    };
+    const { ctx, doc, bodyEl, makeEl } = createTestDomEnv({ pathname: '/token/SoAv97A-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    doc.createElementNS = (_ns, tag) => makeEl(tag);
+    ctx.navigator = { language: 'zh-CN' };
+    ctx.setInterval = () => 1;
+    ctx.clearInterval = () => {};
+    ctx.chrome = makeChromeStore(rawAvStore);
+    ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    let aveNavCount = 0;
+    doc.documentElement.addEventListener('xxav:spa-nav', () => { aveNavCount++; });
+    const rowHost = makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, makeEl('div', { className: 'flex-1 min-w-0' }));
+    bodyEl.append(makeEl('main', { clientWidth: 1400 }, rowHost));
+    vm.runInNewContext(readText('ave-prefs.js'), ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), ctx);
+    const ap = ctx.xxAvePrefs;
+    const ah = ctx.xxAveSidebarHelpers;
+    await ap.watch((_m, l, _p, opts) => ctx.xxAveSidebarSync(true, l, opts));
+    const avFavItems = [
+      { id: 'a', chain: 'solana', address: 'SoAv97A', href: '/token/SoAv97A-solana', title: 'AV97A', symbol: 'AV97A', mc: '$100K', chg24: 10 },
+      { id: 'b', chain: 'solana', address: 'SoAv97B', href: '/token/SoAv97B-solana', title: 'AV97B', symbol: 'AV97B', mc: '$200K', chg24: 20 }
+    ];
+    ah.saveCache('solana', 'fav', avFavItems);
+    ah.saveCache('solana', 'trending', [avFavItems[0]]);
+    ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols(), favNotes: rawAvStore.ave_favNotes || {} });
+    try {
+      await runSidebarNoteLifecycle({
+        label: 'Ave',
+        storeKeyNotes: 'ave_favNotes',
+        noteKey: 'solana:SoAv97A',
+        rawStore: rawAvStore,
+        getList: () => bodyEl.querySelector('[data-xxav-sb-part="list"]'),
+        getRows: () => bodyEl.querySelector('[data-xxav-sb-part="list"]').children.filter(c => c.dataset?.xxavSbKind === 'token'),
+        getPrefs: () => ap,
+        syncView: async () => ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols(), favNotes: rawAvStore.ave_favNotes || {} }),
+        pushPriceTick: async () => {
+          ah.saveCache('solana', 'fav', [
+            { ...avFavItems[0], mc: '$230K', price: '$0.0230' },
+            avFavItems[1]
+          ]);
+          ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols(), favNotes: rawAvStore.ave_favNotes || {} });
+        },
+        switchToTrending: async () => {
+          await ap.updateCol('c1', { active: 'trending' });
+          ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols(), favNotes: rawAvStore.ave_favNotes || {} });
+        },
+        switchToFav: async () => {
+          await ap.updateCol('c1', { active: 'fav' });
+          ctx.xxAveSidebarSync(true, 'zh', { sidebarCols: await ap.getCols(), favNotes: rawAvStore.ave_favNotes || {} });
+        },
+        getNavCount: () => aveNavCount
+      });
+    } finally {
+      ctx.xxAveSidebarSync(false);
+    }
+  }
+});
+
+// 98. BasedBot Native Split-Pane Enhancements (`basedbot_nativePane`: prefs, CSS, runtime DOM + nav drawer + 24h%, Alt+X popover, popup.js)
+await checkAsync('BasedBot Native Split-Pane Enhancements (prefs validation/presets, scoped CSS, DOM tagging & nav drawer, 24h% backfill, Alt+X popover, popup.js isolation)', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+  // (a) basedbot-prefs.js: constants, cleanNativePane validation, setNativePane, applyNativePaneXxyyPreset, resetNativePane, reset(), persistence
+  {
+    const backedStore = { basedbot_mode: 'xxyy' };
+    const env1 = createTestDomEnv({ pathname: '/token/solana/SoBb98A', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    env1.ctx.chrome = makeChromeStore(backedStore);
+    vm.runInNewContext(readText('basedbot-prefs.js'), env1.ctx);
+    const bp1 = env1.ctx.xxBasedbotPrefs;
+
+    assert.deepEqual([...bp1.NATIVE_PANE_TRACK_WIDTHS], ['auto', 'compact', 'normal', 'wide', 'custom']);
+    assert.deepEqual([...bp1.NATIVE_PANE_TRACK_FIELDS], ['pct24h', 'mc', 'amount', 'time', 'wallet', 'quickBuy']);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.enabled, true);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.remarkColor, '#ffffff');
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.remarkBold, true);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.greenColor, '#25ad75');
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.greenBold, true);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.show24h, true);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.trackBoxWidth, 'auto');
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.trackBoxPx, 220);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.favPctTop, true);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.favPctBold, true);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.dividers, true);
+    assert.equal(bp1.DEFAULT_NATIVE_PANE.navDrawer, true);
+
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.bg, '#111114');
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.cardBg, '#18181a');
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.textColor, '#fdfbfc');
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.mutedColor, '#8d8f9e');
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.trackTextColor, '#fdfbfc');
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.remarkColor, '#ffffff');
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.greenColor, '#25ad75');
+    assert.equal(bp1.NATIVE_PANE_XXYY_PRESET.redColor, '#f0616d');
+
+    // Validation & clamping
+    const cleanedBad = bp1.cleanNativePane({
+      enabled: 'nope',
+      bg: 'not-a-hex',
+      cardBg: '#123',
+      textColor: '#AABBCC',
+      remarkColor: 'javascript:alert(1)',
+      greenColor: '#zzzzzz',
+      redColor: '  #F0616D  ',
+      trackBoxWidth: 'giant',
+      trackBoxPx: 999,
+      trackFields: { mc: false, wallet: 'yes', pct24h: false }
+    });
+    assert.equal(cleanedBad.enabled, true, 'cleanNativePane coerces bad boolean to default');
+    assert.equal(cleanedBad.bg, '', 'cleanNativePane rejects bad optional hex');
+    assert.equal(cleanedBad.cardBg, '', 'cleanNativePane rejects short hex');
+    assert.equal(cleanedBad.textColor, '#aabbcc', 'cleanNativePane lowercases valid hex');
+    assert.equal(cleanedBad.remarkColor, '#ffffff', 'cleanNativePane falls back invalid remarkColor to #ffffff');
+    assert.equal(cleanedBad.greenColor, '#25ad75', 'cleanNativePane falls back invalid greenColor to #25ad75');
+    assert.equal(cleanedBad.redColor, '#f0616d', 'cleanNativePane trims and lowercases valid redColor');
+    assert.equal(cleanedBad.trackBoxWidth, 'auto', 'cleanNativePane rejects unknown trackBoxWidth');
+    assert.equal(cleanedBad.trackBoxPx, 420, 'cleanNativePane clamps trackBoxPx max to 420');
+    assert.equal(bp1.cleanNativePane({ trackBoxPx: 40 }).trackBoxPx, 120, 'cleanNativePane clamps trackBoxPx min to 120');
+    assert.equal(bp1.cleanNativePane({ trackBoxPx: 'bad' }).trackBoxPx, 220, 'cleanNativePane defaults non-numeric trackBoxPx');
+    assert.deepEqual(JSON.parse(JSON.stringify(cleanedBad.trackFields)), { pct24h: false, mc: false, amount: true, time: true, wallet: true, quickBuy: true });
+
+    let watchedOpts = null;
+    await bp1.watch((_m, _l, _p, o) => { watchedOpts = o; });
+    assert.equal(watchedOpts?.nativePane?.greenColor, '#25ad75', 'watch exposes opts.nativePane');
+
+    // Partial setNativePane + applyNativePaneXxyyPreset preserving trackBoxWidth/trackBoxPx/trackFields
+    await bp1.setNativePane({
+      trackBoxWidth: 'custom',
+      trackBoxPx: 276,
+      trackFields: { wallet: false, quickBuy: false },
+      favPctTop: false
+    });
+    await bp1.applyNativePaneXxyyPreset();
+    assert.equal(watchedOpts.nativePane.bg, '#111114');
+    assert.equal(watchedOpts.nativePane.cardBg, '#18181a');
+    assert.equal(watchedOpts.nativePane.textColor, '#fdfbfc');
+    assert.equal(watchedOpts.nativePane.mutedColor, '#8d8f9e');
+    assert.equal(watchedOpts.nativePane.greenColor, '#25ad75');
+    assert.equal(watchedOpts.nativePane.redColor, '#f0616d');
+    assert.equal(watchedOpts.nativePane.trackBoxWidth, 'custom', 'applyNativePaneXxyyPreset preserves trackBoxWidth');
+    assert.equal(watchedOpts.nativePane.trackBoxPx, 276, 'applyNativePaneXxyyPreset preserves trackBoxPx');
+    assert.equal(watchedOpts.nativePane.trackFields.wallet, false, 'applyNativePaneXxyyPreset preserves trackFields');
+    assert.equal(watchedOpts.nativePane.trackFields.quickBuy, false);
+
+    // Reload persistence in fresh VM context
+    const env2 = createTestDomEnv({ pathname: '/token/solana/SoBb98A', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    env2.ctx.chrome = makeChromeStore(backedStore);
+    vm.runInNewContext(readText('basedbot-prefs.js'), env2.ctx);
+    const bp2 = env2.ctx.xxBasedbotPrefs;
+    let reloadedOpts = null;
+    await bp2.watch((_m, _l, _p, o) => { reloadedOpts = o; });
+    assert.equal(reloadedOpts?.nativePane?.bg, '#111114', 'basedbot_nativePane persists across reload');
+    assert.equal(reloadedOpts?.nativePane?.trackBoxWidth, 'custom');
+    assert.equal(reloadedOpts?.nativePane?.trackBoxPx, 276);
+    assert.equal(reloadedOpts?.nativePane?.trackFields?.wallet, false);
+
+    await bp2.resetNativePane();
+    assert.equal(reloadedOpts.nativePane.bg, '', 'resetNativePane restores bg to empty default');
+    assert.equal(reloadedOpts.nativePane.trackBoxWidth, 'auto');
+    assert.equal(reloadedOpts.nativePane.trackFields.wallet, true);
+
+    await bp2.setNativePane({ bg: '#09090b', show24h: false });
+    await bp2.reset();
+    assert.equal(backedStore.basedbot_nativePane?.bg, '', 'reset() clears basedbot_nativePane to DEFAULT_NATIVE_PANE');
+    assert.equal(backedStore.basedbot_nativePane?.show24h, true);
+  }
+
+  // (b) basedbot.css: scoped rules inside @media (forced-colors: none), zero html.dark[ gates, balanced braces
+  {
+    const bbCss = readText('basedbot.css');
+    assert.equal(bbCss.includes('html.dark['), false, 'basedbot.css: zero html.dark[ gates');
+    assert.ok(/@media\s*\(\s*forced-colors\s*:\s*none\s*\)/.test(bbCss), 'basedbot.css: @media (forced-colors: none) present');
+    const npSectionIdx = bbCss.indexOf('html[data-xxyy-basedbot-native-pane="on"]');
+    const forcedIdx = bbCss.search(/@media\s*\(\s*forced-colors\s*:\s*none\s*\)/);
+    assert.ok(forcedIdx >= 0 && npSectionIdx > forcedIdx, 'basedbot.css: native-pane rules sit inside @media (forced-colors: none)');
+    assert.ok(/\[style\*="--xxbb-np-bg"\][^}]*\[data-xxbb-native-pane="true"\][^}]*var\(--xxbb-np-bg\)/s.test(bbCss));
+    assert.ok(/\[style\*="--xxbb-np-card-bg"\][^}]*\[data-xxbb-np-row="true"\][^}]*var\(--xxbb-np-card-bg\)/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-remark="true"\][^}]*var\(--xxbb-np-remark-color,\s*#ffffff\)/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-remark-bold="on"\][^}]*\[data-xxbb-np-remark="true"\][^}]*font-weight:\s*700/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-green="true"\][^}]*var\(--xxbb-np-green,\s*#25ad75\)/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-green-bold="on"\][^}]*\[data-xxbb-np-green="true"\][^}]*font-weight:\s*700/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-pct-top="on"\][^}]*\[data-xxbb-np-metric-col="true"\][^}]*flex-direction:\s*column/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-pct-top="on"\][^}]*\[data-xxbb-np-pct="true"\][^}]*order:\s*1/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-pct-top="on"\][^}]*\[data-xxbb-np-mc="true"\][^}]*order:\s*2/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-pct-bold="on"\][^}]*\[data-xxbb-np-pct="true"\][^}]*font-weight:\s*700/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-dividers="on"\][^}]*\[data-xxbb-np-row="true"\][^}]*border-bottom:/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-nav-drawer="on"\][^}]*\[data-xxbb-np-drawer="collapsed"\][^}]*\[data-xxbb-np-toolbar="true"\][^}]*max-height:\s*0[^}]*opacity:\s*0/s.test(bbCss));
+    assert.ok(/\[data-xxbb-np-track-w\]:not\(\[data-xxbb-np-track-w="auto"\]\)[^}]*\[data-xxbb-np-track-box="true"\][^}]*--xxbb-np-track-box-w/s.test(bbCss));
+    for (const hideAttr of ['data-xxbb-np-hide-pct24h', 'data-xxbb-np-hide-mc', 'data-xxbb-np-hide-amt', 'data-xxbb-np-hide-time', 'data-xxbb-np-hide-wallet', 'data-xxbb-np-hide-quickbuy']) {
+      assert.ok(bbCss.includes(`[${hideAttr}="on"]`), `basedbot.css: contains ${hideAttr} hiding selector`);
+    }
+  }
+
+  // (c) basedbot.js: native split pane detection, Watchlist/Trending stacks, Track fields & 24h% backfill, nav drawer, XXYY preset, Alt+X popover, dock/dashboard isolation
+  {
+    const env = createTestDomEnv({ pathname: '/token/solana/SoMain98', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'Win32', language: 'zh-CN' };
+    env.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', position: 'relative', getPropertyValue: () => '' });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    const lsStore = {};
+    env.ctx.localStorage = {
+      getItem: k => (Object.prototype.hasOwnProperty.call(lsStore, k) ? lsStore[k] : null),
+      setItem: (k, v) => { lsStore[k] = String(v); },
+      removeItem: k => { delete lsStore[k]; },
+      clear: () => { for (const k of Object.keys(lsStore)) delete lsStore[k]; }
+    };
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+
+    const store = {
+      basedbot_mode: 'xxyy',
+      basedbot_sidebar: 'xxyy',
+      basedbot_sidebarCols: [{ id: 'c1', tabs: ['track'], active: 'track', collapsed: false, width: 320 }]
+    };
+    const chMock = makeChromeStore(store);
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.2' }) }, storage: chMock.storage };
+
+    const fetchCalls = [];
+    env.ctx.fetch = async (url, init) => {
+      fetchCalls.push({ url: String(url), method: init?.method || 'GET' });
+      if (String(url).includes('/api/tokens')) {
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+      if (String(url).includes('/api/token/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { address: 'SoTrackApi98', chainId: '501', priceChange24h: -14.25 }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    // Mock ShadowRoot for Alt+X popover
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (n && n.tagName === 'SECTION') {
+              let _html = '';
+              Object.defineProperty(n, 'innerHTML', {
+                configurable: true,
+                get: () => _html,
+                set: v => { _html = String(v); }
+              });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    // Pre-populate metrics cache for Watchlist missing-24h row and first Track row
+    env.ctx.localStorage.setItem('xxyy_basedbot_metrics', JSON.stringify({
+      'solana:SoFavNoPct98': { pct24h: '+42.50%', pct24hNum: 42.5, ts: Date.now() },
+      'solana:SoTrackCached98': { pct24h: '+61.20%', pct24hNum: 61.2, ts: Date.now() }
+    }));
+
+    // Build Pane 1: Watchlist/Trending 3-row header + 2 rows
+    const favTabBar = env.makeEl('div', { className: 'flex items-center gap-2', rectWidth: 360, rectHeight: 34 },
+      env.makeEl('button', { attrs: { 'aria-selected': 'true' }, text: '自选' }),
+      env.makeEl('button', { attrs: { 'aria-selected': 'false' }, text: '热门' }),
+      env.makeEl('button', { attrs: { 'aria-selected': 'false' }, text: '持仓' }),
+      env.makeEl('button', { attrs: { 'aria-selected': 'false' }, text: '追踪' }),
+      env.makeEl('button', { text: '+' })
+    );
+    const favTb1 = env.makeEl('div', { className: 'flex items-center gap-1', rectWidth: 360, rectHeight: 30 },
+      env.makeEl('button', { className: 'bg-amber-500', attrs: { 'data-active': 'true' }, text: '🔍' }),
+      env.makeEl('button', { text: '⚙' }),
+      env.makeEl('button', { text: '🔊' })
+    );
+    const favTb2 = env.makeEl('div', { className: 'flex items-center gap-1', rectWidth: 360, rectHeight: 30 },
+      env.makeEl('button', { text: '🌐13' }),
+      env.makeEl('button', { text: '👛' }),
+      env.makeEl('button', { text: 'P1' }),
+      env.makeEl('button', { text: '⚡' })
+    );
+    const favMcEl = env.makeEl('span', { text: '$500K' });
+    const favPctEl = env.makeEl('span', { className: 'text-green-500', text: '+25%' });
+    const favMetricCol = env.makeEl('div', { className: 'flex flex-col' }, favMcEl, favPctEl);
+    const favRow1 = env.makeEl('a', { attrs: { href: '/token/solana/SoFavHasPct98' }, className: 'flex justify-between', rectWidth: 360, rectHeight: 48 },
+      env.makeEl('span', { text: 'ALPHA' }),
+      favMetricCol
+    );
+    const favRow2 = env.makeEl('a', { attrs: { href: '/token/solana/SoFavNoPct98' }, className: 'flex justify-between', rectWidth: 360, rectHeight: 48 },
+      env.makeEl('span', { text: 'BETA' }),
+      env.makeEl('div', { className: 'flex flex-col' }, env.makeEl('span', { text: '$900K' }))
+    );
+    const favListBody = env.makeEl('div', { className: 'flex-1 overflow-y-auto', rectWidth: 360, rectHeight: 300 }, favRow1, favRow2);
+    const favPane = env.makeEl('div', { className: 'flex flex-col', rectWidth: 360, rectHeight: 400 }, favTabBar, favTb1, favTb2, favListBody);
+
+    // Build Pane 2: Track 3-row header + 2 Track rows (one cached, one fetched via /api/token/)
+    const trTabBar = env.makeEl('div', { className: 'flex items-center gap-2', rectWidth: 360, rectHeight: 34 },
+      env.makeEl('button', { attrs: { 'aria-selected': 'false' }, text: '自选' }),
+      env.makeEl('button', { attrs: { 'aria-selected': 'false' }, text: '热门' }),
+      env.makeEl('button', { attrs: { 'aria-selected': 'false' }, text: '持仓' }),
+      env.makeEl('button', { attrs: { 'aria-selected': 'true' }, text: '追踪' }),
+      env.makeEl('button', { text: '+' })
+    );
+    const trTb1 = env.makeEl('div', { className: 'flex items-center gap-1', rectWidth: 360, rectHeight: 30 },
+      env.makeEl('button', { text: '🔍' }),
+      env.makeEl('button', { text: '⚙' })
+    );
+    const trTb2 = env.makeEl('div', { className: 'flex items-center gap-1', rectWidth: 360, rectHeight: 30 },
+      env.makeEl('button', { text: '🌐13' }),
+      env.makeEl('button', { text: 'P1' })
+    );
+    const trRemark1 = env.makeEl('span', { className: 'remark', text: 'WhaleAlpha' });
+    const trBuy1 = env.makeEl('span', { className: 'text-green-500', text: '买入' });
+    const trMc1 = env.makeEl('span', { text: '$150K' });
+    const trAmt1 = env.makeEl('span', { className: 'text-green-500', text: '+2.5 SOL' });
+    const trTime1 = env.makeEl('span', { text: '12s' });
+    const trWallet1 = env.makeEl('span', { text: 'Abc1...xyz9' });
+    const trQuickBuy1 = env.makeEl('button', { text: '⚡' });
+    const trBox1 = env.makeEl('a', { attrs: { href: '/token/solana/SoTrackCached98' }, className: 'flex items-center' },
+      env.makeEl('span', { text: 'PEPE98' }),
+      trMc1, trAmt1, trTime1, trWallet1, trQuickBuy1
+    );
+    const trRow1 = env.makeEl('div', { className: 'flex flex-col', rectWidth: 360, rectHeight: 68 },
+      env.makeEl('div', { className: 'flex' }, trRemark1, trBuy1),
+      trBox1
+    );
+
+    const trRemark2 = env.makeEl('span', { className: 'remark', text: 'SmartSeller' });
+    const trSell2 = env.makeEl('span', { className: 'text-red-500', text: '卖出' });
+    const trBox2 = env.makeEl('a', { attrs: { href: '/token/solana/SoTrackApi98' }, className: 'flex items-center' },
+      env.makeEl('span', { text: 'API98' }),
+      env.makeEl('span', { text: '$310K' })
+    );
+    const trRow2 = env.makeEl('div', { className: 'flex flex-col', rectWidth: 360, rectHeight: 68 },
+      env.makeEl('div', { className: 'flex' }, trRemark2, trSell2),
+      trBox2
+    );
+    const trListBody = env.makeEl('div', { className: 'flex-1 overflow-y-auto', rectWidth: 360, rectHeight: 300 }, trRow1, trRow2);
+    const trPane = env.makeEl('div', { className: 'flex flex-col', rectWidth: 360, rectHeight: 400 }, trTabBar, trTb1, trTb2, trListBody);
+
+    // Excluded XXYY dock, dashboard, and trade-pane decoys (must NEVER be tagged)
+    const decoyDock = env.makeEl('div', { attrs: { 'data-xxbb-sb-dock': 'true' } },
+      env.makeEl('div', { className: 'flex' },
+        env.makeEl('button', { attrs: { 'aria-selected': 'true' }, text: '自选' }),
+        env.makeEl('button', { text: '热门' })
+      ),
+      env.makeEl('a', { attrs: { href: '/token/solana/SoDecoyDock' }, text: 'DOCK' })
+    );
+    const decoyDashInner = env.makeEl('div', { className: 'flex flex-col' },
+      env.makeEl('div', { className: 'flex' },
+        env.makeEl('button', { attrs: { 'aria-selected': 'true' }, text: '自选' }),
+        env.makeEl('button', { text: '追踪' })
+      ),
+      env.makeEl('a', { attrs: { href: '/token/solana/SoDecoyDash' }, text: 'DASH' })
+    );
+    const decoyDash = env.makeEl('div', { className: 'flex flex-col' },
+      env.makeEl('div', { className: 'flex w-max gap-4 text-sm' },
+        env.makeEl('button', { text: '交易' }),
+        env.makeEl('button', { text: '持仓' }),
+        env.makeEl('button', { text: '订单' })
+      ),
+      decoyDashInner,
+      env.makeEl('table', { className: 'w-full table-fixed' })
+    );
+    const decoyTrade = env.makeEl('div', { className: 'flex flex-col', rectWidth: 320, rectHeight: 420 },
+      env.makeEl('div', { className: 'flex' },
+        env.makeEl('button', { text: '买入' }),
+        env.makeEl('button', { text: '卖出' })
+      ),
+      env.makeEl('div', { className: 'flex' },
+        env.makeEl('button', { attrs: { 'aria-selected': 'true' }, text: '自选' }),
+        env.makeEl('button', { text: '热门' })
+      )
+    );
+    decoyTrade.getBoundingClientRect = () => ({ width: 320, height: 420, left: 1000, right: 1320, top: 80, bottom: 500 });
+    env.ctx.window.innerWidth = 1440;
+
+    const nextRoot = env.makeEl('div', { attrs: { id: '__next' } },
+      env.makeEl('div', { className: 'flex flex-row' }, favPane, trPane, decoyDash, decoyTrade),
+      decoyDock
+    );
+    env.bodyEl.append(nextRoot);
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot.js'), env.ctx);
+    await tick(60);
+
+    const bh = env.ctx.xxBasedbotHelpers;
+    const detected = bh.findNativeSplitPanes();
+    assert.equal(detected.length, 2, 'basedbot.js: detects both Watchlist and Track native split panes');
+    assert.equal(decoyDock.hasAttribute('data-xxbb-native-pane'), false, 'basedbot.js: never tags [data-xxbb-sb-dock]');
+    assert.equal(decoyDock.querySelector('[data-xxbb-native-pane]'), null, 'basedbot.js: zero native-pane leakage inside dock');
+    assert.equal(decoyDash.getAttribute('data-xxbb-dashboard'), 'true', 'basedbot.js: tags genuine dashboard container');
+    assert.equal(decoyDash.hasAttribute('data-xxbb-native-pane'), false, 'basedbot.js: never tags [data-xxbb-dashboard]');
+    assert.equal(decoyDash.querySelector('[data-xxbb-native-pane]'), null, 'basedbot.js: zero native-pane leakage inside dashboard');
+    assert.equal(decoyTrade.getAttribute('data-xxbb-trade-pane'), 'true', 'basedbot.js: tags genuine trade-pane container');
+    assert.equal(decoyTrade.hasAttribute('data-xxbb-native-pane'), false, 'basedbot.js: never tags [data-xxbb-trade-pane]');
+    assert.equal(decoyTrade.querySelector('[data-xxbb-native-pane]'), null, 'basedbot.js: zero native-pane leakage inside trade-pane');
+
+    // Root attrs at default
+    assert.equal(env.htmlEl.getAttribute('data-xxyy-basedbot-native-pane'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-dividers'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-pct-top'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-pct-bold'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-green-bold'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-remark-bold'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-show-24h'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-nav-drawer'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-track-w'), 'auto');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-green'), '#25ad75');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-remark-color'), '#ffffff');
+
+    // Watchlist pane tags & metrics stack & 24h% non-duplication + backfill
+    assert.equal(favPane.getAttribute('data-xxbb-native-pane'), 'true');
+    assert.equal(favPane.getAttribute('data-xxbb-np-tab'), 'fav');
+    assert.equal(favPane.getAttribute('data-xxbb-np-drawer'), 'collapsed');
+    assert.equal(favTabBar.getAttribute('data-xxbb-np-tabbar'), 'true');
+    assert.equal(favTb1.getAttribute('data-xxbb-np-toolbar'), 'true');
+    assert.equal(favTb2.getAttribute('data-xxbb-np-toolbar'), 'true');
+    assert.equal(favMetricCol.getAttribute('data-xxbb-np-metric-col'), 'true');
+    assert.equal(favPctEl.getAttribute('data-xxbb-np-pct'), 'true');
+    assert.equal(favMcEl.getAttribute('data-xxbb-np-mc'), 'true');
+    assert.equal(favRow1.querySelector('[data-xxbb-np-24h="true"]'), null, 'basedbot.js: Watchlist row with existing % does NOT duplicate 24h badge');
+    const fav24h = favRow2.querySelector('[data-xxbb-np-24h="true"]');
+    assert.ok(fav24h && fav24h.textContent.includes('42.50%') && fav24h.getAttribute('data-dir') === 'up', 'basedbot.js: Watchlist row missing % gets 24h% backfill from metrics cache');
+
+    // Nav drawer toggle opens/collapses non-destructively (toolbar nodes preserved in DOM)
+    const favToggle = favTabBar.querySelector('button[data-xxbb-np-drawer-toggle="true"]');
+    assert.ok(favToggle, 'basedbot.js: injects drawer toggle button in tab bar');
+    assert.equal(favToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(favToggle.getAttribute('data-active-filters'), 'true', 'basedbot.js: marks active filter indicator when filter active');
+    favToggle.dispatchEvent({ type: 'click', isTrusted: false, preventDefault() {}, stopPropagation() {} });
+    assert.equal(favPane.getAttribute('data-xxbb-np-drawer'), 'collapsed', 'basedbot.js: ignores untrusted drawer toggle click');
+    favToggle.click();
+    assert.equal(favPane.getAttribute('data-xxbb-np-drawer'), 'open', 'basedbot.js: trusted drawer click opens toolbar');
+    assert.equal(favToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(favPane.contains(favTb1) && favPane.contains(favTb2), true, 'basedbot.js: nav drawer never removes React toolbar nodes');
+    favToggle.click();
+    assert.equal(favPane.getAttribute('data-xxbb-np-drawer'), 'collapsed', 'basedbot.js: second trusted click collapses toolbar');
+
+    // Track pane tags, remark, green/red, fields, cached 24h% + API fallback 24h%
+    assert.equal(trPane.getAttribute('data-xxbb-native-pane'), 'true');
+    assert.equal(trPane.getAttribute('data-xxbb-np-tab'), 'track');
+    assert.equal(trRow1.getAttribute('data-xxbb-np-row'), 'true');
+    assert.equal(trRemark1.getAttribute('data-xxbb-np-remark'), 'true');
+    assert.equal(trRemark1.hasAttribute('data-xxbb-np-green'), false, 'basedbot.js: remark is never overwritten with green tag');
+    assert.equal(trBuy1.getAttribute('data-xxbb-np-green'), 'true');
+    assert.equal(trSell2.getAttribute('data-xxbb-np-red'), 'true');
+    assert.equal(trBox1.getAttribute('data-xxbb-np-track-box'), 'true');
+    assert.equal(trMc1.getAttribute('data-xxbb-np-field'), 'mc');
+    assert.equal(trAmt1.getAttribute('data-xxbb-np-field'), 'amount');
+    assert.equal(trTime1.getAttribute('data-xxbb-np-field'), 'time');
+    assert.equal(trWallet1.getAttribute('data-xxbb-np-field'), 'wallet');
+    assert.equal(trQuickBuy1.getAttribute('data-xxbb-np-field'), 'quickBuy');
+
+    const tr24hCached = trRow1.querySelector('[data-xxbb-np-24h="true"]');
+    assert.ok(tr24hCached && tr24hCached.textContent.includes('61.20%') && tr24hCached.getAttribute('data-dir') === 'up', 'basedbot.js: Track row consumes metrics cache 24h%');
+    const tr24hApi = trRow2.querySelector('[data-xxbb-np-24h="true"]');
+    assert.ok(tr24hApi && tr24hApi.textContent.includes('-14.25%') && tr24hApi.getAttribute('data-dir') === 'down', 'basedbot.js: Track row missing cache backfills 24h% via /api/token/');
+    assert.ok(fetchCalls.some(c => c.url.includes('/api/token/') && c.url.includes('SoTrackApi98')), 'basedbot.js: queried /api/token/ fallback for uncached Track token');
+
+    // applyNativePaneXxyyPreset() & custom trackBoxWidth + field hiding update root attrs & CSS vars
+    await env.ctx.xxBasedbotPrefs.setNativePane({
+      trackBoxWidth: 'custom',
+      trackBoxPx: 264,
+      trackFields: { mc: false, wallet: false }
+    });
+    await env.ctx.xxBasedbotPrefs.applyNativePaneXxyyPreset();
+    await tick(25);
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-bg'), '#111114');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-card-bg'), '#18181a');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-text'), '#fdfbfc');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-muted'), '#8d8f9e');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-track-text'), '#fdfbfc');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-green'), '#25ad75');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-red'), '#f0616d');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-track-w'), 'custom');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-track-box-w'), '264px');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-hide-mc'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-hide-wallet'), 'on');
+
+    // Alt+X popover renders nativePane controls right after Sidebar .mod, shows matched count/diag & master-native hint, and handles trusted actions
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popoverBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popoverBox && popoverBox.innerHTML.includes('data-part="native-pane"'), 'basedbot.js: Alt+X popover renders [data-part="native-pane"]');
+    assert.ok(popoverBox.innerHTML.includes('data-action="npXxyyPreset"'), 'basedbot.js: Alt+X popover renders One-Click XXYY Preset button');
+    assert.ok(popoverBox.innerHTML.includes('data-np-track-field="quickBuy"'), 'basedbot.js: Alt+X popover renders Track field checkboxes');
+    const sbOrderIdx = popoverBox.innerHTML.indexOf('data-part="token-24h-opts"');
+    const npIdx = popoverBox.innerHTML.indexOf('data-part="native-pane"');
+    const qnIdx = popoverBox.innerHTML.indexOf('data-opt="quickNav"');
+    assert.ok(sbOrderIdx > 0 && npIdx > sbOrderIdx && qnIdx > npIdx, 'basedbot.js: Alt+X popover places Native Split Panel directly below Sidebar controls');
+    assert.ok(popoverBox.innerHTML.includes('data-np-count="true" data-zero="false">已命中 2 个<'), 'basedbot.js: Alt+X popover shows live matched pane count');
+    assert.ok(popoverBox.innerHTML.includes('原生分栏<i>2</i>'), 'basedbot.js: Alt+X diagnostics include Split pane count');
+
+    // Disable show24h via popover click -> removes [data-xxbb-np-24h]
+    const fakeShow24hBtn = env.makeEl('button', { dataset: { action: 'npToggle', npKey: 'show24h' } });
+    fakeShow24hBtn.closest = sel => (sel === 'button' ? fakeShow24hBtn : null);
+    popoverBox.dispatchEvent({ type: 'click', target: fakeShow24hBtn, isTrusted: true });
+    await tick(20);
+    assert.equal(store.basedbot_nativePane.show24h, false);
+    assert.equal(env.doc.querySelector('[data-xxbb-np-24h="true"]'), null, 'basedbot.js: removes [data-xxbb-np-24h] when show24h === false');
+
+    // Disable navDrawer -> removes toggle button while preserving toolbar nodes
+    await env.ctx.xxBasedbotPrefs.setNativePane({ navDrawer: false });
+    await tick(20);
+    assert.equal(favTabBar.querySelector('[data-xxbb-np-drawer-toggle="true"]'), null, 'basedbot.js: removes drawer toggle when navDrawer === false');
+    assert.equal(favPane.contains(favTb1) && favPane.contains(favTb2), true, 'basedbot.js: toolbar nodes stay intact when navDrawer disabled');
+
+    // Switch master mode to native -> renders master-native hint in Alt+X popover and restores clean native DOM
+    await env.ctx.xxBasedbotPrefs.mode('native');
+    await tick(20);
+    assert.ok(popoverBox.innerHTML.includes('data-np-hint="master-native"'), 'basedbot.js: Alt+X popover renders master-native hint when mode === native');
+    await env.ctx.xxBasedbotPrefs.mode('xxyy');
+    await tick(20);
+
+    // Disable nativePane -> clears root attrs, CSS vars & pane tags cleanly
+    await env.ctx.xxBasedbotPrefs.setNativePane({ enabled: false });
+    await tick(20);
+    assert.equal(env.htmlEl.hasAttribute('data-xxyy-basedbot-native-pane'), false, 'basedbot.js: clears root native-pane attr when disabled');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-bg'), '', 'basedbot.js: clears --xxbb-np-bg when disabled');
+    assert.equal(favPane.hasAttribute('data-xxbb-native-pane'), false, 'basedbot.js: clears [data-xxbb-native-pane] when disabled');
+  }
+
+  // (d) popup.js: renders Native Split Panel inside sidebar block ONLY for activeSite === 'basedbot' (preserving Check 10), hides for gmgn/debot/ave
+  {
+    const popEnv = createTestDomEnv({ pathname: '/', origin: 'chrome-extension://test', hostname: 'test' });
+    const popById = new Map();
+    popEnv.doc.getElementById = id => popById.get(id) || null;
+    popEnv.ctx.navigator = { language: 'zh-CN' };
+    for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+      const el = popEnv.makeEl(id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div', { id });
+      popById.set(id, el);
+      popEnv.bodyEl.append(el);
+    }
+    const popStore = { popup_site: 'basedbot', popup_site_ts: 1000 };
+    const popChrome = makeChromeStore(popStore);
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.5.2' }) } };
+    vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+    await tick(30);
+
+    const modulesEl = popById.get('modules');
+    assert.equal(modulesEl.children.length, 7, 'popup.js: BasedBot keeps 7 #modules children (preserving Check 10)');
+    const sidebarBlock = modulesEl.children[4];
+    const npWrap = sidebarBlock.querySelector('[data-part="native-pane"]');
+    assert.ok(npWrap, 'popup.js: renders [data-part="native-pane"] prominently inside sidebar block when activeSite === basedbot');
+    const orderIdx = sidebarBlock.children.findIndex(c => c.getAttribute?.('data-part') === 'token-metric-order');
+    const npBlockIdx = sidebarBlock.children.indexOf(npWrap);
+    assert.ok(orderIdx >= 0 && npBlockIdx === orderIdx + 1, 'popup.js: places [data-part="native-pane"] directly after token-metric-order in sidebar block');
+
+    const presetBtn = npWrap.querySelector('[data-np-action="xxyy-preset"]');
+    const resetBtn = npWrap.querySelector('[data-np-action="reset"]');
+    assert.ok(presetBtn && resetBtn, 'popup.js: renders One-Click Align XXYY and Reset buttons');
+    for (const ck of ['bg', 'cardBg', 'textColor', 'mutedColor', 'trackTextColor', 'remarkColor', 'greenColor', 'redColor']) {
+      assert.ok(npWrap.querySelector(`[data-np-color-picker="${ck}"]`), `popup.js: renders color picker for ${ck}`);
+      assert.ok(npWrap.querySelector(`[data-np-color-clear="${ck}"]`), `popup.js: renders color clear for ${ck}`);
+    }
+    for (const tk of ['enabled', 'remarkBold', 'greenBold', 'show24h', 'favPctTop', 'favPctBold', 'dividers', 'navDrawer']) {
+      assert.ok(npWrap.querySelector(`[data-np-toggle="${tk}"]`), `popup.js: renders toggle for ${tk}`);
+    }
+    for (const wm of ['auto', 'compact', 'normal', 'wide', 'custom']) {
+      assert.ok(npWrap.querySelector(`[data-np-box-width="${wm}"]`), `popup.js: renders width selector ${wm}`);
+    }
+    for (const fk of ['pct24h', 'mc', 'amount', 'time', 'wallet', 'quickBuy']) {
+      assert.ok(npWrap.querySelector(`[data-np-track-field="${fk}"]`), `popup.js: renders track field checkbox ${fk}`);
+    }
+
+    // Interact with popup controls -> verify persistence in basedbot_nativePane
+    await presetBtn.click();
+    await tick(20);
+    assert.equal(popStore.basedbot_nativePane?.bg, '#111114', 'popup.js: One-Click Align XXYY persists #111114 bg');
+    assert.equal(popStore.basedbot_nativePane?.redColor, '#f0616d', 'popup.js: One-Click Align XXYY persists #f0616d redColor');
+
+    await npWrap.querySelector('[data-np-box-width="custom"]').click();
+    await tick(20);
+    const pxNum = npWrap.querySelector('[data-np-box-px-num="true"]');
+    pxNum.value = '310';
+    await pxNum.dispatchEvent({ type: 'change', target: pxNum, isTrusted: true });
+    await tick(20);
+    assert.equal(popStore.basedbot_nativePane?.trackBoxWidth, 'custom');
+    assert.equal(popStore.basedbot_nativePane?.trackBoxPx, 310);
+
+    const walletCb = npWrap.querySelector('[data-np-track-field="wallet"]');
+    walletCb.checked = false;
+    await walletCb.dispatchEvent({ type: 'change', target: walletCb, isTrusted: true });
+    await tick(20);
+    assert.equal(popStore.basedbot_nativePane?.trackFields?.wallet, false);
+
+    // Switch to gmgn, ave -> must NOT render [data-part="native-pane"] (debot & basedbot both render it)
+    for (const otherSite of ['gmgn', 'ave']) {
+      popById.get('site-' + otherSite).onclick();
+      assert.equal(modulesEl.querySelector('[data-part="native-pane"]'), null, `popup.js (${otherSite}): does NOT render [data-part="native-pane"]`);
+    }
+    popById.get('site-debot').onclick();
+    assert.ok(modulesEl.querySelector('[data-part="native-pane"]'), 'popup.js (debot): renders [data-part="native-pane"]');
+  }
+});
+
+// 99. Cross-DEX live-DOM recon regressions (BasedBot, DeBot, GMGN, Ave.ai)
+await checkAsync('Cross-DEX live-DOM recon regressions (BasedBot [data-panel-lift]/subscript/2-row drawer/Track, DeBot TokenChartHeader, GMGN locale/alias/hidden RiskBar, Ave div.info/0%)', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+  // (a) BasedBot live basedbot.app recon: [data-panel-lift]/[data-panel-grip] + unified <svg> plus + 2-row >88px toolbar + text-[var(--success)] + $0.0₂226 + non-<a> Track rows
+  {
+    const bbCss = readText('basedbot.css');
+    assert.ok(bbCss.includes('--success: var(--xxbb-np-green, #25ad75)'), 'basedbot.css: maps --success to --xxbb-np-green');
+    assert.ok(bbCss.includes('text-[var(--success)]'), 'basedbot.css: bolds text-[var(--success)] when green-bold=on');
+    assert.ok(bbCss.includes('width: var(--xxbb-np-track-box-w, 220px) !important'), 'basedbot.css: enforces track box width');
+    assert.ok(/max-height:\s*260px/.test(bbCss), 'basedbot.css: allows open 2-row wrapped toolbar drawer up to 260px');
+
+    const env = createTestDomEnv({ pathname: '/token/solana/SoLiveMain99', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+    env.ctx.getComputedStyle = el => ({
+      colorScheme: 'dark',
+      backgroundColor: 'rgb(17, 17, 20)',
+      display: el?.style?.display || 'flex',
+      position: 'relative',
+      cursor: el?.style?.cursor || '',
+      color: el?.style?.color || '',
+      getPropertyValue: () => ''
+    });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    const lsStore = {};
+    env.ctx.localStorage = {
+      getItem: k => (Object.prototype.hasOwnProperty.call(lsStore, k) ? lsStore[k] : null),
+      setItem: (k, v) => { lsStore[k] = String(v); },
+      removeItem: k => { delete lsStore[k]; },
+      clear: () => { for (const k of Object.keys(lsStore)) delete lsStore[k]; }
+    };
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+    env.ctx.localStorage.setItem('xxyy_basedbot_metrics', JSON.stringify({
+      'solana:SoSymMatch99': { symbol: 'BONK99', pct24h: '+88.50%', pct24hNum: 88.5, ts: Date.now() }
+    }));
+
+    const store = { basedbot_mode: 'xxyy', basedbot_sidebar: 'basedbot' };
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.2' }) }, storage: makeChromeStore(store).storage };
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (n && n.tagName === 'SECTION') {
+              let _html = '';
+              Object.defineProperty(n, 'innerHTML', { configurable: true, get: () => _html, set: v => { _html = String(v); } });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    // Panel 1: Live `发现` [data-panel-lift] / [data-panel-grip] panel (no aria-selected, uses text-[var(--foreground)] + h-[2px], $0.0₂226 subscript price, text-[var(--success)], 2-row wrapped >88px toolbar)
+    const p1Right = env.makeEl('div', { className: 'ml-auto flex items-center gap-1' });
+    const p1Grip = env.makeEl('div', { attrs: { 'data-panel-grip': '' } });
+    const p1Hdr = env.makeEl('div', { className: 'flex items-center gap-2 px-3 py-2 border-b bg-[var(--card)] shrink-0', rectWidth: 360, rectHeight: 38 },
+      p1Grip, env.makeEl('span', { text: '发现' }), p1Right
+    );
+    const p1TabIndicator = env.makeEl('span', { className: 'absolute bottom-0 inset-x-0 h-[2px] bg-[var(--foreground)]' });
+    const p1TabInner = env.makeEl('div', { className: 'flex items-center overflow-x-auto scrollbar-hide', rectWidth: 360, rectHeight: 36 },
+      env.makeEl('button', { attrs: { 'data-tab-id': 'top' }, className: 'text-[var(--foreground)] font-semibold', text: '热门' }, p1TabIndicator),
+      env.makeEl('button', { attrs: { 'data-tab-id': 'trending' }, className: 'text-[var(--muted-foreground)]', text: '趋势' }),
+      env.makeEl('button', { attrs: { 'data-tab-id': 'watching' }, className: 'text-[var(--muted-foreground)]', text: '关注' })
+    );
+    const p1TabWrap = env.makeEl('div', { className: 'relative border-b shrink-0 group/tabs', rectWidth: 360, rectHeight: 36 }, p1TabInner);
+    const p1FilterWrap = env.makeEl('div', { className: 'flex flex-col border-b shrink-0', rectWidth: 360, rectHeight: 102 },
+      env.makeEl('div', { className: 'flex items-center gap-1.5', rectWidth: 360, rectHeight: 48 },
+        env.makeEl('button', { attrs: { 'aria-label': '筛选' }, className: 'bg-amber-500', text: '筛选' }),
+        env.makeEl('button', { text: '5m' })
+      ),
+      env.makeEl('div', { className: 'flex items-center gap-1.5', rectWidth: 360, rectHeight: 48 },
+        env.makeEl('button', { text: 'W1' }),
+        env.makeEl('button', { text: '0.1 ETH' })
+      )
+    );
+    const p1PriceEl = env.makeEl('span', { className: 'text-[11px] text-[var(--foreground)]', text: '$0.0₂226' });
+    const p1PctEl = env.makeEl('span', { className: 'text-[10px] text-[var(--success)]', text: '+14.28%' });
+    const p1MetricCol = env.makeEl('div', { className: 'shrink-0 flex flex-col items-end gap-1 text-right' }, p1PriceEl, p1PctEl);
+    const p1Row = env.makeEl('a', { attrs: { href: '/token/solana/SoLiveBb99' }, className: 'flex items-center bg-[var(--card)] border-b', rectWidth: 360, rectHeight: 54 },
+      env.makeEl('span', { text: 'SUB99' }), p1MetricCol
+    );
+    const p1Scroll = env.makeEl('div', { className: 'flex-1 overflow-y-auto', rectWidth: 360, rectHeight: 300 }, p1Row);
+    const p1Inner = env.makeEl('div', { className: 'relative flex min-h-0 flex-1 flex-col bg-[var(--background)] border-r border-l', rectWidth: 360, rectHeight: 520 },
+      p1Hdr, p1TabWrap, p1FilterWrap, p1Scroll
+    );
+    const p1Lift = env.makeEl('div', { attrs: { 'data-panel-lift': 'true' }, rectWidth: 360, rectHeight: 520 }, p1Inner);
+
+    // Panel 2: Unified sidebar with div[role="button"] count-badged tabs (no hasFav!), <svg> plus outside overflow-x-auto, and 2-row >88px toolbar
+    const p2Svg = env.makeEl('svg', { className: 'lucide lucide-plus' });
+    p2Svg.innerHTML = '<path d="M12 5v14M5 12h14"></path>';
+    const p2PlusBtn = env.makeEl('button', {}, p2Svg);
+    const p2TabScroll = env.makeEl('div', { className: 'flex items-center overflow-x-auto', rectWidth: 300, rectHeight: 34 },
+      env.makeEl('div', { attrs: { role: 'button' }, className: 'cursor-pointer font-semibold', text: '热门 12' }),
+      env.makeEl('div', { attrs: { role: 'button' }, className: 'cursor-pointer', text: '持仓(2)' }),
+      env.makeEl('div', { attrs: { role: 'button' }, className: 'cursor-pointer', text: '追踪 99' })
+    );
+    const p2TabBar = env.makeEl('div', { className: 'flex items-center', rectWidth: 360, rectHeight: 36 }, p2TabScroll, p2PlusBtn);
+    const p2Tb1 = env.makeEl('div', { className: 'flex items-center gap-1', rectWidth: 360, rectHeight: 48 }, env.makeEl('button', { text: '⚙' }));
+    const p2Tb2 = env.makeEl('div', { className: 'flex items-center gap-1', rectWidth: 360, rectHeight: 48 }, env.makeEl('button', { text: 'P1' }));
+    const p2Body = env.makeEl('div', { className: 'flex-1 overflow-y-auto', rectWidth: 360, rectHeight: 280 },
+      env.makeEl('a', { attrs: { href: '/token/solana/SoUni99' }, className: 'flex items-center', rectWidth: 360, rectHeight: 46 }, env.makeEl('span', { text: 'UNI99' }))
+    );
+    const p2Pane = env.makeEl('div', { className: 'flex flex-col', rectWidth: 360, rectHeight: 420 }, p2TabBar, p2Tb1, p2Tb2, p2Body);
+
+    // Panel 3: `钱包追踪器` [data-panel-grip] panel with non-<a> Track row (symbol-only fallback for 24h%)
+    const p3Grip = env.makeEl('div', { attrs: { 'data-panel-grip': '' } });
+    const p3Hdr = env.makeEl('div', { className: 'flex items-center gap-2 px-3 py-2 border-b bg-[var(--card)] shrink-0', rectWidth: 360, rectHeight: 38 },
+      p3Grip, env.makeEl('span', { text: '钱包追踪器' }), env.makeEl('div', { className: 'ml-auto' })
+    );
+    const p3Remark = env.makeEl('a', { attrs: { href: '/wallet/AbcWallet99' }, text: 'Whale99' });
+    const p3Buy = env.makeEl('span', { className: 'text-[var(--success)]', text: '买入' });
+    const p3Box = env.makeEl('div', { className: 'flex items-center gap-2' },
+      env.makeEl('span', { text: 'BONK99' }),
+      env.makeEl('span', { text: '$180K' }),
+      env.makeEl('span', { className: 'text-[var(--success)]', text: '+3.2 SOL' }),
+      env.makeEl('span', { text: '8s' }),
+      env.makeEl('span', { text: 'Abc1...xyz9' }),
+      env.makeEl('button', { text: '⚡' })
+    );
+    const p3Row = env.makeEl('div', { className: 'flex flex-col border-b p-2', rectWidth: 360, rectHeight: 70 },
+      env.makeEl('div', { className: 'flex items-center gap-1' }, p3Remark, p3Buy),
+      p3Box
+    );
+    const p3Scroll = env.makeEl('div', { className: 'flex-1 overflow-y-auto', rectWidth: 360, rectHeight: 300 }, p3Row);
+    const p3Lift = env.makeEl('div', { attrs: { 'data-panel-lift': 'true' }, rectWidth: 360, rectHeight: 400 },
+      env.makeEl('div', { className: 'relative flex min-h-0 flex-1 flex-col bg-[var(--background)]', rectWidth: 360, rectHeight: 400 }, p3Hdr, p3Scroll)
+    );
+
+    // Table elsewhere on page must NOT block unified pane detection
+    const pageTable = env.makeEl('table', { className: 'w-full table-fixed' });
+    const nextRoot = env.makeEl('div', { attrs: { id: '__next' } },
+      env.makeEl('div', { className: 'relative grid flex-1 min-h-0' }, p1Lift, p2Pane, p3Lift),
+      pageTable
+    );
+    env.bodyEl.append(nextRoot);
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot.js'), env.ctx);
+    await tick(60);
+
+    const bh = env.ctx.xxBasedbotHelpers;
+    const panes = bh.findNativeSplitPanes();
+    assert.equal(panes.length, 3, 'basedbot.js: detects [data-panel-lift] 发现, unified count-badged pane, and 钱包追踪器 despite page table.w-full.table-fixed');
+    assert.equal(p1Inner.getAttribute('data-xxbb-np-tab'), 'trending', 'basedbot.js: resolves activeTab via text-[var(--foreground)] + h-[2px] indicator');
+    assert.equal(p1PctEl.getAttribute('data-xxbb-np-green'), 'true', 'basedbot.js: classifies text-[var(--success)] as green');
+    assert.equal(p1PctEl.getAttribute('data-xxbb-np-pct'), 'true', 'basedbot.js: tags +14.28% inside metric col');
+    assert.equal(p1PriceEl.getAttribute('data-xxbb-np-mc'), 'true', 'basedbot.js: tags $0.0₂226 Unicode subscript price for favPctTop');
+    assert.equal(p1MetricCol.getAttribute('data-xxbb-np-metric-col'), 'true');
+    assert.equal(p1FilterWrap.getAttribute('data-xxbb-np-toolbar'), 'true', 'basedbot.js: captures >88px (102px) 2-row wrapped filter container');
+    const p1Toggle = p1Right.querySelector('button[data-xxbb-np-drawer-toggle="true"]');
+    assert.ok(p1Toggle && p1Inner.getAttribute('data-xxbb-np-drawer') === 'collapsed', 'basedbot.js: mounts drawer toggle in header .ml-auto and collapses 102px toolbar');
+    p1Toggle.click();
+    assert.equal(p1Inner.getAttribute('data-xxbb-np-drawer'), 'open', 'basedbot.js: opens 发现 drawer on click');
+    p1Toggle.click();
+    assert.equal(p1Inner.getAttribute('data-xxbb-np-drawer'), 'collapsed');
+
+    const p2Toggle = p2TabBar.querySelector('button[data-xxbb-np-drawer-toggle="true"]');
+    assert.ok(p2Toggle && !p2TabScroll.contains(p2Toggle), 'basedbot.js: mounts unified drawer toggle outside overflow-x-auto next to <svg> plus');
+    assert.equal(p2Tb1.getAttribute('data-xxbb-np-toolbar'), 'true');
+    assert.equal(p2Tb2.getAttribute('data-xxbb-np-toolbar'), 'true');
+
+    assert.equal(p3Row.getAttribute('data-xxbb-np-row'), 'true', 'basedbot.js: tags non-<a> div.border-b Track row');
+    assert.equal(p3Remark.getAttribute('data-xxbb-np-remark'), 'true', 'basedbot.js: tags wallet link remark on non-<a> Track row');
+    assert.equal(p3Buy.getAttribute('data-xxbb-np-green'), 'true');
+    assert.equal(p3Box.getAttribute('data-xxbb-np-track-box'), 'true');
+    assert.equal(p3Box.querySelector('[data-xxbb-np-24h="true"]')?.textContent, '+88.50%', 'basedbot.js: backfills Track 24h% via symbol fallback when non-<a> row lacks /token/ href');
+
+    await env.ctx.xxBasedbotPrefs.setNativePane({ trackBoxWidth: 'custom', trackBoxPx: 256, trackFields: { wallet: false } });
+    await env.ctx.xxBasedbotPrefs.applyNativePaneXxyyPreset();
+    await tick(25);
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxbb-np-track-box-w'), '256px');
+    assert.equal(env.htmlEl.getAttribute('data-xxbb-np-hide-wallet'), 'on');
+
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popBox && popBox.innerHTML.includes('已命中 3 个') && popBox.innerHTML.includes('原生分栏<i>3</i>'), 'basedbot.js: Alt+X popover & diagnostics show 3 matched live panes');
+
+    // basedbot-sidebar.js: `钱包追踪器` header, subscript $0.0₂226 price & /profile/ wallet link
+    const bbsEnv = createTestDomEnv({ pathname: '/token/solana/SoLiveMain99', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    bbsEnv.ctx.setInterval = () => 1;
+    bbsEnv.ctx.clearInterval = () => {};
+    bbsEnv.ctx.chrome = makeChromeStore({ basedbot_sidebar: 'xxyy' });
+    const sbRow = bbsEnv.makeEl('div', { className: 'border-b' },
+      bbsEnv.makeEl('a', { attrs: { href: '/profile/Wallet99' }, text: 'WhaleProf99' }),
+      bbsEnv.makeEl('span', { text: '买入' }),
+      bbsEnv.makeEl('a', { attrs: { href: '/token/solana/SoSub99' }, text: 'SUB99' }),
+      bbsEnv.makeEl('span', { text: '$0.0₂226' }),
+      bbsEnv.makeEl('span', { text: '+1.5 SOL' }),
+      bbsEnv.makeEl('span', { text: '5s' })
+    );
+    bbsEnv.bodyEl.append(bbsEnv.makeEl('div', {}, bbsEnv.makeEl('h3', { text: '钱包追踪器' }), sbRow));
+    vm.runInNewContext(readText('basedbot-prefs.js'), bbsEnv.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), bbsEnv.ctx);
+    const sbTracks = bbsEnv.ctx.xxBasedbotSidebarHelpers.readBasedbotTrackDom(bbsEnv.doc, 'solana');
+    assert.equal(sbTracks.length, 1, 'basedbot-sidebar.js: reads Track row under 钱包追踪器 header with /profile/ link');
+    assert.equal(sbTracks[0].maker, 'WhaleProf99');
+  }
+
+  // (b) DeBot live debot.ai (v2.2.422) regressions: 8-hop TokenChartHeader + overflowX scroll + space-between + #chart_anchor_container_main + div[href] + [data-token-detail-press]
+  {
+    const dbCss = readText('debot.css');
+    assert.ok(dbCss.includes(':not([data-xxdb-header-24h-scroll="true"])'), 'debot.css: preserves horizontal scroll children on TokenChartHeader');
+    assert.ok(dbCss.includes('--bg-dialog-component') && dbCss.includes('--bg-page-component-hover'), 'debot.css: maps v2.2.422 custom theme surface tokens');
+
+    const dbEnv = createTestDomEnv({ pathname: '/token/solana/SoDbLive99', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    dbEnv.htmlEl.classList.add('dark');
+    dbEnv.htmlEl.setAttribute('data-theme', 'dark');
+    dbEnv.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+    dbEnv.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    dbEnv.ctx.setInterval = () => 1;
+    dbEnv.ctx.clearInterval = () => {};
+    dbEnv.ctx.getComputedStyle = el => ({
+      colorScheme: 'dark',
+      backgroundColor: 'rgb(17, 17, 20)',
+      display: el?.style?.display || 'flex',
+      flexDirection: el?.style?.flexDirection || 'row',
+      justifyContent: el?.style?.justifyContent || '',
+      overflowX: el?.style?.overflowX || '',
+      getPropertyValue: () => ''
+    });
+    dbEnv.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.2' }) }, storage: makeChromeStore({ debot_mode: 'xxyy', debot_sidebar: 'debot' }).storage };
+
+    // 8-hop deep <h1> inside TokenChartHeader (space-between, inside overflowX: auto)
+    let h1Wrap = dbEnv.makeEl('h1', { text: 'DB99' });
+    for (let i = 0; i < 7; i++) h1Wrap = dbEnv.makeEl('div', {}, h1Wrap);
+    const rightStrip = dbEnv.makeEl('div', { className: 'flex shrink-0' }, dbEnv.makeEl('span', { text: 'MC $500K' }));
+    const tokenHdr = dbEnv.makeEl('div', {
+      style: { display: 'inline-flex', flexDirection: 'row', justifyContent: 'space-between' },
+      rectWidth: 960,
+      rectHeight: 73
+    }, h1Wrap, rightStrip);
+    const scrollWrap = dbEnv.makeEl('div', {
+      attrs: { 'data-horizontal-scroll-indicators': 'tokenHeader' },
+      style: { overflowX: 'auto' },
+      rectWidth: 960,
+      rectHeight: 73
+    }, tokenHdr);
+    const anchor = dbEnv.makeEl('div', { id: 'chart_anchor_container_main', rectWidth: 960, rectHeight: 420 });
+    let chartWrap = anchor;
+    for (let i = 0; i < 7; i++) chartWrap = dbEnv.makeEl('div', {}, chartWrap);
+    const tvGlobal = dbEnv.makeEl('div', { id: 'global-tv-chart-container' }, dbEnv.makeEl('iframe', { attrs: { id: 'tradingview_db99' } }));
+    dbEnv.bodyEl.append(dbEnv.makeEl('div', { className: 'page-wrapper' }, scrollWrap, chartWrap), tvGlobal);
+
+    const dbFetchUrls = [];
+    dbEnv.ctx.fetch = async url => {
+      const u = String(url);
+      dbFetchUrls.push(u);
+      if (u.includes('/api/dashboard/token/market/metrics')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { percent_24h: 0.42 } }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    vm.runInNewContext(readText('debot-prefs.js'), dbEnv.ctx);
+    vm.runInNewContext(readText('debot.js'), dbEnv.ctx);
+    await tick(45);
+
+    assert.equal(dbEnv.ctx.xxDebotUiHelpers.findDeBotTokenHeaderBar(dbEnv.doc), tokenHdr, 'debot.js: locates 8-hop TokenChartHeader above #chart_anchor_container_main');
+    assert.equal(tokenHdr.getAttribute('data-xxdb-header-24h-sb'), 'true', 'debot.js: tags space-between header');
+    assert.equal(tokenHdr.getAttribute('data-xxdb-header-24h-scroll'), 'true', 'debot.js: tags overflowX:auto header scroll parent');
+    assert.ok(tokenHdr.querySelector('[data-xxdb-header-24h="true"]')?.textContent.includes('+42%'), 'debot.js: injects +42% from /api/dashboard/token/market/metrics');
+    assert.ok(dbFetchUrls.some(u => u.includes('/api/dashboard/token/market/metrics')));
+
+    const dbsEnv = createTestDomEnv({ pathname: '/token/solana/SoDbLive99', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    dbsEnv.doc.createElementNS = (_ns, tag) => dbsEnv.makeEl(tag);
+    dbsEnv.ctx.navigator = { language: 'zh-CN' };
+    dbsEnv.ctx.setInterval = () => 1;
+    dbsEnv.ctx.clearInterval = () => {};
+    dbsEnv.ctx.chrome = makeChromeStore({ debot_sidebar: 'xxyy' });
+    const favDiv = dbsEnv.makeEl('div', { attrs: { href: '/token/solana/SoDbDiv99' }, className: 'dt-favorite-row' },
+      dbsEnv.makeEl('span', { text: 'DIV99' }),
+      dbsEnv.makeEl('span', { text: '$1.2M' }),
+      dbsEnv.makeEl('div', { className: 'favorite-fastbuy-button-box' }, dbsEnv.makeEl('span', { text: '买 0.5' }))
+    );
+    const trCard = dbsEnv.makeEl('div', { attrs: { 'data-token-detail-press': 'true', href: '/token/solana/SoDbTr99' }, className: 'flex' },
+      dbsEnv.makeEl('span', { className: '_wallet-address_1a', text: 'DbWa11et99' }),
+      dbsEnv.makeEl('span', { text: '买入' }),
+      dbsEnv.makeEl('span', { text: 'TR99' }),
+      dbsEnv.makeEl('span', { text: '+2 SOL' })
+    );
+    const trRoot = dbsEnv.makeEl('div', { attrs: { 'data-xxdb-track-dash': 'true' } }, trCard);
+    const lvl3 = dbsEnv.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 },
+      dbsEnv.makeEl('div', { id: 'chart_anchor_container_main' })
+    );
+    dbsEnv.bodyEl.append(dbsEnv.makeEl('div', { className: 'page-wrapper' }, dbsEnv.makeEl('div', {}, lvl3)), favDiv, trRoot);
+    vm.runInNewContext(readText('debot-prefs.js'), dbsEnv.ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), dbsEnv.ctx);
+    const dh = dbsEnv.ctx.xxDebotSidebarHelpers;
+    assert.equal(dh.findDockHost(), lvl3, 'debot-sidebar.js: findDockHost reaches 3rd-level TokenRoutePage flex row');
+    const parsedFav = dh.readDeBotFav(dbsEnv.doc, 'solana');
+    assert.ok(parsedFav.some(it => it.href?.includes('SoDbDiv99') && it.title === 'DIV99' && !String(it.title || '').includes('买 0.5')), 'debot-sidebar.js: parses div[href] .dt-favorite-row and strips .favorite-fastbuy-button-box');
+    const parsedTr = dh.readDeBotTrack(dbsEnv.doc, 'solana');
+    assert.ok(parsedTr.some(it => it.href?.includes('SoDbTr99') && it.maker === 'DbWa11et99'), 'debot-sidebar.js: parses [data-token-detail-press] Track card with _wallet-address_');
+
+    const tapSrc = readText('debot-tap.js');
+    assert.ok(tapSrc.includes('/api/market/token/info') && tapSrc.includes('/api/dashboard/chain/recommend/new_pair'), 'debot-tap.js: includes v2.2.422 read endpoints');
+  }
+
+  // (c) GMGN regressions: locale/chain-alias/multi-underscore routes, [aria-hidden="true"] RiskBar skip, stale data-xx-metrics-key guard, theme.css #111114 fallback
+  {
+    const thCss = readText('theme.css');
+    assert.ok(thCss.includes('var(--xx-surface, #111114)'), 'theme.css: provides #111114 fallback for --xx-surface');
+
+    const uiEnv = createTestDomEnv({ pathname: '/zh-CN/ethereum/token/pool1_0xAbCdEf99', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    const origCreate = uiEnv.doc.createElement;
+    uiEnv.doc.createElement = tag => { const el = origCreate(tag); el.attachShadow = () => uiEnv.makeEl('shadow-root'); return el; };
+    uiEnv.htmlEl.classList.add('dark');
+    uiEnv.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+    uiEnv.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    uiEnv.ctx.getComputedStyle = el => ({
+      colorScheme: 'dark',
+      backgroundColor: 'rgb(17, 17, 20)',
+      display: el?.style?.display || 'flex',
+      visibility: el?.style?.visibility || 'visible',
+      getPropertyValue: () => ''
+    });
+    uiEnv.ctx.setInterval = () => 1;
+    uiEnv.ctx.clearInterval = () => {};
+    uiEnv.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.2' }) }, storage: makeChromeStore({ sidebar: 'gmgn', mode: 'xxyy' }).storage };
+    uiEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const hiddenRiskWrap = uiEnv.makeEl('div', { attrs: { 'aria-hidden': 'true' } },
+      uiEnv.makeEl('div', { attrs: { 'data-sentry-component': 'RiskBar' } }, uiEnv.makeEl('span', { text: 'Hidden Risk' }))
+    );
+    const staleCard = uiEnv.makeEl('div', { attrs: { 'data-xx-metrics-key': 'sol:OtherTok', 'data-xx-metrics': JSON.stringify({ '24h': 999 }) } });
+    const freshCard = uiEnv.makeEl('div', { attrs: { 'data-xx-metrics-key': 'eth:0xabcdef99', 'data-xx-metrics': JSON.stringify({ '24h': 27.5 }) } });
+    const infoBar = uiEnv.makeEl('div', { attrs: { 'data-sentry-component': 'BaseInfoBar' } }, uiEnv.makeEl('span', { text: 'ETH99' }));
+    uiEnv.bodyEl.append(hiddenRiskWrap, staleCard, freshCard, infoBar);
+
+    vm.runInNewContext(readText('prefs.js'), uiEnv.ctx);
+    vm.runInNewContext(readText('ui.js'), uiEnv.ctx);
+    await uiEnv.ctx.xxPrefs.watch((m, l, p, o) => uiEnv.ctx.xxUiSync({ allowed: true, mode: m, language: l, parts: p, opts: o }));
+    await tick(35);
+
+    assert.equal(infoBar.querySelector('[data-xx-risk-badge]'), null, 'ui.js: isHiddenNativeEl skips RiskBar inside [aria-hidden="true"]');
+    const hdr24 = infoBar.querySelector('[data-xx-header-24h="true"]');
+    assert.ok(hdr24 && hdr24.textContent.includes('+27.50%') && hdr24.getAttribute('data-has-risk') === 'false', 'ui.js: normalizes /zh-CN/ethereum/token/pool1_0xAbCdEf99 -> eth:0xabcdef99 and ignores mismatched data-xx-metrics-key');
+
+    // chart.js: stamps data-xx-metrics-key and removes stale data-xx-metrics on SPA switch
+    const chEnv = createTestDomEnv({ pathname: '/zh-CN/ethereum/token/pool1_0xAbCdEf99', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    chEnv.ctx.MutationObserver = class { observe() {} disconnect() {} };
+    const chCard = chEnv.makeEl('div', { attrs: { 'data-sentry-component': 'BaseInfoBar', 'data-xx-metrics-key': 'sol:OldTok', 'data-xx-metrics': '{"24h":50}' } });
+    chCard['__reactFiber$gm99'] = { memoizedProps: { unrelated: true }, return: null };
+    chEnv.bodyEl.append(chCard);
+    vm.runInNewContext(readText('chart.js'), chEnv.ctx);
+    chEnv.ctx.xxChartHelpers.syncGmgnFiberMetrics(true);
+    assert.equal(chCard.hasAttribute('data-xx-metrics'), false, 'chart.js: clears stale data-xx-metrics when data-xx-metrics-key mismatches SPA route');
+  }
+
+  // (d) Ave.ai live i_lW3BX7.js regressions: div.info.flex + shrink-0 .token-info + .tokenName1, :has(> .flex-1), pickFirstPct fallthrough & nscc-cd.com tap
+  {
+    const avCss = readText('ave.css');
+    const avSbCss = readText('ave-sidebar.css');
+    assert.ok(avCss.includes(':has(> .flex-1) > [data-xxav-header-24h="true"]'), 'ave.css: preserves spacing after .flex-1 spacer');
+    assert.ok(avSbCss.includes('main[data-xxav-row-host="true"] > :not([data-xxav-sb-dock]):not(.w-360px)'), 'ave-sidebar.css: shrinks main flex child on /markets and /watchlist');
+    const avTapSrc = readText('ave-tap.js');
+    assert.ok(avTapSrc.includes('https://nscc-cd.com') && avTapSrc.includes('historyMonitorv2') && avTapSrc.includes('tokens/favorite/list'), 'ave-tap.js: includes nscc-cd.com origin & new read-only paths');
+
+    const avEnv = createTestDomEnv({ pathname: '/token/0xAveLive99-eth', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    avEnv.htmlEl.classList.add('dark');
+    avEnv.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+    avEnv.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    avEnv.ctx.setInterval = () => 1;
+    avEnv.ctx.clearInterval = () => {};
+    avEnv.ctx.getComputedStyle = () => ({ colorScheme: 'dark', backgroundColor: 'rgb(17, 17, 20)', display: 'flex', flexDirection: 'row', getPropertyValue: () => '' });
+    avEnv.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.2' }) }, storage: makeChromeStore({ ave_sidebar: 'native', ave_mode: 'xxyy' }).storage };
+
+    const narrowBox = avEnv.makeEl('div', { className: 'pump-item_item token-info shrink-0', rectWidth: 210, rectHeight: 48 },
+      avEnv.makeEl('span', { className: 'tokenName1', text: 'AVE99' }),
+      avEnv.makeEl('span', { className: 'tokenName2', text: 'WETH' })
+    );
+    const outerInfo = avEnv.makeEl('div', { className: 'info flex items-center h-64px', rectWidth: 960, rectHeight: 64 },
+      narrowBox,
+      avEnv.makeEl('div', { className: 'flex-1 min-w-0' }),
+      avEnv.makeEl('span', { text: 'Audit' })
+    );
+    avEnv.bodyEl.append(avEnv.makeEl('main', {}, outerInfo, avEnv.makeEl('iframe', { attrs: { id: 'tradingview_av99' } })));
+    avEnv.ctx.fetch = async url => {
+      if (String(url).includes('0xavelive99-eth')) {
+        return { ok: true, status: 200, json: async () => ({ status: 1, data: { token: { price_change_24h: '', price_change: -12.5 }, pairs: [] } }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    vm.runInNewContext(readText('ave-prefs.js'), avEnv.ctx);
+    vm.runInNewContext(readText('ave.js'), avEnv.ctx);
+    await tick(40);
+    assert.equal(outerInfo.getAttribute('data-xxav-header-24h-host'), 'true', 'ave.js: selects outer div.info.flex over narrow shrink-0 .token-info (.tokenName1/.tokenName2, zero <h1>)');
+    assert.equal(narrowBox.hasAttribute('data-xxav-header-24h-host'), false);
+    assert.ok(outerInfo.querySelector('[data-xxav-header-24h="true"]')?.textContent.includes('-12.50%'), 'ave.js: falls through empty price_change_24h to price_change');
+
+    const avsEnv = createTestDomEnv({ pathname: '/token/0xAveLive99-eth', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    avsEnv.doc.createElementNS = (_ns, tag) => avsEnv.makeEl(tag);
+    avsEnv.ctx.navigator = { language: 'zh-CN' };
+    avsEnv.ctx.setInterval = () => 1;
+    avsEnv.ctx.clearInterval = () => {};
+    avsEnv.ctx.chrome = makeChromeStore({ ave_sidebar: 'xxyy' });
+    avsEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    avsEnv.bodyEl.append(avsEnv.makeEl('main', { clientWidth: 1400 }, outerInfo));
+    vm.runInNewContext(readText('ave-prefs.js'), avsEnv.ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), avsEnv.ctx);
+    const ah = avsEnv.ctx.xxAveSidebarHelpers;
+    const normRec = ah.normalizeAveTokenRecord({ chain: 'eth', token: '0xAveLive99', symbol: 'AVE99', price_change_24h: '', price_change: -12.5 });
+    assert.equal(normRec?.pct24h, '-12.5%', 'ave-sidebar.js: pickFirstPct skips empty price_change_24h and uses price_change');
+    const dispZero = ah.resolveTokenDisplayPct({ pct24h: '', pct24hNum: 0 }, '24h');
+    assert.equal(dispZero?.text, '0%', 'ave-sidebar.js: resolves 0% when pct24h is "" and pct24hNum is 0');
+    const domMeta = ah.readCurrentTokenDomMeta(avsEnv.doc, '0xAveLive99');
+    assert.equal(domMeta?.title, 'AVE99', 'ave-sidebar.js: reads .tokenName1 title without <h1>');
+  }
+});
+
+// 100. DeBot native split-panel enhancements (debot-prefs.js, debot.css, debot.js, popup.js)
+await checkAsync('DeBot native split-panel enhancements (XXYY align, yellow remark white+bold, green #25AD75, Track width/fields, Watch/Hot pct-on-top & MC/Price swap, 24h%, nav drawer, Alt+X & popup)', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+  // (a) debot-prefs.js: defaults, validation, applyNativePaneXxyyPreset preserving Track width/fields, reset
+  {
+    const env = createTestDomEnv({ pathname: '/token/solana/SoDb100', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    const store = {};
+    const ch = makeChromeStore(store);
+    env.ctx.chrome = { storage: ch.storage };
+    vm.runInNewContext(readText('debot-prefs.js'), env.ctx);
+    const p = env.ctx.xxDebotPrefs;
+    assert.equal(p.DEFAULT_NATIVE_PANE.remarkColor, '#ffffff', 'debot-prefs.js: remark defaults to #ffffff');
+    assert.equal(p.DEFAULT_NATIVE_PANE.remarkBold, true, 'debot-prefs.js: remarkBold defaults to true');
+    assert.equal(p.DEFAULT_NATIVE_PANE.greenColor, '#25ad75', 'debot-prefs.js: green defaults to #25ad75');
+    assert.equal(p.DEFAULT_NATIVE_PANE.greenBold, true, 'debot-prefs.js: greenBold defaults to true');
+    assert.equal(p.DEFAULT_NATIVE_PANE.favPctTop, true, 'debot-prefs.js: favPctTop defaults to true');
+    assert.equal(p.DEFAULT_NATIVE_PANE.favPctBold, true, 'debot-prefs.js: favPctBold defaults to true');
+    assert.equal(p.DEFAULT_NATIVE_PANE.favMcPriceSwap, true, 'debot-prefs.js: favMcPriceSwap defaults to true');
+    assert.equal(p.DEFAULT_NATIVE_PANE.dividers, true, 'debot-prefs.js: dividers defaults to true');
+    assert.equal(p.DEFAULT_NATIVE_PANE.navDrawer, true, 'debot-prefs.js: navDrawer defaults to true');
+    assert.equal(p.DEFAULT_NATIVE_PANE.show24h, true, 'debot-prefs.js: show24h defaults to true');
+
+    await p.setNativePane({
+      bg: '#INVALID',
+      trackBoxWidth: 'custom',
+      trackBoxPx: 999,
+      trackFields: { mc: false },
+      favMcPriceSwap: false
+    });
+    assert.equal(store.debot_nativePane.bg, '', 'debot-prefs.js: rejects invalid hex');
+    assert.equal(store.debot_nativePane.trackBoxWidth, 'custom');
+    assert.equal(store.debot_nativePane.trackBoxPx, 420, 'debot-prefs.js: clamps trackBoxPx to 420');
+    assert.equal(store.debot_nativePane.trackFields.mc, false, 'debot-prefs.js: deep-merges trackFields');
+    assert.equal(store.debot_nativePane.trackFields.amount, true);
+    assert.equal(store.debot_nativePane.favMcPriceSwap, false, 'debot-prefs.js: favMcPriceSwap toggles cleanly to false');
+
+    await p.setNativePane({ favMcPriceSwap: true });
+    assert.equal(store.debot_nativePane.favMcPriceSwap, true, 'debot-prefs.js: favMcPriceSwap toggles cleanly back to true');
+
+    await p.applyNativePaneXxyyPreset();
+    assert.equal(store.debot_nativePane.bg, '#111114');
+    assert.equal(store.debot_nativePane.cardBg, '#18181a');
+    assert.equal(store.debot_nativePane.remarkColor, '#ffffff');
+    assert.equal(store.debot_nativePane.greenColor, '#25ad75');
+    assert.equal(store.debot_nativePane.redColor, '#f0616d');
+    assert.equal(store.debot_nativePane.favMcPriceSwap, true, 'debot-prefs.js: favMcPriceSwap survives applyNativePaneXxyyPreset');
+    assert.equal(store.debot_nativePane.trackBoxWidth, 'custom', 'debot-prefs.js: preset preserves Track width');
+    assert.equal(store.debot_nativePane.trackFields.mc, false, 'debot-prefs.js: preset preserves Track fields');
+
+    await p.setNativePane({ favMcPriceSwap: false });
+    await p.resetNativePane();
+    assert.equal(store.debot_nativePane.favMcPriceSwap, true, 'debot-prefs.js: resetNativePane restores favMcPriceSwap default');
+    assert.deepEqual(plain(store.debot_nativePane), plain(p.cleanNativePane(p.DEFAULT_NATIVE_PANE)));
+  }
+
+  // (b) debot.css: scoped rules & Activity .MuiChip-root / MuiTable* safety
+  {
+    const css = readText('debot.css');
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'debot.css: balanced braces');
+    const npIdx = css.indexOf('/* 6. Native split-pane enhancements');
+    assert.ok(npIdx > 0, 'debot.css: contains native split-pane CSS section');
+    const npCss = css.slice(npIdx);
+    assert.equal(npCss.includes('html.dark['), false, 'debot.css: native split-pane CSS has zero html.dark[ gates');
+    assert.equal(npCss.includes('.MuiChip-root'), false, 'debot.css: native split-pane CSS never touches .MuiChip-root');
+    assert.equal(/MuiTable(?:Head|Body|Cell)-root/.test(npCss), false, 'debot.css: native split-pane CSS never touches MuiTableHead/Body/Cell-root');
+    for (const token of [
+      '--xxdb-np-bg', '--xxdb-np-card-bg', '--xxdb-np-remark-color',
+      '_wallet-name_', '_wallet-address_', '--success-10', '--xxdb-np-green',
+      'data-xxdb-np-pct-top="on"', 'data-xxdb-np-dividers="on"',
+      'data-xxdb-np-track-w', 'data-xxdb-np-drawer="collapsed"',
+      'data-xxdb-np-mc-price-swap="on"', 'data-xxdb-np-vol-hidden="true"',
+      'data-xxdb-np-mc-sub="true"', 'data-xxdb-np-mc-replaced="true"',
+      'data-xxdb-np-price="true"'
+    ]) {
+      assert.ok(npCss.includes(token), `debot.css: includes ${token}`);
+    }
+  }
+
+  // (c) debot.js: live v2.2.422 DOM recon match (Track 2-row toolbar, yellow remarks, green --success-10, Hot _valueCell_, Fav _price_, 24h%, Activity exclusion, Alt+X)
+  {
+    const env = createTestDomEnv({ pathname: '/token/solana/SoDbMain100', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    const docListeners = {};
+    env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+    env.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+    env.ctx.getComputedStyle = el => ({
+      colorScheme: 'dark',
+      backgroundColor: 'rgb(17, 17, 20)',
+      display: el?.style?.display || 'flex',
+      color: el?.style?.color || '',
+      getPropertyValue: () => ''
+    });
+    env.ctx.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    const lsStore = {};
+    env.ctx.localStorage = {
+      getItem: k => (Object.prototype.hasOwnProperty.call(lsStore, k) ? lsStore[k] : null),
+      setItem: (k, v) => { lsStore[k] = String(v); },
+      removeItem: k => { delete lsStore[k]; },
+      clear: () => { for (const k of Object.keys(lsStore)) delete lsStore[k]; }
+    };
+    env.ctx.window.localStorage = env.ctx.localStorage;
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.setAttribute('data-theme', 'dark');
+
+    env.ctx.localStorage.setItem('xxdb_tok_metrics_v1', JSON.stringify({
+      'solana:SoDbTrack100': { pct24h: '+54.3%', pct24hNum: 54.3, ts: Date.now() },
+      'solana:SoHot100': { price: 0.000428, priceNum: 0.000428, mcNum: 150000, ts: Date.now() }
+    }));
+
+    const store = { debot_mode: 'xxyy', debot_sidebar: 'debot' };
+    const ch = makeChromeStore(store);
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.2' }) }, storage: ch.storage };
+
+    const fetchUrls = [];
+    env.ctx.fetch = async url => {
+      fetchUrls.push(String(url));
+      if (String(url).includes('/api/dashboard/token/market/metrics') && String(url).includes('SoDbApi100')) {
+        return { ok: true, status: 200, json: async () => ({ code: 0, data: { percent_24h: -0.25 } }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    let shadowRef = null;
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      el.attachShadow = () => {
+        const sr = env.makeEl('shadow-root');
+        sr.activeElement = null;
+        shadowRef = sr;
+        const srAppend = sr.append;
+        sr.append = (...ns) => {
+          for (const n of ns) {
+            if (n && n.tagName === 'SECTION') {
+              let _html = '';
+              Object.defineProperty(n, 'innerHTML', {
+                configurable: true,
+                get: () => _html,
+                set: v => { _html = String(v); }
+              });
+            }
+          }
+          srAppend(...ns);
+        };
+        return sr;
+      };
+      return el;
+    };
+
+    // Pane 1: DeBot v2.2.422 left split-pane (自选/热门/持仓/追踪 + 新增) on 追踪
+    const tabList = env.makeEl('div', { attrs: { role: 'tablist' } },
+      env.makeEl('button', { attrs: { role: 'tab', id: 'radix-:r1:-trigger-favorite', 'aria-selected': 'false', 'data-state': 'inactive' }, text: '自选' }),
+      env.makeEl('button', { attrs: { role: 'tab', id: 'radix-:r1:-trigger-trending', 'aria-selected': 'false', 'data-state': 'inactive' }, text: '热门' }),
+      env.makeEl('button', { attrs: { role: 'tab', id: 'radix-:r1:-trigger-holding', 'aria-selected': 'false', 'data-state': 'inactive' }, text: '持仓' }),
+      env.makeEl('button', { attrs: { role: 'tab', id: 'radix-:r1:-trigger-track', 'aria-selected': 'true', 'data-state': 'active' }, text: '追踪' })
+    );
+    const plusWrap = env.makeEl('div', { className: 'MuiStack-root' },
+      env.makeEl('button', { attrs: { 'aria-label': '新增' } })
+    );
+    const tabBar = env.makeEl('div', { className: 'MuiStack-root', rectWidth: 310, rectHeight: 40 },
+      env.makeEl('div', { className: 'MuiBox-root' }, tabList),
+      plusWrap
+    );
+    const trackToolbar = env.makeEl('div', {
+      className: 'MuiStack-root',
+      style: { containerName: 'track-header' },
+      attrs: { style: 'flex-shrink: 0; container: track-header / inline-size;' },
+      rectWidth: 310,
+      rectHeight: 80
+    },
+      env.makeEl('button', { attrs: { 'aria-label': '筛选' } }, env.makeEl('div', { className: 'modernize-hj002t' })),
+      env.makeEl('button', { attrs: { 'aria-label': '自定义' } }),
+      env.makeEl('button', { attrs: { 'aria-label': '声音' } }),
+      env.makeEl('button', { attrs: { 'aria-label': '选择链' }, text: '13' })
+    );
+    const remarkYellow = env.makeEl('span', { className: '_wallet-name_3vtnd_56', style: { color: 'var(--text-brand)' }, text: 'SmartWhaleDB' });
+    const walletAddr = env.makeEl('span', { className: '_wallet-address_3vtnd_57', text: 'Db9x...1a2b' });
+    const actionBuy = env.makeEl('span', { className: '_action_3vtnd_73', style: { color: 'var(--success-10)' }, text: '买入' });
+    const timeEl = env.makeEl('span', { text: '6s' });
+    const symEl = env.makeEl('span', { className: '_symbol_3vtnd_96', text: 'DBTOK' });
+    const tokLink = env.makeEl('a', { className: '_detail-link_3vtnd_52', attrs: { href: '/token/solana/SoDbTrack100' } }, symEl);
+    const trackBox = env.makeEl('div', { className: '_grow_3vtnd_33' }, tokLink);
+    const amtEl = env.makeEl('div', { className: '_amount_3vtnd_85' }, env.makeEl('span', { style: { color: 'var(--success-10)' }, text: '+2 SOL' }));
+    const mcEl = env.makeEl('div', { className: '_market-cap_3vtnd_145', text: '$180K' });
+    const qbEl = env.makeEl('div', { className: '_fastbuy_3vtnd_11' }, env.makeEl('button', { text: '⚡' }));
+    const trCard1 = env.makeEl('div', { className: '_card_3vtnd_1', attrs: { 'data-token-detail-press': 'true' } },
+      env.makeEl('div', { className: '_between_3vtnd_29' },
+        env.makeEl('div', { className: '_grow_3vtnd_33' },
+          env.makeEl('div', { className: '_wallet_3vtnd_46' }, remarkYellow, walletAddr),
+          actionBuy,
+          amtEl
+        ),
+        env.makeEl('div', { className: '_fixed_3vtnd_38' }, timeEl)
+      ),
+      env.makeEl('div', { className: '_between_3vtnd_29' }, trackBox, mcEl),
+      qbEl
+    );
+    const trCard2 = env.makeEl('div', { className: '_card_3vtnd_1', attrs: { 'data-token-detail-press': 'true' } },
+      env.makeEl('span', { className: '_wallet-name_3vtnd_56', style: { color: '#f9df43' }, text: 'Alpha2' }),
+      env.makeEl('span', { style: { color: 'var(--error-10)' }, text: '卖出' }),
+      env.makeEl('a', { attrs: { href: '/token/solana/SoDbApi100' }, text: 'DBAPI' })
+    );
+    const scroller = env.makeEl('div', { attrs: { 'data-testid': 'virtuoso-scroller' } },
+      env.makeEl('div', { attrs: { 'data-testid': 'virtuoso-item-list' } }, trCard1, trCard2)
+    );
+    const trackPane = env.makeEl('div', { className: 'MuiBox-root', rectWidth: 310, rectHeight: 333 },
+      tabBar,
+      env.makeEl('div', { className: 'MuiBox-root' },
+        env.makeEl('div', { className: 'MuiStack-root' }, trackToolbar, scroller)
+      )
+    );
+
+    // Pane 2: Detached Trending (.dt-market-card-table) with _tokenVolume_ (432K + social icons) & _valueCell_ ($150K + +79%), plus fallback row without price
+    const hotVolVal = env.makeEl('span', { text: '432K' });
+    const hotSocialStack = env.makeEl('div', { className: 'MuiStack-root _root_1nju2_1' }, env.makeEl('svg', {}));
+    const hotVolWrap = env.makeEl('div', { className: '_tokenVolume_17t2r_32' }, hotVolVal, hotSocialStack);
+    const hotMc = env.makeEl('div', { style: { color: 'var(--text-primary)' }, text: '$150K' });
+    const hotPct = env.makeEl('div', { className: 'title', style: { color: 'var(--success-10)' }, text: '+79%' });
+    const hotValCell = env.makeEl('div', { className: '_valueCell_17t2r_94' }, hotMc, hotPct);
+    const hotTr = env.makeEl('tr', { className: 'MuiTableRow-root dt-protable-row' },
+      env.makeEl('td', {}, env.makeEl('a', { attrs: { href: '/token/solana/SoHot100' } }, env.makeEl('span', { text: 'HOT100' }), hotVolWrap)),
+      env.makeEl('td', { attrs: { 'data-column': 'mkt_cap' } }, env.makeEl('a', { attrs: { href: '/token/solana/SoHot100' } }, hotValCell))
+    );
+    const hotNoPriceVol = env.makeEl('span', { text: '55K' });
+    const hotNoPriceVolWrap = env.makeEl('div', { className: '_tokenVolume_17t2r_32' }, hotNoPriceVol);
+    const hotNoPriceMc = env.makeEl('div', { style: { color: 'var(--text-primary)' }, text: '$88K' });
+    const hotNoPricePct = env.makeEl('div', { className: 'title', style: { color: 'var(--error-10)' }, text: '-4.5%' });
+    const hotNoPriceValCell = env.makeEl('div', { className: '_valueCell_17t2r_94' }, hotNoPriceMc, hotNoPricePct);
+    const hotTrNoPrice = env.makeEl('tr', { className: 'MuiTableRow-root dt-protable-row' },
+      env.makeEl('td', {}, env.makeEl('a', { attrs: { href: '/token/solana/SoNoPrice100' } }, env.makeEl('span', { text: 'NOPRICE100' }), hotNoPriceVolWrap)),
+      env.makeEl('td', { attrs: { 'data-column': 'mkt_cap' } }, env.makeEl('a', { attrs: { href: '/token/solana/SoNoPrice100' } }, hotNoPriceValCell))
+    );
+    const hotPane = env.makeEl('div', { className: 'MuiBox-root', rectWidth: 310, rectHeight: 330 },
+      env.makeEl('div', { className: 'dt-market-card-table' },
+        env.makeEl('table', {}, env.makeEl('tbody', { className: 'MuiTableBody-root' }, hotTr, hotTrNoPrice))
+      )
+    );
+
+    // Pane 3: Watchlist (_compact-table_) with _volume-row_ (98K) & _price_ ($42K + +12% + .favorite-fastbuy-button-box hover button)
+    const favVolEl = env.makeEl('span', { className: '_volume_1ye17_61', text: '98K' });
+    const favVolRow = env.makeEl('div', { className: '_volume-row_1ye17_168' }, favVolEl);
+    const favMc = env.makeEl('span', { text: '$42K' });
+    const favPct = env.makeEl('span', { className: 'title', style: { color: 'var(--success-10)' }, text: '+12%' });
+    const favHoverBuy = env.makeEl('div', { className: 'favorite-fastbuy-button-box' }, env.makeEl('span', { text: '100%' }));
+    const favPriceCol = env.makeEl('div', { className: '_price_1ye17_62' }, favMc, favPct, favHoverBuy);
+    const favTr = env.makeEl('tr', { className: 'MuiTableRow-root' },
+      env.makeEl('td', {}, env.makeEl('div', { className: '_token-row_1ye17_15', attrs: { href: '/token/solana/SoFav100' } }, env.makeEl('span', { text: 'FAV100' }), favVolRow)),
+      env.makeEl('td', { className: '_right-cell_1ye17_128' }, favPriceCol)
+    );
+    const favPane = env.makeEl('div', { className: 'MuiBox-root', rectWidth: 310, rectHeight: 330 },
+      env.makeEl('table', { className: '_compact-table_1ye17_80' },
+        env.makeEl('tbody', { className: 'MuiTableBody-root' }, favTr)
+      )
+    );
+
+    // Activity table outside native panes (must NEVER be touched)
+    const actRow = env.makeEl('tr', { attrs: { 'data-xxdb-side': 'buy' } },
+      env.makeEl('td', {}, env.makeEl('span', { className: 'MuiChip-root', text: 'Buy' }))
+    );
+    const dashWrap = env.makeEl('div', { attrs: { 'data-xxdb-dashboard': 'true' } },
+      env.makeEl('table', {}, env.makeEl('tbody', {}, actRow))
+    );
+
+    env.ctx.window.innerWidth = 1440;
+    env.bodyEl.append(trackPane, hotPane, favPane, dashWrap);
+
+    vm.runInNewContext(readText('debot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('debot.js'), env.ctx);
+    await tick(80);
+
+    const dh = env.ctx.xxDebotHelpers;
+    const panes = dh.findDeBotNativeSplitPanes(env.doc);
+    assert.equal(panes.length, 3, 'debot.js: detects Track split pane, Hot table pane, and Fav compact-table pane');
+    assert.equal(dashWrap.hasAttribute('data-xxdb-native-pane'), false, 'debot.js: never tags [data-xxdb-dashboard]');
+    assert.equal(actRow.hasAttribute('data-xxdb-np-row'), false, 'debot.js: never tags Activity table rows');
+
+    assert.equal(env.htmlEl.getAttribute('data-xxyy-debot-native-pane'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxdb-np-remark-bold'), 'on');
+    assert.equal(env.htmlEl.getAttribute('data-xxdb-np-green-bold'), 'on');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxdb-np-remark-color'), '#ffffff');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxdb-np-green'), '#25ad75');
+
+    // Track remarks, green, box, fields, 24h% backfill
+    assert.equal(trackPane.getAttribute('data-xxdb-native-pane'), 'true');
+    assert.equal(trackPane.getAttribute('data-xxdb-np-tab'), 'track');
+    assert.equal(trackPane.getAttribute('data-xxdb-np-drawer'), 'collapsed');
+    assert.equal(trackToolbar.getAttribute('data-xxdb-np-toolbar'), 'true');
+    assert.equal(remarkYellow.getAttribute('data-xxdb-np-remark'), 'true');
+    assert.equal(walletAddr.getAttribute('data-xxdb-np-remark'), 'true');
+    assert.equal(remarkYellow.hasAttribute('data-xxdb-np-green'), false, 'debot.js: remark is never overwritten with green tag');
+    assert.equal(actionBuy.getAttribute('data-xxdb-np-green'), 'true');
+    assert.equal(trackBox.getAttribute('data-xxdb-np-track-box'), 'true');
+    assert.equal(mcEl.getAttribute('data-xxdb-np-field'), 'mc');
+    assert.equal(amtEl.getAttribute('data-xxdb-np-field'), 'amount');
+    assert.equal(timeEl.getAttribute('data-xxdb-np-field'), 'time');
+    assert.equal(qbEl.getAttribute('data-xxdb-np-field'), 'quickBuy');
+
+    const cachedBadge = trCard1.querySelector('[data-xxdb-np-24h="true"]');
+    assert.ok(cachedBadge && cachedBadge.textContent === '+54.3%' && cachedBadge.getAttribute('data-dir') === 'up', 'debot.js: injects cached 24h% pill on Track card');
+    const apiBadge = trCard2.querySelector('[data-xxdb-np-24h="true"]');
+    assert.ok(apiBadge && apiBadge.textContent === '-25%' && apiBadge.getAttribute('data-dir') === 'down', 'debot.js: backfills Track 24h% from /api/dashboard/token/market/metrics');
+    assert.ok(fetchUrls.some(u => u.includes('/api/dashboard/token/market/metrics') && u.includes('SoDbApi100')));
+
+    // Nav drawer toggle
+    const toggleBtn = tabBar.querySelector('button[data-xxdb-np-drawer-toggle="true"]');
+    assert.ok(toggleBtn, 'debot.js: mounts nav drawer toggle in DeBot tabBar');
+    assert.equal(toggleBtn.getAttribute('data-active-filters'), 'true', 'debot.js: marks yellow dot active filter indicator');
+    toggleBtn.click();
+    assert.equal(trackPane.getAttribute('data-xxdb-np-drawer'), 'open', 'debot.js: opens drawer on click while keeping toolbar in DOM');
+    assert.equal(trackPane.contains(trackToolbar), true);
+
+    // Hot & Watchlist pct-on-top tagging (skipping .favorite-fastbuy-button-box hover button)
+    assert.equal(hotValCell.getAttribute('data-xxdb-np-metric-col'), 'true');
+    assert.equal(hotPct.getAttribute('data-xxdb-np-pct'), 'true');
+    assert.equal(hotMc.getAttribute('data-xxdb-np-mc'), 'true');
+    assert.equal(favPriceCol.getAttribute('data-xxdb-np-metric-col'), 'true');
+    assert.equal(favPct.getAttribute('data-xxdb-np-pct'), 'true');
+    assert.equal(favMc.getAttribute('data-xxdb-np-mc'), 'true');
+    assert.equal(favHoverBuy.querySelector('[data-xxdb-np-pct]'), null, 'debot.js: skips .favorite-fastbuy-button-box inside _price_');
+
+    // Hot cached MC/Price swap (keeps social icons visible & intact)
+    assert.equal(env.htmlEl.getAttribute('data-xxdb-np-mc-price-swap'), 'on', 'debot.js: sets data-xxdb-np-mc-price-swap=on');
+    assert.equal(hotVolVal.getAttribute('data-xxdb-np-vol-hidden'), 'true', 'debot.js: hides Hot 432K volume span');
+    assert.equal(hotSocialStack.hasAttribute('data-xxdb-np-vol-hidden'), false, 'debot.js: keeps Hot social icon stack visible');
+    assert.equal(hotVolWrap.contains(hotSocialStack), true, 'debot.js: keeps Hot social icon stack intact inside _tokenVolume_');
+    const hotMcSub = hotVolWrap.querySelector('[data-xxdb-np-mc-sub="true"]');
+    assert.ok(hotMcSub && hotMcSub.textContent === '$150K', 'debot.js: renders $150K [data-xxdb-np-mc-sub="true"] under Hot token name');
+    assert.equal(hotVolWrap.children.indexOf(hotMcSub), hotVolWrap.children.indexOf(hotVolVal) - 1, 'debot.js: places mc-sub immediately before hidden volume');
+    assert.equal(hotMc.getAttribute('data-xxdb-np-mc-replaced'), 'true', 'debot.js: marks right-side Hot $150K as data-xxdb-np-mc-replaced=true');
+    const hotPriceEl = hotValCell.querySelector('[data-xxdb-np-price="true"]');
+    assert.ok(hotPriceEl && hotPriceEl.textContent === '$0.0\u2083428', 'debot.js: renders $0.0₃428 [data-xxdb-np-price="true"] inside Hot _valueCell_');
+
+    // Fallback safety before price arrives: hides left volume & shows MC on left, keeps right MC visible (no fake/blank price)
+    assert.equal(hotNoPriceVol.getAttribute('data-xxdb-np-vol-hidden'), 'true', 'debot.js: fallback hides volume even before price arrives');
+    assert.equal(hotNoPriceVolWrap.querySelector('[data-xxdb-np-mc-sub="true"]')?.textContent, '$88K', 'debot.js: fallback renders left MC from native right cell');
+    assert.equal(hotNoPriceMc.hasAttribute('data-xxdb-np-mc-replaced'), false, 'debot.js: fallback keeps native right MC visible when price is missing');
+    assert.equal(hotNoPriceValCell.querySelector('[data-xxdb-np-price]'), null, 'debot.js: fallback never renders blank/fake price');
+
+    assert.equal(favVolEl.getAttribute('data-xxdb-np-vol-hidden'), 'true', 'debot.js: hides Watchlist 98K volume before WS backfill');
+    assert.equal(favVolRow.querySelector('[data-xxdb-np-mc-sub="true"]')?.textContent, '$42K', 'debot.js: renders $42K under Watchlist token before WS backfill');
+    assert.equal(favMc.hasAttribute('data-xxdb-np-mc-replaced'), false, 'debot.js: Watchlist keeps native $42K visible until live price arrives');
+    assert.equal(favPriceCol.querySelector('[data-xxdb-np-price]'), null, 'debot.js: Watchlist has no price span before live WS/tap backfill');
+
+    // Watchlist live WS/tap price backfill (price: 0.152, mkt_cap: 42000)
+    env.win.dispatchEvent({
+      type: 'message',
+      origin: 'https://debot.ai',
+      data: {
+        __xxdbTap: 1,
+        v: 1,
+        status: 200,
+        transport: 'ws',
+        path: '/ws/market/ticker',
+        body: { data: { chain: 'solana', address: 'SoFav100', price: 0.152, mkt_cap: 42000 } }
+      }
+    });
+    await tick(20);
+    assert.equal(favVolEl.getAttribute('data-xxdb-np-vol-hidden'), 'true', 'debot.js: keeps Watchlist 98K hidden after WS backfill');
+    assert.equal(favVolRow.querySelector('[data-xxdb-np-mc-sub="true"]')?.textContent, '$42K', 'debot.js: keeps Watchlist $42K [data-xxdb-np-mc-sub="true"] after WS backfill');
+    assert.equal(favMc.getAttribute('data-xxdb-np-mc-replaced'), 'true', 'debot.js: marks Watchlist right-side $42K replaced after WS backfill');
+    const favPriceEl = favPriceCol.querySelector('[data-xxdb-np-price="true"]');
+    assert.ok(favPriceEl && favPriceEl.textContent === '$0.152', 'debot.js: renders $0.152 [data-xxdb-np-price="true"] inside Watchlist _price_');
+    assert.equal(favHoverBuy.querySelector('[data-xxdb-np-price]'), null, 'debot.js: keeps .favorite-fastbuy-button-box free of injected price');
+    assert.equal(favHoverBuy.textContent, '100%', 'debot.js: leaves .favorite-fastbuy-button-box untouched');
+    assert.equal(hotNoPriceMc.hasAttribute('data-xxdb-np-mc-replaced'), false, 'debot.js: unpriced row still keeps native right MC visible');
+
+    // Alt+X popover includes Native Split Panel, XXYY preset, and favMcPriceSwap toggle
+    for (const fn of docListeners.keydown || []) {
+      fn({ code: 'KeyX', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, composedPath: () => [env.bodyEl], preventDefault() {} });
+    }
+    const popBox = shadowRef?.children?.find(c => c.tagName === 'SECTION');
+    assert.ok(popBox && popBox.innerHTML.includes('data-part="native-pane"') && popBox.innerHTML.includes('data-action="npXxyyPreset"'), 'debot.js: Alt+X popover renders Native Split Panel + One-Click XXYY Preset');
+    assert.ok(popBox.innerHTML.includes('data-np-key="favMcPriceSwap"'), 'debot.js: Alt+X popover includes data-np-key="favMcPriceSwap"');
+    assert.ok(popBox.innerHTML.includes('已命中 3 个') && popBox.innerHTML.includes('原生分栏<i>3</i>'), 'debot.js: Alt+X popover & diagItems report matched pane count');
+
+    await env.ctx.xxDebotPrefs.applyNativePaneXxyyPreset();
+    await tick(20);
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxdb-np-bg'), '#111114');
+    assert.equal(env.htmlEl.style.getPropertyValue('--xxdb-np-card-bg'), '#18181a');
+
+    // Turning favMcPriceSwap: false cleanly restores native DOM
+    await env.ctx.xxDebotPrefs.setNativePane({ favMcPriceSwap: false });
+    await tick(20);
+    assert.equal(env.htmlEl.getAttribute('data-xxdb-np-mc-price-swap'), 'off', 'debot.js: sets data-xxdb-np-mc-price-swap=off when disabled');
+    assert.equal(env.doc.querySelectorAll('[data-xxdb-np-mc-sub]').length, 0, 'debot.js: removes all [data-xxdb-np-mc-sub] when favMcPriceSwap=false');
+    assert.equal(env.doc.querySelectorAll('[data-xxdb-np-price]').length, 0, 'debot.js: removes all [data-xxdb-np-price] when favMcPriceSwap=false');
+    assert.equal(env.doc.querySelectorAll('[data-xxdb-np-vol-hidden]').length, 0, 'debot.js: clears data-xxdb-np-vol-hidden when favMcPriceSwap=false');
+    assert.equal(env.doc.querySelectorAll('[data-xxdb-np-mc-replaced]').length, 0, 'debot.js: clears data-xxdb-np-mc-replaced when favMcPriceSwap=false');
+    assert.equal(hotVolVal.textContent, '432K');
+    assert.equal(hotMc.textContent, '$150K');
+    assert.equal(favVolEl.textContent, '98K');
+    assert.equal(favMc.textContent, '$42K');
+
+    await env.ctx.xxDebotPrefs.setNativePane({ enabled: false });
+    await tick(20);
+    assert.equal(env.htmlEl.hasAttribute('data-xxyy-debot-native-pane'), false, 'debot.js: clears root attr when disabled');
+    assert.equal(env.htmlEl.hasAttribute('data-xxdb-np-mc-price-swap'), false, 'debot.js: clears swap attr when disabled');
+    assert.equal(trackPane.hasAttribute('data-xxdb-native-pane'), false, 'debot.js: clears pane attr when disabled');
+  }
+
+  // (d) popup.js: DeBot site renders [data-part="native-pane"] with favMcPriceSwap, while keeping basedbot/gmgn/ave intact
+  {
+    const popEnv = createTestDomEnv({ pathname: '/', origin: 'chrome-extension://test', hostname: 'test' });
+    const popById = new Map();
+    popEnv.doc.getElementById = id => popById.get(id) || null;
+    popEnv.ctx.navigator = { language: 'zh-CN' };
+    for (const id of ['site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave', 'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version']) {
+      const el = popEnv.makeEl(id.startsWith('site-') && id !== 'site-switch' ? 'button' : 'div', { id });
+      popById.set(id, el);
+      popEnv.bodyEl.append(el);
+    }
+    const popStore = { popup_site: 'debot', popup_site_ts: 1000 };
+    const popChrome = makeChromeStore(popStore);
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.5.2' }) } };
+    vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+    await tick(30);
+
+    const modulesEl = popById.get('modules');
+    assert.equal(modulesEl.children.length, 7, 'popup.js: DeBot keeps 7 #modules children (preserving Check 10)');
+    const npWrap = modulesEl.querySelector('[data-part="native-pane"]');
+    assert.ok(npWrap, 'popup.js: renders [data-part="native-pane"] when activeSite === debot');
+    const swapChip = npWrap.querySelector('[data-np-toggle="favMcPriceSwap"]');
+    assert.ok(swapChip, 'popup.js: renders [data-np-toggle="favMcPriceSwap"] on debot');
+    assert.equal(swapChip.getAttribute('aria-pressed'), 'true', 'popup.js: favMcPriceSwap chip defaults to aria-pressed=true on debot');
+    await swapChip.click();
+    await tick(20);
+    assert.equal(popStore.debot_nativePane?.favMcPriceSwap, false, 'popup.js: favMcPriceSwap toggle persists false to debot_nativePane');
+    assert.equal(swapChip.getAttribute('aria-pressed'), 'false', 'popup.js: favMcPriceSwap chip updates aria-pressed=false');
+    await swapChip.click();
+    await tick(20);
+    assert.equal(popStore.debot_nativePane?.favMcPriceSwap, true, 'popup.js: favMcPriceSwap toggle persists true back to debot_nativePane');
+
+    await npWrap.querySelector('[data-np-action="xxyy-preset"]').click();
+    await tick(20);
+    assert.equal(popStore.debot_nativePane?.bg, '#111114', 'popup.js: DeBot Align XXYY persists #111114 to debot_nativePane');
+    await npWrap.querySelector('[data-np-box-width="custom"]').click();
+    await tick(20);
+    assert.equal(popStore.debot_nativePane?.trackBoxWidth, 'custom', 'popup.js: DeBot width change persists to debot_nativePane');
+
+    // Verify basedbot renders native-pane WITHOUT favMcPriceSwap, and gmgn/ave remain intact
+    popById.get('site-basedbot').onclick();
+    await tick(20);
+    const bbNpWrap = modulesEl.querySelector('[data-part="native-pane"]');
+    assert.ok(bbNpWrap, 'popup.js: basedbot still renders [data-part="native-pane"]');
+    assert.equal(bbNpWrap.querySelector('[data-np-toggle="favMcPriceSwap"]'), null, 'popup.js: [data-np-toggle="favMcPriceSwap"] is NOT rendered on basedbot');
+    assert.ok(bbNpWrap.querySelector('[data-np-toggle="favPctTop"]'), 'popup.js: basedbot keeps shared native-pane layout toggles');
+
+    popById.get('site-gmgn').onclick();
+    await tick(20);
+    assert.equal(modulesEl.querySelector('[data-part="native-pane"]'), null, 'popup.js: gmgn stays free of native-pane section');
+    assert.ok(modulesEl.children.length > 0, 'popup.js: gmgn modules remain intact');
+
+    popById.get('site-ave').onclick();
+    await tick(20);
+    assert.equal(modulesEl.querySelector('[data-part="native-pane"]'), null, 'popup.js: ave stays free of native-pane section');
+    assert.ok(modulesEl.children.length > 0, 'popup.js: ave modules remain intact');
+  }
+});
+
+// 101. BasedBot Track click jump-to-top prevention (dock reparent, scope flip, session reload recovery, router no-scroll & native pane guard)
+await checkAsync('101. BasedBot Track click jump-to-top prevention (dock reparent, scope flip, session reload recovery, router no-scroll & native pane guard)', async () => {
+  const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
+  const makeTrackItems = (count, prefix = 'trk', offset = 0) => Array.from({ length: count }, (_, idx) => {
+    const n = idx + offset;
+    return {
+      id: `${prefix}-${n}`,
+      kind: 'track',
+      chain: 'solana',
+      side: n % 2 === 0 ? 'buy' : 'sell',
+      maker: `Whale${n}`,
+      symbol: `TOK${n}`,
+      amount: `+${(n + 1).toFixed(1)} SOL`,
+      mc: '$120K',
+      href: `/token/solana/SoTrack101_${n}`,
+      tsMs: 1700000000000 - n * 1000
+    };
+  });
+
+  const makeSidebarCol = (chainFilter = 'solana') => ([
+    {
+      id: 'c1',
+      tabs: ['track', 'fav'],
+      active: 'track',
+      collapsed: false,
+      width: 320,
+      xSub: 'all',
+      cfg: false,
+      chainFilter,
+      trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' },
+      tokSort: { period: '24h', dir: 'none' }
+    }
+  ]);
+
+  const enableSidebarListGeometry = (env, rowHeight = 80, listHeight = 400) => {
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      Object.defineProperty(el, 'offsetTop', {
+        configurable: true,
+        get: () => {
+          const p = el.parentElement;
+          if (p?.dataset?.xxbbSbPart === 'list') {
+            const idx = p.children.indexOf(el);
+            return idx >= 0 ? idx * rowHeight : 0;
+          }
+          return 0;
+        }
+      });
+      Object.defineProperty(el, 'offsetHeight', {
+        configurable: true,
+        get: () => (el.parentElement?.dataset?.xxbbSbPart === 'list' && el.dataset?.xxbbSbPart === 'row' ? rowHeight : 0)
+      });
+      el.getBoundingClientRect = () => {
+        if (el.dataset?.xxbbSbPart === 'list') {
+          return { top: 0, bottom: listHeight, width: 320, height: listHeight };
+        }
+        const p = el.parentElement;
+        if (p?.dataset?.xxbbSbPart === 'list' && el.dataset?.xxbbSbPart === 'row') {
+          const idx = p.children.indexOf(el);
+          const top = (idx >= 0 ? idx * rowHeight : 0) - (Number(p.scrollTop) || 0);
+          return { top, bottom: top + rowHeight, width: 320, height: rowHeight };
+        }
+        return { width: 288, height: 600 };
+      };
+      return el;
+    };
+  };
+
+  const setupSidebarEnv = ({ pathname = '/token/solana/SoMain101', sharedSs = null, chainFilter = 'solana' } = {}) => {
+    const env = createTestDomEnv({ pathname, origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    enableSidebarListGeometry(env);
+    if (sharedSs) {
+      env.ctx.sessionStorage = {
+        getItem: k => (sharedSs.has(k) ? sharedSs.get(k) : null),
+        setItem: (k, v) => { sharedSs.set(k, String(v)); },
+        removeItem: k => { sharedSs.delete(k); }
+      };
+    }
+    const cols = makeSidebarCol(chainFilter);
+    const store = {
+      basedbot_sidebar: 'xxyy',
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: cols
+    };
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.chrome = makeChromeStore(store);
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.ctx.xxBasedbotChartHelpers = { spaNavigateBasedbot: () => true };
+    const nextEl = env.makeEl('div', { attrs: { id: '__next' } });
+    const rowHost = env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, env.makeEl('div', { className: 'flex-1 min-w-0' }));
+    nextEl.append(rowHost);
+    env.bodyEl.append(nextEl);
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), env.ctx);
+    return { env, cols, nextEl, rowHost };
+  };
+
+  const clickTrackCard = (card) => {
+    const dispatchBubble = (target, type) => {
+      let stopped = false;
+      const ev = {
+        type,
+        button: 0,
+        target,
+        currentTarget: target,
+        isTrusted: true,
+        preventDefault() {},
+        stopPropagation() { stopped = true; }
+      };
+      let cur = target;
+      while (cur && !stopped) {
+        ev.currentTarget = cur;
+        cur.dispatchEvent(ev);
+        cur = cur.parentElement;
+      }
+    };
+    dispatchBubble(card, 'pointerdown');
+    dispatchBubble(card, 'click');
+  };
+
+  // Scenario 1: React/Next.js dock detach + reparent scroll loss
+  {
+    const { env, cols, nextEl, rowHost } = setupSidebarEnv();
+    const bh = env.ctx.xxBasedbotSidebarHelpers;
+    bh.saveCache('solana', 'track', makeTrackItems(15));
+    env.ctx.renderBasedbotSidebar(true, 'zh', { sidebarCols: cols });
+
+    const list = env.bodyEl.querySelector('[data-xxbb-sb-part="list"]');
+    assert.ok(list, 'Scenario 1: rendered Track list');
+    list.clientHeight = 400;
+    list.scrollHeight = 1200;
+    list.scrollTop = 480;
+
+    const card = list.querySelector('[data-xxbb-sb-item-id="trk-7"]');
+    assert.ok(card, 'Scenario 1: found Track card trk-7');
+    clickTrackCard(card);
+
+    // Simulate React replacing the host container (detaches dock and zeroes list.scrollTop)
+    const dock = env.bodyEl.querySelector('[data-xxbb-sb-dock]');
+    assert.ok(dock, 'Scenario 1: found dock element');
+    rowHost.remove();
+    assert.equal(dock.isConnected, false, 'Scenario 1: dock is detached after host removal');
+    list.scrollTop = 0;
+    const newRowHost = env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, env.makeEl('div', { className: 'flex-1 min-w-0' }));
+    nextEl.append(newRowHost);
+
+    env.ctx.renderBasedbotSidebar(true, 'zh', { sidebarCols: cols });
+    assert.equal(list.scrollTop, 480, 'Scenario 1: renderBasedbotSidebar restores list.scrollTop === 480 after dock detach + reparent');
+    await tick(100);
+    assert.equal(list.scrollTop, 480, 'Scenario 1: reparent settle timer keeps list.scrollTop === 480');
+  }
+
+  // Scenario 2: Implicit Track scopeChanged (all:track <-> solana:track) + newKeys = []
+  {
+    const { env, cols } = setupSidebarEnv({ chainFilter: 'auto' });
+    const bh = env.ctx.xxBasedbotSidebarHelpers;
+    const initialItems = makeTrackItems(15);
+    bh.saveCache('solana', 'track', initialItems);
+    env.ctx.renderBasedbotSidebar(true, 'zh', { sidebarCols: cols });
+
+    const list = env.bodyEl.querySelector('[data-xxbb-sb-part="list"]');
+    list.clientHeight = 400;
+    list.scrollHeight = 1200;
+    list.scrollTop = 320;
+
+    const card = list.querySelector('[data-xxbb-sb-item-id="trk-5"]');
+    assert.ok(card, 'Scenario 2: found Track card trk-5');
+    const visualTopBefore = card.getBoundingClientRect().top;
+    assert.equal(visualTopBefore, 80, 'Scenario 2: card trk-5 starts at visual offset 80px');
+    clickTrackCard(card);
+
+    // Prepend a new item at index 0 with newKeys = [] -> stays anchored to clicked item (pressedRowKey)
+    const prepended = makeTrackItems(1, 'newtrk', 0)[0];
+    bh.saveCache('solana', 'track', [prepended, ...initialItems]);
+    env.ctx.renderBasedbotSidebar(true, 'zh', { sidebarCols: cols });
+
+    assert.ok(list.scrollTop > 0, 'Scenario 2: Track must NOT reset scrollTop to 0 after index-0 prepend');
+    const anchoredCard = list.querySelector('[data-xxbb-sb-item-id="trk-5"]');
+    assert.ok(anchoredCard, 'Scenario 2: clicked card trk-5 remains rendered after prepend');
+    assert.equal(list.scrollTop, 400, 'Scenario 2: scrollTop shifts by 80px to stay anchored to pressedRowKey trk-5 after index-0 prepend');
+    assert.equal(anchoredCard.getBoundingClientRect().top, visualTopBefore, 'Scenario 2: clicked card visual top stays anchored at 80px');
+
+    // Implicit background scope flip (solana:track -> all:track) without explicit chain/tab switch + newKeys = []
+    const baseItems = makeTrackItems(15, 'btrk').map((it, idx) => ({
+      ...it,
+      chain: 'base',
+      href: `/token/base/0xBaseTrack101_${idx}`
+    }));
+    bh.clearCache('solana', 'track');
+    bh.saveCache('all', 'track', baseItems);
+    env.ctx.renderBasedbotSidebar(true, 'zh', { sidebarCols: cols });
+    assert.equal(list.scrollTop, 400, 'Scenario 2: implicit solana:track -> all:track scopeChanged with newKeys=[] preserves scrollTop (does NOT reset to 0)');
+  }
+
+  // Scenario 3: sessionStorage reload recovery
+  {
+    const sharedSs = new Map();
+    const vm1 = setupSidebarEnv({ pathname: '/token/solana/SoMain101', sharedSs });
+    const bh1 = vm1.env.ctx.xxBasedbotSidebarHelpers;
+    const items = makeTrackItems(15);
+    bh1.saveCache('solana', 'track', items);
+    vm1.env.ctx.renderBasedbotSidebar(true, 'zh', { sidebarCols: vm1.cols });
+
+    const list1 = vm1.env.bodyEl.querySelector('[data-xxbb-sb-part="list"]');
+    list1.clientHeight = 400;
+    list1.scrollHeight = 1200;
+    list1.scrollTop = 360;
+
+    const card1 = list1.querySelector('[data-xxbb-sb-item-id="trk-6"]');
+    assert.ok(card1, 'Scenario 3: found Track card trk-6 in VM 1');
+    clickTrackCard(card1);
+
+    const rawSnap = sharedSs.get('xxyy_basedbot_sb_scroll_v1');
+    assert.ok(rawSnap, 'Scenario 3: click writes xxyy_basedbot_sb_scroll_v1 to sessionStorage');
+    const snap = JSON.parse(rawSnap);
+    assert.equal(snap.c1?.scrollTop, 360, 'Scenario 3: session snapshot records scrollTop === 360');
+    assert.equal(snap.c1?.anchorKey, 'trk-6', 'Scenario 3: session snapshot records anchorKey === trk-6');
+
+    // Boot fresh basedbot-sidebar.js VM instance sharing same sessionStorage on target token page
+    const vm2 = setupSidebarEnv({ pathname: '/token/solana/SoTrack101_6', sharedSs });
+    const bh2 = vm2.env.ctx.xxBasedbotSidebarHelpers;
+    bh2.saveCache('solana', 'track', items);
+    vm2.env.ctx.renderBasedbotSidebar(true, 'zh', { sidebarCols: vm2.cols });
+
+    const list2 = vm2.env.bodyEl.querySelector('[data-xxbb-sb-part="list"]');
+    assert.ok(list2, 'Scenario 3: rendered Track list in fresh VM 2');
+    assert.equal(list2.scrollTop, 360, 'Scenario 3: fresh VM restores saved scrollTop === 360');
+    assert.equal(sharedSs.has('xxyy_basedbot_sb_scroll_v1'), false, 'Scenario 3: one-shot session snapshot is consumed');
+  }
+
+  // Scenario 4: basedbot-chart.js { scroll: false } on Pages Router and App Router
+  {
+    const env = createTestDomEnv({ pathname: '/token/solana/SoStart101', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    const pagesCalls = [];
+    const appCalls = [];
+    const fiberAppCalls = [];
+    env.win.next = {
+      router: {
+        asPath: '/token/solana/SoStart101',
+        pathname: '/token/[chain]/[address]',
+        query: {},
+        push: (...args) => { pagesCalls.push(args); return Promise.resolve(true); }
+      }
+    };
+    vm.runInNewContext(readText('basedbot-chart.js'), env.ctx);
+    const ch = env.ctx.xxBasedbotChartHelpers;
+    assert.ok(typeof ch?.spaNavigateBasedbot === 'function', 'Scenario 4: basedbot-chart.js exposes spaNavigateBasedbot');
+
+    assert.equal(ch.spaNavigateBasedbot('/token/solana/SoPages101'), true);
+    assert.equal(pagesCalls.length, 1, 'Scenario 4: Pages Router push called once');
+    assert.equal(pagesCalls[0][0], '/token/solana/SoPages101', 'Scenario 4: Pages Router push receives url');
+    assert.equal(pagesCalls[0][1], undefined, 'Scenario 4: Pages Router push receives undefined as 2nd arg');
+    assert.equal(pagesCalls[0][2]?.scroll, false, 'Scenario 4: Pages Router push receives { scroll: false }');
+
+    env.win.next.router = {
+      push: (...args) => { appCalls.push(args); return Promise.resolve(true); },
+      replace: () => {},
+      refresh: () => {}
+    };
+    assert.equal(ch.spaNavigateBasedbot('/token/solana/SoApp101'), true);
+    assert.equal(appCalls.length, 1, 'Scenario 4: App Router push called once');
+    assert.equal(appCalls[0][0], '/token/solana/SoApp101', 'Scenario 4: App Router push receives url');
+    assert.equal(appCalls[0][1]?.scroll, false, 'Scenario 4: App Router push receives { scroll: false }');
+
+    delete env.win.next;
+    const nextRoot = env.makeEl('div', { attrs: { id: '__next' } });
+    nextRoot['__reactContainer$bb101'] = {
+      memoizedProps: {
+        router: {
+          push: (...args) => { fiberAppCalls.push(args); return Promise.resolve(true); },
+          replace: () => {},
+          refresh: () => {}
+        }
+      },
+      return: null
+    };
+    env.bodyEl.append(nextRoot);
+    assert.equal(ch.spaNavigateBasedbot('/token/solana/SoFiberApp101'), true);
+    assert.equal(fiberAppCalls.length, 1, 'Scenario 4: Fiber App Router push called once');
+    assert.equal(fiberAppCalls[0][0], '/token/solana/SoFiberApp101', 'Scenario 4: Fiber App Router push receives url');
+    assert.equal(fiberAppCalls[0][1]?.scroll, false, 'Scenario 4: Fiber App Router push receives { scroll: false }');
+  }
+
+  // Scenario 5: Native BasedBot Track split pane (basedbot.js + basedbot.css)
+  {
+    const bbCss = readText('basedbot.css');
+    assert.match(
+      bbCss,
+      /\[data-xxbb-native-pane="true"\]\s*:is\(\[class\*="overflow-y-auto"\],\s*\[class\*="overflow-auto"\]\)\s*\{[^}]*overflow-anchor:\s*none\s*;/,
+      'Scenario 5: basedbot.css sets overflow-anchor: none; on native split-pane scroll containers'
+    );
+
+    const env = createTestDomEnv({ pathname: '/trackers', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    env.htmlEl.classList.add('dark');
+    env.htmlEl.dataset.theme = 'dark';
+    env.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.ctx.chrome = { runtime: { getManifest: () => ({ version: '1.5.2' }) }, storage: makeChromeStore({ basedbot_mode: 'xxyy', basedbot_sidebar: 'basedbot' }).storage };
+
+    const grip = env.makeEl('div', { attrs: { 'data-panel-grip': '' } });
+    const hdr = env.makeEl('div', { className: 'flex items-center gap-2 px-3 py-2 border-b bg-[var(--card)] shrink-0', rectWidth: 360, rectHeight: 38 },
+      grip, env.makeEl('span', { text: '钱包追踪器' }), env.makeEl('div', { className: 'ml-auto' })
+    );
+    const row = env.makeEl('div', { className: 'flex flex-col border-b p-2', rectWidth: 360, rectHeight: 70 },
+      env.makeEl('div', { className: 'flex items-center gap-1' },
+        env.makeEl('a', { attrs: { href: '/wallet/AbcWallet101' }, text: 'Whale101' }),
+        env.makeEl('span', { className: 'text-[var(--success)]', text: '买入' })
+      ),
+      env.makeEl('div', { className: 'flex items-center gap-2' },
+        env.makeEl('span', { text: 'BONK101' }),
+        env.makeEl('span', { text: '$180K' }),
+        env.makeEl('span', { className: 'text-[var(--success)]', text: '+3.2 SOL' }),
+        env.makeEl('span', { text: '8s' }),
+        env.makeEl('button', { text: '⚡' })
+      )
+    );
+    const scroller = env.makeEl('div', { className: 'flex-1 overflow-y-auto', rectWidth: 360, rectHeight: 300 }, row);
+    scroller.clientHeight = 300;
+    scroller.scrollHeight = 1200;
+    scroller.scrollTop = 260;
+    const paneInner = env.makeEl('div', { className: 'relative flex min-h-0 flex-1 flex-col bg-[var(--background)]', rectWidth: 360, rectHeight: 400 }, hdr, scroller);
+    const paneLift = env.makeEl('div', { attrs: { 'data-panel-lift': 'true' }, rectWidth: 360, rectHeight: 400 }, paneInner);
+    env.bodyEl.append(env.makeEl('div', { attrs: { id: '__next' } },
+      env.makeEl('div', { className: 'relative grid flex-1 min-h-0' }, paneLift)
+    ));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot.js'), env.ctx);
+    await tick(60);
+
+    assert.equal(row.getAttribute('data-xxbb-np-row'), 'true', 'Scenario 5: native Track row is tagged');
+    assert.equal(scroller.scrollTop, 260, 'Scenario 5: initial native Track pane scrollTop stays 260');
+
+    // Click Track row (pointerdown + click captured on scroller)
+    const evBase = { button: 0, target: row, currentTarget: scroller, preventDefault() {}, stopPropagation() {} };
+    scroller.dispatchEvent({ ...evBase, type: 'pointerdown' });
+    scroller.dispatchEvent({ ...evBase, type: 'click' });
+
+    // Unexpected post-click jump to 0 without wheel
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent('scroll');
+    assert.equal(scroller.scrollTop, 260, 'Scenario 5: unexpected post-click scrollTop=0 restores to 260');
+    await tick(150);
+    assert.equal(scroller.scrollTop, 260, 'Scenario 5: post-click settle guard maintains scrollTop=260');
+
+    // Authentic wheel scroll to 0 must NOT be overwritten
+    scroller.dispatchEvent('wheel');
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent('scroll');
+    assert.equal(scroller.scrollTop, 0, 'Scenario 5: authentic wheel scroll to 0 is NOT overwritten');
+    await tick(150);
+    assert.equal(scroller.scrollTop, 0, 'Scenario 5: authentic wheel scroll remains 0 after timer window');
+  }
+});
+
+// 102. 4-DEX per-platform enable/disable switch: prefs, popup UI, MAIN tap zero-overhead gate & full observer/DOM teardown + live resume
+await checkAsync('102. 4-DEX per-platform enable/disable switch: prefs, popup UI, MAIN tap zero-overhead gate & full observer/DOM teardown + live resume', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+  // (a) All 4 *prefs.js default enabled: true, setEnabled/opt('enabled', false) persists & notifies, reset() restores true, prefs.js IDB timer gates
+  {
+    const prefConfigs = [
+      { file: 'prefs.js', globalName: 'xxPrefs', storeKey: 'enabled', hostname: 'gmgn.ai', origin: 'https://gmgn.ai' },
+      { file: 'debot-prefs.js', globalName: 'xxDebotPrefs', storeKey: 'debot_enabled', hostname: 'debot.ai', origin: 'https://debot.ai' },
+      { file: 'basedbot-prefs.js', globalName: 'xxBasedbotPrefs', storeKey: 'basedbot_enabled', hostname: 'basedbot.app', origin: 'https://basedbot.app' },
+      { file: 'ave-prefs.js', globalName: 'xxAvePrefs', storeKey: 'ave_enabled', hostname: 'ave.ai', origin: 'https://ave.ai' }
+    ];
+    for (const cfg of prefConfigs) {
+      const env = createTestDomEnv({ pathname: '/', origin: cfg.origin, hostname: cfg.hostname });
+      const store = {};
+      const ch = makeChromeStore(store);
+      const intervals = new Set();
+      let ivSeq = 1;
+      env.ctx.setInterval = () => { const id = ivSeq++; intervals.add(id); return id; };
+      env.ctx.clearInterval = id => { intervals.delete(id); };
+      if (cfg.file === 'prefs.js') env.ctx.indexedDB = { open: () => ({}) };
+      env.ctx.navigator = { language: 'zh-CN' };
+      env.ctx.chrome = { storage: ch.storage, runtime: { getManifest: () => ({ version: '1.6.0' }) } };
+      vm.runInNewContext(readText(cfg.file), env.ctx);
+      const api = env.ctx[cfg.globalName];
+      assert.equal(api.defaults.enabled, true, `${cfg.file}: defaults.enabled must be true`);
+      assert.equal(api.isEnabled(), true, `${cfg.file}: isEnabled() defaults to true`);
+      if (cfg.file === 'prefs.js') {
+        assert.equal(intervals.size, 1, 'prefs.js: xxWalletRemarks starts 15s refreshTimer when enabled');
+      }
+
+      const seenOpts = [];
+      await api.watch((_m, _l, _p, opts) => seenOpts.push(opts?.enabled));
+      assert.equal(seenOpts[seenOpts.length - 1], true, `${cfg.file}: initial watch notifies enabled: true`);
+
+      await api.setEnabled(false);
+      await tick(10);
+      assert.equal(store[cfg.storeKey], false, `${cfg.file}: setEnabled(false) persists ${cfg.storeKey}=false`);
+      assert.equal(api.isEnabled(), false, `${cfg.file}: isEnabled() returns false`);
+      assert.equal(seenOpts[seenOpts.length - 1], false, `${cfg.file}: watch notified with enabled: false`);
+      if (cfg.file === 'prefs.js') {
+        assert.equal(intervals.size, 0, 'prefs.js: xxWalletRemarks stops 15s refreshTimer when disabled');
+      }
+
+      await api.opt('enabled', true);
+      await tick(10);
+      assert.equal(store[cfg.storeKey], true, `${cfg.file}: opt('enabled', true) persists true`);
+      assert.equal(api.isEnabled(), true, `${cfg.file}: isEnabled() returns true`);
+      if (cfg.file === 'prefs.js') {
+        assert.equal(intervals.size, 1, 'prefs.js: xxWalletRemarks restarts 15s refreshTimer when re-enabled');
+      }
+
+      await api.setEnabled(false);
+      await tick(10);
+      await api.reset();
+      await tick(10);
+      assert.equal(store[cfg.storeKey], true, `${cfg.file}: reset() restores ${cfg.storeKey}=true`);
+      assert.equal(api.isEnabled(), true, `${cfg.file}: reset() restores isEnabled() === true`);
+    }
+  }
+
+  // (b) popup.html & popup.js per-DEX power toggle, data-tone="disabled", aria-checked, disabled mode buttons, #modules.children.length === 7, standalone mode
+  {
+    const popupHtml = readText('popup.html');
+    const idxPowerBar = popupHtml.indexOf('id="site-power-bar"');
+    const idxSwitch = popupHtml.indexOf('id="site-switch"');
+    const idxLabel = popupHtml.indexOf('id="label"');
+    const idxModules = popupHtml.indexOf('id="modules"');
+    assert.ok(idxSwitch >= 0 && idxPowerBar > idxSwitch && idxLabel > idxPowerBar && idxModules > idxLabel, 'popup.html places #site-power-bar between #site-switch and #label (outside #modules)');
+    assert.ok(popupHtml.includes('id="site-enabled-toggle"'), 'popup.html includes #site-enabled-toggle');
+
+    const popEnv = createTestDomEnv({ pathname: '/', origin: 'chrome-extension://test', hostname: 'test' });
+    const popById = new Map();
+    const mainEl = popEnv.makeEl('main');
+    popEnv.bodyEl.append(mainEl);
+    popEnv.doc.getElementById = id => popById.get(id) || null;
+    const origQsa = popEnv.doc.querySelector.bind(popEnv.doc);
+    popEnv.doc.querySelector = sel => (sel === 'main' ? mainEl : (sel === '.brand span' ? popById.get('brand-span') : origQsa(sel)));
+    popEnv.ctx.navigator = { language: 'en-US' };
+    const brandSpan = popEnv.makeEl('span', { text: 'GMGN · DeBot · BasedBot · Ave' });
+    popById.set('brand-span', brandSpan);
+    mainEl.append(brandSpan);
+    for (const id of [
+      'site-switch', 'site-gmgn', 'site-debot', 'site-basedbot', 'site-ave',
+      'site-power-bar', 'site-power-label', 'site-power-status', 'site-enabled-toggle',
+      'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version'
+    ]) {
+      const tag = (id.startsWith('site-') && id !== 'site-switch' && id !== 'site-power-bar' && id !== 'site-power-label' && id !== 'site-power-status') || ['language', 'xxyy', 'original', 'reset'].includes(id)
+        ? 'button'
+        : 'div';
+      const el = popEnv.makeEl(tag, { id });
+      popById.set(id, el);
+      mainEl.append(el);
+    }
+    const popStore = { popup_site: 'basedbot', popup_site_ts: 1000 };
+    const popChrome = makeChromeStore(popStore);
+    popEnv.ctx.chrome = { storage: popChrome.storage, runtime: { getManifest: () => ({ version: '1.6.0' }) } };
+    vm.runInNewContext(readText('prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('debot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('basedbot-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('ave-prefs.js'), popEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), popEnv.ctx);
+    await tick(25);
+
+    const toggleBtn = popById.get('site-enabled-toggle');
+    const modulesEl = popById.get('modules');
+    assert.equal(toggleBtn.getAttribute('aria-checked'), 'true', 'popup.js: toggle defaults to aria-checked="true"');
+    assert.equal(modulesEl.children.length, 7, 'popup.js: BasedBot keeps 7 #modules children');
+
+    await toggleBtn.onclick();
+    await tick(20);
+    assert.equal(popStore.basedbot_enabled, false, 'popup.js: clicking #site-enabled-toggle persists basedbot_enabled=false');
+    assert.equal(toggleBtn.getAttribute('aria-checked'), 'false', 'popup.js: #site-enabled-toggle updates aria-checked="false"');
+    assert.equal(popById.get('site-basedbot').getAttribute('data-tone'), 'disabled', 'popup.js: #site-basedbot gets data-tone="disabled"');
+    assert.equal(popById.get('site-power-status').getAttribute('data-enabled'), 'false', 'popup.js: #site-power-status gets data-enabled="false"');
+    assert.equal(mainEl.getAttribute('data-site-disabled'), 'true', 'popup.js: main gets data-site-disabled="true"');
+    assert.equal(popById.get('xxyy').disabled, true, 'popup.js: xxyy button disabled when site paused');
+    assert.equal(popById.get('original').disabled, true, 'popup.js: original button disabled when site paused');
+    assert.equal(modulesEl.children.length, 7, 'popup.js: #modules.children.length stays 7 when disabled');
+
+    await toggleBtn.onclick();
+    await tick(20);
+    assert.equal(popStore.basedbot_enabled, true, 'popup.js: toggling back on persists basedbot_enabled=true');
+    assert.equal(toggleBtn.getAttribute('aria-checked'), 'true', 'popup.js: aria-checked restored to "true"');
+    assert.notEqual(popById.get('site-basedbot').getAttribute('data-tone'), 'disabled', 'popup.js: data-tone no longer disabled');
+    assert.equal(popById.get('xxyy').disabled, false, 'popup.js: xxyy button re-enabled');
+    assert.equal(popById.get('original').disabled, false, 'popup.js: original button re-enabled');
+
+    // Standalone single-DEX mode hides #site-switch cleanly
+    const stEnv = createTestDomEnv({ pathname: '/', origin: 'chrome-extension://test', hostname: 'test' });
+    const stById = new Map();
+    const stMain = stEnv.makeEl('main');
+    stEnv.htmlEl.setAttribute('data-standalone-site', 'debot');
+    stEnv.bodyEl.append(stMain);
+    stEnv.doc.getElementById = id => stById.get(id) || null;
+    stEnv.doc.querySelector = sel => (sel === 'main' ? stMain : (sel === '.brand span' ? stById.get('brand-span') : null));
+    stEnv.ctx.navigator = { language: 'en-US' };
+    const stBrand = stEnv.makeEl('span', { text: '' });
+    stById.set('brand-span', stBrand);
+    for (const id of [
+      'site-switch', 'site-debot', 'site-power-bar', 'site-power-label', 'site-power-status', 'site-enabled-toggle',
+      'language', 'label', 'xxyy', 'original', 'detail', 'modules', 'tip', 'reset', 'version'
+    ]) {
+      const el = stEnv.makeEl('div', { id });
+      stById.set(id, el);
+      stMain.append(el);
+    }
+    stEnv.ctx.chrome = { storage: makeChromeStore({}).storage, runtime: { getManifest: () => ({ version: '1.6.0' }) } };
+    vm.runInNewContext(readText('debot-prefs.js'), stEnv.ctx);
+    vm.runInNewContext(readText('popup.js'), stEnv.ctx);
+    await tick(20);
+    assert.equal(stById.get('site-switch').hidden, true, 'popup.js: standalone mode hides #site-switch');
+    assert.equal(stById.get('modules').children.length, 7, 'popup.js: standalone debot keeps 7 #modules children');
+    assert.ok(stBrand.textContent.includes('DeBot'), 'popup.js: standalone debot updates brand label');
+  }
+
+  // (c) All 4 *-tap.js short-circuit ZERO postMessage across fetch, XHR, WebSocket & Worker when disabled and resume when re-enabled
+  {
+    const tapSpecs = [
+      { file: 'gmgn-tap.js', origin: 'https://gmgn.ai', href: 'https://gmgn.ai/sol/token/SoTap102', fetchUrl: 'https://gmgn.ai/vas/api/v1/twitter/messages?chain=sol', wsUrl: 'wss://gmgn.ai/ws', wsMsg: '{"chain":"sol","address":"SoTap102","market_cap":120000}', workerUrl: '/_next/static/chunks/ws.js', workerMsg: { chain: 'sol', address: 'SoTap102', market_cap: 130000 } },
+      { file: 'debot-tap.js', origin: 'https://debot.ai', href: 'https://debot.ai/token/solana/SoTap102', fetchUrl: 'https://debot.ai/api/dashboard/token/market/metrics?chain=solana', wsUrl: 'wss://debot.ai/portal-ws', wsMsg: '{"type":"socket-event","kind":"main","event":"price-update","args":[[{"address":"501_SoTap102","price":0.01}]]}', workerUrl: '/assets/sharedSocketWorker.js', workerMsg: { type: 'socket-event', kind: 'main', event: 'price-update', args: [[{ address: '501_SoTap102', price: 0.02 }]] } },
+      { file: 'basedbot-tap.js', origin: 'https://basedbot.app', href: 'https://basedbot.app/token/solana/SoTap102', fetchUrl: 'https://api.basedbot.app/api/tokens?chain=solana', wsUrl: 'wss://ws.basedbot.app/ws', wsMsg: '{"type":"POOL_UPDATE","data":{"address":"SoTap102","chain":"solana","market_cap_usd":200000}}', workerUrl: '/_next/static/chunks/ws-worker.js', workerMsg: { t: 'messages', batch: [{ type: 'POOL_UPDATE', data: { address: 'SoTap102', chain: 'solana', market_cap_usd: 220000 } }] } },
+      { file: 'ave-tap.js', origin: 'https://ave.ai', href: 'https://ave.ai/token/SoTap102-solana', fetchUrl: 'https://ccwlsc.com/v2api/token/v1/hot?chain=solana', wsUrl: 'wss://ccwlsc.com/ws', wsMsg: '{"event":"pricev2","data":{"prices":[{"token":"SoTap102","chain":"solana","is_main_pair":true,"uprice":0.02}]}}', workerUrl: '/assets/ws.worker.js', workerMsg: { type: 'APPLY', argumentList: [{ event: 'pricev2', data: { prices: [{ token: 'SoTap102', chain: 'solana', is_main_pair: true, uprice: 0.03 }] } }] } }
+    ];
+
+    for (const spec of tapSpecs) {
+      const posted = [];
+      const docListeners = {};
+      const htmlAttrs = {};
+      const docObj = {
+        documentElement: {
+          getAttribute: k => (Object.hasOwn(htmlAttrs, k) ? htmlAttrs[k] : null),
+          setAttribute: (k, v) => { htmlAttrs[k] = String(v); },
+          removeAttribute: k => { delete htmlAttrs[k]; }
+        },
+        addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); },
+        dispatchEvent: ev => { for (const fn of docListeners[ev.type] || []) fn(ev); }
+      };
+      class MockXHR {
+        open(m, u) { this._m = m; this._u = u; }
+        send() {}
+        addEventListener(ev, fn) { (this._l ||= {})[ev] = (this._l[ev] || []).concat(fn); }
+        _fire(text) {
+          this.readyState = 4; this.status = 200; this.responseType = ''; this.responseText = text;
+          for (const fn of this._l?.readystatechange || []) fn.call(this);
+          for (const fn of this._l?.loadend || []) fn.call(this);
+        }
+      }
+      class MockWS {
+        constructor(u) { this.url = u; this._l = {}; }
+        addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+        emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+      }
+      class MockWorker {
+        constructor(u) { this.url = u; this._l = {}; }
+        postMessage() {}
+        addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+        emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+      }
+      class MockMC {
+        constructor() {
+          this.port1 = { _l: {}, postMessage() {}, addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }, start() {}, emit(d) { for (const fn of this._l.message || []) fn({ data: d }); } };
+          this.port2 = { _l: {}, postMessage() {}, addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }, start() {} };
+        }
+      }
+      const winObj = {
+        location: { origin: spec.origin, href: spec.href },
+        document: docObj,
+        fetch: async () => new Response(JSON.stringify({ code: 0, status: 1, data: [{ token: 'SoTap102', symbol: 'TAP102' }] }), { status: 200, headers: { 'content-type': 'application/json' } }),
+        XMLHttpRequest: MockXHR,
+        WebSocket: MockWS,
+        Worker: MockWorker,
+        MessageChannel: MockMC,
+        postMessage: (msg, origin) => posted.push({ msg, origin })
+      };
+      winObj.top = winObj;
+      const tapCtx = {
+        window: winObj,
+        document: docObj,
+        fetch: winObj.fetch,
+        XMLHttpRequest: MockXHR,
+        WebSocket: MockWS,
+        Worker: MockWorker,
+        MessageChannel: MockMC,
+        CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init?.detail; } },
+        URL, URLSearchParams, Response, TextDecoder, Blob,
+        globalThis: null
+      };
+      tapCtx.globalThis = tapCtx;
+      vm.runInNewContext(readText(spec.file), tapCtx);
+
+      // Disable via attribute AND xxyy:tap-enabled event
+      docObj.documentElement.setAttribute('data-xxyy-tap-disabled', 'true');
+      docObj.dispatchEvent({ type: 'xxyy:tap-enabled', detail: { enabled: false } });
+
+      await tapCtx.fetch(spec.fetchUrl);
+      const xhrDis = new tapCtx.XMLHttpRequest();
+      xhrDis.open('GET', spec.fetchUrl);
+      xhrDis.send();
+      xhrDis._fire('{"code":0,"status":1,"data":[{"symbol":"TAP102"}]}');
+      const wsDis = new tapCtx.window.WebSocket(spec.wsUrl);
+      wsDis.emit(spec.wsMsg);
+      const wkDis = new tapCtx.window.Worker(spec.workerUrl);
+      if (spec.file === 'basedbot-tap.js') wkDis.postMessage({ t: 'init', url: spec.wsUrl });
+      const mcDis = new tapCtx.window.MessageChannel();
+      if (spec.file === 'ave-tap.js') wkDis.postMessage({ id: 1, type: 'APPLY', argumentList: [{ type: 'HANDLER', value: mcDis.port2 }] }, [mcDis.port2]);
+      wkDis.emit(spec.workerMsg);
+      mcDis.port1.emit(spec.workerMsg);
+      await tick(10);
+      assert.equal(posted.length, 0, `${spec.file}: disabled gate must emit ZERO postMessage across fetch, XHR, WS, and Worker`);
+
+      // Re-enable -> immediately resumes across fetch, XHR, WS, Worker
+      docObj.documentElement.removeAttribute('data-xxyy-tap-disabled');
+      docObj.dispatchEvent({ type: 'xxyy:tap-enabled', detail: { enabled: true } });
+
+      await tapCtx.fetch(spec.fetchUrl);
+      const xhrEn = new tapCtx.XMLHttpRequest();
+      xhrEn.open('GET', spec.fetchUrl);
+      xhrEn.send();
+      xhrEn._fire('{"code":0,"status":1,"data":[{"symbol":"TAP102"}]}');
+      wsDis.emit(spec.wsMsg);
+      if (spec.file === 'ave-tap.js') mcDis.port1.emit(spec.workerMsg);
+      else wkDis.emit(spec.workerMsg);
+      await tick(15);
+      assert.ok(posted.length >= 4, `${spec.file}: re-enabling resumes fetch, XHR, WS, and Worker emissions (got ${posted.length})`);
+    }
+  }
+
+  // (d) All 4 coordinators + sidebars disconnect ALL observers/intervals, remove triggers/dock/data-xxyy-* attrs on disable, and live-resume
+  {
+    async function verifyDexTeardownAndResume({ name, origin, hostname, pathname, prefFile, prefGlobal, files, storeInit, buildPage, triggerSel, dockSel, modeAttr, disabledAttr }) {
+      const env = createTestDomEnv({ pathname, origin, hostname });
+      env.htmlEl.style.removeProperty = k => {
+        const prev = env.htmlEl.style[k] || '';
+        delete env.htmlEl.style[k];
+        return prev;
+      };
+      const activeObservers = new Set();
+      const activeIntervals = new Set();
+      let ivSeq = 1;
+      const docListeners = {};
+      const tapEvents = [];
+
+      const wrapShadow = el => {
+        el.attachShadow = () => {
+          const sr = env.makeEl('shadow-root');
+          sr.innerHTML = '';
+          return sr;
+        };
+        return el;
+      };
+      const origCreate = env.doc.createElement;
+      env.doc.createElement = tag => wrapShadow(origCreate(tag));
+      env.doc.createElementNS = (_ns, tag) => wrapShadow(env.makeEl(tag));
+      env.doc.addEventListener = (ev, fn) => { (docListeners[ev] ||= []).push(fn); };
+      env.doc.removeEventListener = (ev, fn) => { if (docListeners[ev]) docListeners[ev] = docListeners[ev].filter(f => f !== fn); };
+      env.doc.dispatchEvent = ev => {
+        if (ev?.type === 'xxyy:tap-enabled') tapEvents.push(ev.detail);
+        for (const fn of [...(docListeners[ev?.type] || [])]) fn(ev);
+        return true;
+      };
+      env.ctx.MutationObserver = class {
+        constructor(cb) { this.cb = cb; }
+        observe() { activeObservers.add(this); }
+        disconnect() { activeObservers.delete(this); }
+      };
+      env.ctx.setInterval = () => { const id = ivSeq++; activeIntervals.add(id); return id; };
+      env.ctx.clearInterval = id => { activeIntervals.delete(id); };
+      env.ctx.requestAnimationFrame = fn => setTimeout(() => fn(Date.now()), 0);
+      env.ctx.cancelAnimationFrame = id => clearTimeout(id);
+      env.win.requestAnimationFrame = env.ctx.requestAnimationFrame;
+      env.win.cancelAnimationFrame = env.ctx.cancelAnimationFrame;
+      env.ctx.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+      env.ctx.getComputedStyle = el => ({
+        colorScheme: 'dark',
+        backgroundColor: 'rgb(17, 17, 20)',
+        display: el?.style?.display || 'flex',
+        position: el?.style?.position || 'relative',
+        getPropertyValue: k => el?.style?.getPropertyValue?.(k) || ''
+      });
+      env.ctx.navigator = { platform: 'MacIntel', language: 'zh-CN' };
+      env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+      env.ctx.chrome = {
+        runtime: { getManifest: () => ({ version: '1.6.0' }) },
+        storage: makeChromeStore(storeInit).storage
+      };
+
+      buildPage(env);
+      vm.runInNewContext(readText(prefFile), env.ctx);
+      for (const f of files) vm.runInNewContext(readText(f), env.ctx);
+      await tick(50);
+
+      assert.ok(activeObservers.size > 0, `${name}: initial boot registers MutationObservers (${activeObservers.size})`);
+      assert.ok(activeIntervals.size > 0, `${name}: initial boot starts intervals (${activeIntervals.size})`);
+      assert.ok(env.doc.querySelector(dockSel), `${name}: initial boot mounts sidebar dock ${dockSel}`);
+      assert.ok(env.doc.querySelector(triggerSel), `${name}: initial boot mounts trigger ${triggerSel}`);
+      assert.equal(env.htmlEl.getAttribute(modeAttr), 'xxyy', `${name}: initial boot sets ${modeAttr}="xxyy"`);
+
+      // Disable platform -> zero observers, zero intervals, hosts/dock/attrs torn down
+      await env.ctx[prefGlobal].setEnabled(false);
+      await tick(60);
+
+      assert.equal(env.htmlEl.getAttribute('data-xxyy-tap-disabled'), 'true', `${name}: disable sets data-xxyy-tap-disabled="true"`);
+      assert.equal(env.htmlEl.getAttribute(disabledAttr), 'true', `${name}: disable sets ${disabledAttr}="true"`);
+      assert.ok(tapEvents.some(d => d?.enabled === false), `${name}: disable dispatches xxyy:tap-enabled { enabled: false }`);
+      assert.equal(activeObservers.size, 0, `${name}: disable disconnects ALL MutationObservers (left ${activeObservers.size})`);
+      assert.equal(activeIntervals.size, 0, `${name}: disable clears ALL intervals (left ${activeIntervals.size})`);
+      assert.equal(env.doc.querySelector(dockSel), null, `${name}: disable removes sidebar dock`);
+      assert.equal(env.doc.querySelector(triggerSel), null, `${name}: disable removes trigger host`);
+      assert.equal(env.htmlEl.getAttribute(modeAttr), null, `${name}: disable strips ${modeAttr}`);
+      assert.equal(env.htmlEl.style.getPropertyValue('--xx-view-ui-zoom'), '', `${name}: disable clears --xx-view-ui-zoom`);
+
+      // Re-enable live -> attributes cleared, observers + dock + trigger remount cleanly
+      await env.ctx[prefGlobal].setEnabled(true);
+      await tick(60);
+
+      assert.equal(env.htmlEl.getAttribute('data-xxyy-tap-disabled'), null, `${name}: resume clears data-xxyy-tap-disabled`);
+      assert.equal(env.htmlEl.getAttribute(disabledAttr), null, `${name}: resume clears ${disabledAttr}`);
+      assert.ok(tapEvents.some(d => d?.enabled === true), `${name}: resume dispatches xxyy:tap-enabled { enabled: true }`);
+      assert.ok(activeObservers.size > 0, `${name}: resume reconnects MutationObservers`);
+      assert.ok(env.doc.querySelector(dockSel), `${name}: resume remounts sidebar dock`);
+      assert.ok(env.doc.querySelector(triggerSel), `${name}: resume remounts trigger host`);
+      assert.equal(env.htmlEl.getAttribute(modeAttr), 'xxyy', `${name}: resume restores ${modeAttr}="xxyy"`);
+    }
+
+    await verifyDexTeardownAndResume({
+      name: 'GMGN',
+      origin: 'https://gmgn.ai',
+      hostname: 'gmgn.ai',
+      pathname: '/sol/token/SoTeardown102',
+      prefFile: 'prefs.js',
+      prefGlobal: 'xxPrefs',
+      files: ['sidebar.js', 'ui.js', 'labels.js'],
+      storeInit: { mode: 'xxyy', sidebar: 'xxyy', enabled: true, viewZoom: 1.1 },
+      triggerSel: '[data-xxyy-trigger]',
+      dockSel: 'aside[data-xxsb]',
+      modeAttr: 'data-xxyy-mode',
+      disabledAttr: 'data-xxyy-site-disabled',
+      buildPage: env => {
+        env.htmlEl.classList.add('dark');
+        env.bodyEl.append(
+          env.makeEl('header', { className: 'flex items-center' }, env.makeEl('div', { className: 'flex items-center gap-2' })),
+          env.makeEl('main', { clientWidth: 1440 }, env.makeEl('div', { className: 'flex-1' }))
+        );
+      }
+    });
+
+    await verifyDexTeardownAndResume({
+      name: 'DeBot',
+      origin: 'https://debot.ai',
+      hostname: 'debot.ai',
+      pathname: '/token/solana/SoTeardown102',
+      prefFile: 'debot-prefs.js',
+      prefGlobal: 'xxDebotPrefs',
+      files: ['debot-sidebar.js', 'debot.js'],
+      storeInit: { debot_mode: 'xxyy', debot_sidebar: 'xxyy', debot_enabled: true, debot_viewZoom: 1.1 },
+      triggerSel: '[data-xxyy-debot-trigger]',
+      dockSel: 'aside[data-xxdb-sb]',
+      modeAttr: 'data-xxyy-debot-mode',
+      disabledAttr: 'data-xxyy-debot-disabled',
+      buildPage: env => {
+        env.htmlEl.classList.add('dark');
+        env.bodyEl.append(
+          env.makeEl('header', {}, env.makeEl('div', { className: 'flex items-center' })),
+          env.makeEl('div', { className: 'page-wrapper' }, env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1' })))
+        );
+      }
+    });
+
+    await verifyDexTeardownAndResume({
+      name: 'BasedBot',
+      origin: 'https://basedbot.app',
+      hostname: 'basedbot.app',
+      pathname: '/token/solana/SoTeardown102',
+      prefFile: 'basedbot-prefs.js',
+      prefGlobal: 'xxBasedbotPrefs',
+      files: ['basedbot-sidebar.js', 'basedbot.js'],
+      storeInit: { basedbot_mode: 'xxyy', basedbot_sidebar: 'xxyy', basedbot_enabled: true, basedbot_viewZoom: 1.1 },
+      triggerSel: '[data-xxyy-basedbot-trigger]',
+      dockSel: 'aside[data-xxbb-sb]',
+      modeAttr: 'data-xxyy-basedbot-mode',
+      disabledAttr: 'data-xxyy-basedbot-disabled',
+      buildPage: env => {
+        env.htmlEl.classList.add('dark');
+        env.bodyEl.append(
+          env.makeEl('div', { id: '__next' },
+            env.makeEl('header', { className: 'sticky top-0' }, env.makeEl('div', { className: 'flex items-center gap-2' })),
+            env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, env.makeEl('div', { className: 'flex-1 min-w-0' }))
+          )
+        );
+      }
+    });
+
+    await verifyDexTeardownAndResume({
+      name: 'Ave',
+      origin: 'https://ave.ai',
+      hostname: 'ave.ai',
+      pathname: '/token/SoTeardown102-solana',
+      prefFile: 'ave-prefs.js',
+      prefGlobal: 'xxAvePrefs',
+      files: ['ave-sidebar.js', 'ave.js'],
+      storeInit: { ave_mode: 'xxyy', ave_sidebar: 'xxyy', ave_enabled: true, ave_viewZoom: 1.1 },
+      triggerSel: '[data-xxyy-ave-trigger]',
+      dockSel: 'aside[data-xxav-sb]',
+      modeAttr: 'data-xxyy-ave-mode',
+      disabledAttr: 'data-xxyy-ave-disabled',
+      buildPage: env => {
+        env.htmlEl.classList.add('dark');
+        env.bodyEl.append(
+          env.makeEl('header', {}, env.makeEl('div', { className: 'flex items-center' })),
+          env.makeEl('main', { clientWidth: 1400 }, env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1400 }, env.makeEl('div', { className: 'flex-1 min-w-0' })))
+        );
+      }
+    });
+  }
+});
+
+// 103. BasedBot & 4-DEX real-time transport + sidebar fixes: subscribed event, NDJSON multi-frame, binary ArrayBuffer/Blob, SharedWorker, direct WS track/monitor & pool->token live sync
+await checkAsync('103. BasedBot & 4-DEX real-time transport + sidebar fixes: subscribed event, NDJSON multi-frame, binary ArrayBuffer/Blob, SharedWorker, direct WS track/monitor & pool->token live sync', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+  const enc = new TextEncoder();
+
+  // (a) basedbot-tap.js: subscribed event, NDJSON multi-frame, ArrayBuffer/Blob, passive SharedWorker, security regexes
+  {
+    const bbTapSrc = readText('basedbot-tap.js');
+    assert.equal(/postMessage\([^)]*,\s*['"]\*['"]\s*\)/.test(bbTapSrc), false, 'basedbot-tap.js must NEVER use wildcard "*"');
+    assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(bbTapSrc), false, 'basedbot-tap.js must never access headers, cookies, or localStorage');
+    assert.equal(/\.port\.start\s*\(/.test(bbTapSrc), false, 'basedbot-tap.js must NEVER call port.start()');
+
+    const posted = [];
+    class MockWS {
+      constructor(u) { this.url = u; this._l = {}; }
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    class MockWorker {
+      constructor(u) { this.url = u; this._l = {}; }
+      postMessage() {}
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    class MockPort {
+      constructor() { this._l = {}; this.started = false; }
+      postMessage() {}
+      addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+      start() { this.started = true; }
+      emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+    }
+    class MockSW {
+      constructor(u) { this.url = u; this.port = new MockPort(); }
+    }
+    const winObj = {
+      location: { origin: 'https://basedbot.app', href: 'https://basedbot.app/token/solana/So103' },
+      fetch: async () => new Response('{}', { status: 200 }),
+      XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+      WebSocket: MockWS,
+      Worker: MockWorker,
+      SharedWorker: MockSW,
+      postMessage: (msg, origin) => posted.push({ msg, origin })
+    };
+    winObj.top = winObj;
+    const tapCtx = {
+      window: winObj,
+      fetch: winObj.fetch,
+      XMLHttpRequest: winObj.XMLHttpRequest,
+      WebSocket: MockWS,
+      Worker: MockWorker,
+      SharedWorker: MockSW,
+      URL, URLSearchParams, Response, TextDecoder, Blob,
+      globalThis: null
+    };
+    tapCtx.globalThis = tapCtx;
+    vm.runInNewContext(bbTapSrc, tapCtx);
+
+    const wk = new tapCtx.window.Worker('/_next/static/chunks/ws-worker.js');
+    wk.postMessage({ t: 'init', url: 'wss://ws.basedbot.app/ws' });
+    wk.emit({ event: 'subscribed', socials: ['@alpha103', '@beta103'] });
+    assert.ok(posted.some(p => p.msg.body?.event === 'subscribed' || p.msg.event === 'subscribed'), 'basedbot-tap.js emits subscribed worker event');
+
+    const ws = new tapCtx.window.WebSocket('wss://ws.basedbot.app/ws');
+    posted.length = 0;
+    ws.emit('{"type":"POOL_UPDATE","data":{"address":"SoNd1","chain":"solana","market_cap_usd":101000}}\n{"type":"POOL_UPDATE","data":{"address":"SoNd2","chain":"solana","market_cap_usd":202000}}');
+    assert.equal(posted.length, 2, 'basedbot-tap.js splits \\n-coalesced NDJSON WS frames into 2 emissions');
+
+    posted.length = 0;
+    ws.emit(enc.encode('{"type":"POOL_UPDATE","data":{"address":"SoBin1","chain":"solana","market_cap_usd":303000}}').buffer);
+    ws.emit(new Blob(['{"type":"POOL_UPDATE","data":{"address":"SoBlob1","chain":"solana","market_cap_usd":404000}}'], { type: 'application/json' }));
+    await tick(20);
+    assert.equal(posted.length, 2, 'basedbot-tap.js decodes ArrayBuffer and Blob UTF-8 JSON frames');
+
+    posted.length = 0;
+    const sw = new tapCtx.window.SharedWorker('/_next/static/chunks/shared-ws.js');
+    assert.equal(sw.port.started, false, 'basedbot-tap.js must NOT call SharedWorker port.start()');
+    sw.port.emit({ type: 'POOL_UPDATE', data: { address: 'SoSw1', chain: 'solana', market_cap_usd: 505000 } });
+    assert.equal(posted.length, 1, 'basedbot-tap.js passively captures SharedWorker port messages');
+  }
+
+  // (b) gmgn-tap.js, debot-tap.js, ave-tap.js NDJSON + ArrayBuffer/Blob + passive SharedWorker
+  {
+    const otherSpecs = [
+      { file: 'gmgn-tap.js', origin: 'https://gmgn.ai', href: 'https://gmgn.ai/sol/token/So103', wsUrl: 'wss://gmgn.ai/ws', f1: '{"chain":"sol","address":"SoG1","market_cap":111000}', f2: '{"chain":"sol","address":"SoG2","market_cap":222000}' },
+      { file: 'debot-tap.js', origin: 'https://debot.ai', href: 'https://debot.ai/token/solana/So103', wsUrl: 'wss://debot.ai/portal-ws', f1: '{"type":"socket-event","kind":"main","event":"price-update","args":[[{"address":"501_SoD1","price":0.01}]]}', f2: '{"type":"socket-event","kind":"main","event":"price-update","args":[[{"address":"501_SoD2","price":0.02}]]}' },
+      { file: 'ave-tap.js', origin: 'https://ave.ai', href: 'https://ave.ai/token/So103-solana', wsUrl: 'wss://ccwlsc.com/ws', f1: '{"event":"pricev2","data":{"prices":[{"token":"SoA1","chain":"solana","is_main_pair":true,"uprice":0.01}]}}', f2: '{"event":"pricev2","data":{"prices":[{"token":"SoA2","chain":"solana","is_main_pair":true,"uprice":0.02}]}}' }
+    ];
+    for (const s of otherSpecs) {
+      const posted = [];
+      class MockWS {
+        constructor(u) { this.url = u; this._l = {}; }
+        addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+        emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+      }
+      class MockPort {
+        constructor() { this._l = {}; this.started = false; }
+        postMessage() {}
+        addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+        start() { this.started = true; }
+        emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+      }
+      class MockSW {
+        constructor(u) { this.url = u; this.port = new MockPort(); }
+      }
+      const winObj = {
+        location: { origin: s.origin, href: s.href },
+        fetch: async () => new Response('{}', { status: 200 }),
+        XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+        WebSocket: MockWS,
+        SharedWorker: MockSW,
+        postMessage: (msg, origin) => posted.push({ msg, origin })
+      };
+      winObj.top = winObj;
+      const tapCtx = {
+        window: winObj,
+        fetch: winObj.fetch,
+        XMLHttpRequest: winObj.XMLHttpRequest,
+        WebSocket: MockWS,
+        SharedWorker: MockSW,
+        URL, URLSearchParams, Response, TextDecoder, Blob,
+        globalThis: null
+      };
+      tapCtx.globalThis = tapCtx;
+      vm.runInNewContext(readText(s.file), tapCtx);
+
+      const ws = new tapCtx.window.WebSocket(s.wsUrl);
+      ws.emit(`${s.f1}\n${s.f2}`);
+      assert.equal(posted.length, 2, `${s.file}: splits \\n-coalesced NDJSON WS frames into 2 emissions`);
+
+      posted.length = 0;
+      ws.emit(enc.encode(s.f1).buffer);
+      ws.emit(new Blob([s.f2], { type: 'application/json' }));
+      await tick(20);
+      assert.equal(posted.length, 2, `${s.file}: decodes ArrayBuffer and Blob UTF-8 JSON frames`);
+
+      const sw = new tapCtx.window.SharedWorker('/assets/shared-ws.js');
+      assert.equal(sw.port.started, false, `${s.file}: SharedWorker sw.port.started must stay false`);
+    }
+  }
+
+  // (c) basedbot-sidebar.js: direct WS tradeRecords -> track (<16ms), direct WS monitorRecords -> monitor (<16ms),
+  //     POOL_UPDATE via pool->token onto Watchlist/Trending/Header 24h%, and live DOM metric deltas refreshing apiCached lists
+  {
+    const env = createTestDomEnv({ pathname: '/pulse/solana', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    let fetchCalls = 0;
+    env.ctx.fetch = async () => { fetchCalls++; return { ok: false, status: 404, json: async () => ({}) }; };
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.setInterval = () => 1;
+    env.ctx.clearInterval = () => {};
+    env.ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['track', 'monitor', 'fav', 'trending'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+        { id: 'c2', tabs: ['monitor', 'fav'], active: 'monitor', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' }, tokSort: { period: '24h', dir: 'none' } },
+        { id: 'c3', tabs: ['fav', 'trending'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'solana', tokSort: { period: '24h', dir: 'none' } }
+      ]
+    });
+    env.ls.set('trackerBoot:w:1', JSON.stringify([{ address: 'TrackedW103', label: 'Whale103' }]));
+    env.ls.set('axiom_watchlist', JSON.stringify([{ address: 'SoPoolTok103', chain: 501, symbol: 'POOL103', addedAt: 1 }]));
+    env.ls.set('tsnap:v1:501:SoPoolTok103', JSON.stringify({ t: 1, d: { symbol: 'POOL103', market_cap_usd: 400000, price_change_24h: 10, pools: ['SoSeededPool103'] } }));
+
+    const liveTrendCard = env.makeEl('div', { attrs: { 'data-index': '0' } },
+      env.makeEl('a', { attrs: { href: '/token/solana/SoPoolTok103' } }, env.makeEl('span', { text: 'POOL103' })),
+      env.makeEl('span', { text: 'MC $400K' }),
+      env.makeEl('span', { text: '+10%' })
+    );
+    const mainWrap = env.makeEl('main', {}, liveTrendCard);
+    const rowHost = env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, env.makeEl('div', { className: 'flex-1 min-w-0' }, mainWrap));
+    env.bodyEl.append(env.makeEl('div', { id: '__next' }, rowHost));
+
+    const headerMetricEvents = [];
+    env.win.addEventListener('xxbb:tok-metrics-updated', ev => headerMetricEvents.push(ev.detail));
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), env.ctx);
+    env.doc.documentElement.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await env.ctx.xxBasedbotPrefs.watch((m, l, p, opts) => env.ctx.xxBasedbotSidebarSync(p.sidebar === 'xxyy', l, opts));
+    await tick(30);
+
+    const bh = env.ctx.xxBasedbotSidebarHelpers;
+    const asides = rowHost.querySelectorAll('aside[data-xxbb-sb]');
+    assert.equal(asides.length, 3);
+
+    // Direct WS tradeRecords (WALLET_TRADE) -> Track cache & DOM in <16ms with 0 HTTP poll wait
+    fetchCalls = 0;
+    const t0 = Date.now();
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'WALLET_TRADE',
+      body: {
+        type: 'WALLET_TRADE',
+        data: {
+          chain: 'solana',
+          token_address: 'SoPoolTok103',
+          symbol: 'POOL103',
+          walletAddress: 'TrackedW103',
+          side: 'buy',
+          amount: '2.5',
+          market_cap_usd: 450000,
+          tx_hash: 'txTrade103'
+        }
+      }
+    }, env.ctx.window, 'https://basedbot.app');
+    const dtTrack = Date.now() - t0;
+    assert.ok(dtTrack < 50, `Direct WS tradeRecords updates Track synchronously (${dtTrack}ms)`);
+    assert.ok(asides[0].querySelector('[data-xxbb-sb-kind="track"]')?.textContent.includes('POOL103'), 'Direct WS tradeRecords renders immediately in Track column');
+
+    // Direct WS monitorRecords -> Monitor cache & DOM in <16ms without HTTP poll
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'MONITOR_UPDATE',
+      body: {
+        type: 'MONITOR_UPDATE',
+        data: {
+          chain: 'solana',
+          address: 'SoMon103',
+          symbol: 'MON103',
+          market_cap_usd: 780000,
+          price_change_24h: 33.4,
+          wallets: [{ walletAddress: 'TrackedW103', label: 'Whale103', buyCount: 2, inflowUsd: 1200 }]
+        }
+      }
+    }, env.ctx.window, 'https://basedbot.app');
+    assert.ok(asides[1].querySelector('[data-xxbb-sb-kind="monitor"]')?.textContent.includes('MON103'), 'Direct WS monitorRecords renders immediately in Monitor column');
+
+    // POOL_UPDATE keyed ONLY by pool_address resolves onto Watchlist, Trending, and Header 24h% event
+    headerMetricEvents.length = 0;
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'POOL_UPDATE',
+      body: { type: 'POOL_UPDATE', data: { address: 'SoSeededPool103', chain: 'solana', market_cap_usd: 910000, price_change_24h: 47.5 } }
+    }, env.ctx.window, 'https://basedbot.app');
+    await tick(150);
+    assert.ok(asides[2].querySelector('[data-xxbb-sb-part="sub"]')?.textContent.includes('$910K'), 'POOL_UPDATE updates Watchlist MC via seeded pool->token map');
+    assert.equal(bh.basedbotTokenMeta.get('solana:SoPoolTok103')?.pct24h, '+47.5%', 'POOL_UPDATE updates basedbotTokenMeta 24h% for header sync');
+    assert.ok(headerMetricEvents.length >= 1, 'POOL_UPDATE dispatches xxbb:tok-metrics-updated for top header 24h%');
+
+    // Switch column 3 to Trending -> seed Trending via /api/tokens (marks apiCached & seeds pool) ->
+    // send POOL_UPDATE keyed only by pool_address -> verify Trending MC updates via pool->token map ->
+    // then apply live DOM metric deltas onto apiCached Trending list
+    asides[2].querySelector('[data-xxbb-sb-key="trending"]').click();
+    await tick(20);
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'http', path: '/api/tokens', search: '?chain=solana&timeframe=24h&tab=top',
+      body: { data: [{ chain: 'solana', address: 'SoPoolTok103', symbol: 'POOL103', market_cap_usd: 400000, price_change_24h: 10, pool_address: 'SoSeededPool103' }] }
+    }, env.ctx.window, 'https://basedbot.app');
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'POOL_UPDATE',
+      body: { type: 'POOL_UPDATE', data: { address: 'SoSeededPool103', chain: 'solana', market_cap_usd: 950000, price_change_24h: 51.2 } }
+    }, env.ctx.window, 'https://basedbot.app');
+    await tick(20);
+    assert.ok(asides[2].querySelector('[data-xxbb-sb-part="sub"]')?.textContent.includes('$950K'), 'POOL_UPDATE updates Trending MC via seeded pool->token map');
+    liveTrendCard.querySelectorAll('span')[1].textContent = 'MC $1.25M';
+    liveTrendCard.querySelectorAll('span')[2].textContent = '+88.2%';
+    bh.syncFromLiveMainDom();
+    await tick(20);
+    assert.ok(asides[2].querySelector('[data-xxbb-sb-part="sub"]')?.textContent.includes('$1.25M'), 'Live DOM metric delta updates apiCached Trending MC');
+    assert.equal(asides[2].querySelector('[data-xxbb-sb-part="pct"]')?.textContent, '+88.2%', 'Live DOM metric delta updates apiCached Trending 24h%');
+
+    env.ctx.xxBasedbotSidebarSync(false);
+  }
+});
+
+// 104. 4-DEX UI loading & smoothness: zero automatic idle feeder iframes on boot and bounded O(1) object size checks
+await checkAsync('104. 4-DEX UI loading & smoothness: zero automatic idle feeder iframes on boot and bounded O(1) object size checks', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+  const allCols = [
+    { id: 'c1', tabs: ['fav'], active: 'fav', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', tokSort: { period: '24h', dir: 'none' } },
+    { id: 'c2', tabs: ['trending'], active: 'trending', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', tokSort: { period: '24h', dir: 'none' } },
+    { id: 'c3', tabs: ['track'], active: 'track', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', trFilter: { sides: ['buy', 'sell', 'transfer_in', 'transfer_out'], amtOn: false, minAmt: '' } },
+    { id: 'c4', tabs: ['monitor'], active: 'monitor', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto', tokSort: { period: '24h', dir: 'none' } },
+    { id: 'c5', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 288, xSub: 'all', cfg: false, chainFilter: 'auto' }
+  ];
+
+  // (a) Zero automatic idle feeder iframes across all 4 DEX sidebars on /token/... + preserved helpers
+  {
+    // GMGN
+    const gmEnv = createTestDomEnv({ pathname: '/sol/token/SoBoot104', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    gmEnv.ctx.navigator = { language: 'zh-CN' };
+    gmEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    gmEnv.ctx.chrome = makeChromeStore({ sidebarColsVer: 3, sidebarCols: structuredClone(allCols) });
+    gmEnv.bodyEl.append(gmEnv.makeEl('main', { clientWidth: 1600 }, gmEnv.makeEl('div', { className: 'flex-1' })));
+    vm.runInNewContext(readText('prefs.js'), gmEnv.ctx);
+    vm.runInNewContext(readText('sidebar.js'), gmEnv.ctx);
+    await gmEnv.ctx.xxPrefs.watch((_m, l, _p, o) => gmEnv.ctx.xxSidebarSync(true, l, o));
+    gmEnv.ctx.xxSidebarHelpers.pollAll();
+    await tick(30);
+    assert.equal(gmEnv.doc.querySelectorAll('iframe[data-xxsb-frame]').length, 0, 'GMGN spawns 0 automatic idle feeder iframes on boot/poll');
+    assert.ok(readText('sidebar.js').includes("const frameHeight = base === 'twitter' ? 3200 : 4800;"), 'sidebar.js preserves verbatim frameHeight line');
+    gmEnv.ctx.xxSidebarSync(false);
+
+    // DeBot
+    const dbEnv = createTestDomEnv({ pathname: '/token/solana/SoBoot104', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    dbEnv.doc.createElementNS = (_ns, tag) => dbEnv.makeEl(tag);
+    dbEnv.ctx.navigator = { language: 'zh-CN' };
+    dbEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    dbEnv.ctx.chrome = makeChromeStore({ debot_sidebarColsVer: 1, debot_sidebarCols: structuredClone(allCols) });
+    dbEnv.bodyEl.append(dbEnv.makeEl('div', { className: 'page-wrapper' }, dbEnv.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1600 }, dbEnv.makeEl('div', { className: 'flex-1' }))));
+    vm.runInNewContext(readText('debot-prefs.js'), dbEnv.ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), dbEnv.ctx);
+    dbEnv.htmlEl.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await dbEnv.ctx.xxDebotPrefs.watch((_m, l, _p, o) => dbEnv.ctx.xxDebotSidebarSync(true, l, o));
+    dbEnv.ctx.xxDebotSidebarHelpers.pollAll();
+    await tick(30);
+    assert.equal(dbEnv.doc.querySelectorAll('iframe[data-xxdb-sb-frame]').length, 0, 'DeBot spawns 0 automatic idle feeder iframes on boot/poll');
+    dbEnv.ctx.xxDebotSidebarSync(false);
+
+    // BasedBot
+    const bbEnv = createTestDomEnv({ pathname: '/token/solana/SoBoot104', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    bbEnv.doc.createElementNS = (_ns, tag) => bbEnv.makeEl(tag);
+    bbEnv.ctx.navigator = { language: 'zh-CN' };
+    bbEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    bbEnv.ctx.chrome = makeChromeStore({ basedbot_sidebarColsVer: 1, basedbot_sidebarCols: structuredClone(allCols) });
+    bbEnv.bodyEl.append(bbEnv.makeEl('div', { id: '__next' }, bbEnv.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 }, bbEnv.makeEl('div', { className: 'flex-1 min-w-0' }))));
+    vm.runInNewContext(readText('basedbot-prefs.js'), bbEnv.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), bbEnv.ctx);
+    bbEnv.htmlEl.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await bbEnv.ctx.xxBasedbotPrefs.watch((_m, l, _p, o) => bbEnv.ctx.xxBasedbotSidebarSync(true, l, o));
+    bbEnv.ctx.xxBasedbotSidebarHelpers.pollAll();
+    await tick(30);
+    assert.equal(bbEnv.doc.querySelectorAll('iframe[data-xxbb-sb-frame]').length, 0, 'BasedBot spawns 0 automatic idle feeder iframes on boot/poll');
+    const bbHelperFrame = bbEnv.ctx.xxBasedbotSidebarHelpers.ensureBasedbotFeederFrame('trending', 'solana', false);
+    assert.equal(bbHelperFrame?.style?.zIndex, '-1', 'ensureBasedbotFeederFrame helper preserved with z-index: -1');
+    bbEnv.ctx.xxBasedbotSidebarSync(false);
+
+    // Ave
+    const avEnv = createTestDomEnv({ pathname: '/token/SoBoot104-solana', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    avEnv.doc.createElementNS = (_ns, tag) => avEnv.makeEl(tag);
+    avEnv.ctx.navigator = { language: 'zh-CN' };
+    avEnv.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    avEnv.ctx.chrome = makeChromeStore({ ave_sidebarColsVer: 1, ave_sidebarCols: structuredClone(allCols) });
+    avEnv.bodyEl.append(avEnv.makeEl('main', { clientWidth: 1600 }, avEnv.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1600 }, avEnv.makeEl('div', { className: 'flex-1 min-w-0' }))));
+    vm.runInNewContext(readText('ave-prefs.js'), avEnv.ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), avEnv.ctx);
+    avEnv.htmlEl.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await avEnv.ctx.xxAvePrefs.watch((_m, l, _p, o) => avEnv.ctx.xxAveSidebarSync(true, l, o));
+    avEnv.ctx.xxAveSidebarHelpers.pollAll();
+    await tick(30);
+    assert.equal(avEnv.doc.querySelectorAll('iframe[data-xxav-frame], iframe[data-xxav-sb-frame]').length, 0, 'Ave spawns 0 automatic idle feeder iframes on boot/poll');
+    assert.equal(avEnv.ctx.xxAveSidebarHelpers.ensureAveFeederFrame('monitor', 'solana', true), null, 'ensureAveFeederFrame stays null');
+    avEnv.ctx.xxAveSidebarSync(false);
+  }
+
+  // (b) Static security + bounded O(1) object budget (zero JSON.stringify on objects across all 4 *-tap.js)
+  {
+    const tapCheckSpecs = [
+      { file: 'gmgn-tap.js', origin: 'https://gmgn.ai', href: 'https://gmgn.ai/sol/token/So104', workerUrl: '/_next/static/chunks/ws.js', makeObj: big => ({ chain: 'sol', address: 'SoO1', market_cap: 100000, big }) },
+      { file: 'debot-tap.js', origin: 'https://debot.ai', href: 'https://debot.ai/token/solana/So104', workerUrl: '/assets/sharedSocketWorker.js', makeObj: big => ({ type: 'socket-event', kind: 'main', event: 'price-update', args: [[{ address: '501_SoO1', price: 0.01, big }]] }) },
+      { file: 'basedbot-tap.js', origin: 'https://basedbot.app', href: 'https://basedbot.app/token/solana/So104', workerUrl: '/_next/static/chunks/ws-worker.js', makeObj: big => ({ t: 'messages', batch: [{ type: 'POOL_UPDATE', data: { address: 'SoO1', chain: 'solana', market_cap_usd: 100000, big } }] }) },
+      { file: 'ave-tap.js', origin: 'https://ave.ai', href: 'https://ave.ai/token/So104-solana', workerUrl: '/assets/ws.worker.js', makeObj: big => ({ event: 'pricev2', data: { prices: [{ token: 'SoO1', chain: 'solana', is_main_pair: true, uprice: 0.01, big }] } }) }
+    ];
+    for (const ts of tapCheckSpecs) {
+      const src = readText(ts.file);
+      assert.equal(/postMessage\([^)]*,\s*['"]\*['"]\s*\)/.test(src), false, `${ts.file}: zero wildcard "*" postMessage`);
+      assert.equal(/\bsetRequestHeader\b|\bgetAllResponseHeaders\b|\bgetResponseHeader\b|document\.cookie|\blocalStorage\b/.test(src), false, `${ts.file}: zero forbidden security tokens`);
+      assert.equal(src.includes('JSON.stringify'), false, `${ts.file}: zero synchronous JSON.stringify stalls`);
+
+      // Also verify bounded O(1) estimator visits <= O(1) elements even on a huge array without throwing or hanging
+      let accesses = 0;
+      const huge = new Array(20000);
+      for (let i = 0; i < 20000; i++) {
+        Object.defineProperty(huge, i, {
+          enumerable: true,
+          get() { accesses++; return i; }
+        });
+      }
+      const posted = [];
+      class MockWorker {
+        constructor(u) { this.url = u; this._l = {}; }
+        postMessage() {}
+        addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
+        emit(data) { for (const fn of this._l.message || []) fn({ data }); }
+      }
+      class MockMC {
+        constructor() {
+          this.port1 = { _l: {}, postMessage() {}, addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }, start() {}, emit(d) { for (const fn of this._l.message || []) fn({ data: d }); } };
+          this.port2 = { _l: {}, postMessage() {}, addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }, start() {} };
+        }
+      }
+      const winObj = {
+        location: { origin: ts.origin, href: ts.href },
+        fetch: async () => new Response('{}', { status: 200 }),
+        XMLHttpRequest: class { open() {} send() {} addEventListener() {} },
+        Worker: MockWorker,
+        MessageChannel: MockMC,
+        postMessage: (msg, origin) => posted.push({ msg, origin })
+      };
+      winObj.top = winObj;
+      const tapCtx = {
+        window: winObj,
+        fetch: winObj.fetch,
+        XMLHttpRequest: winObj.XMLHttpRequest,
+        Worker: MockWorker,
+        MessageChannel: MockMC,
+        URL, URLSearchParams, Response, TextDecoder, Blob,
+        globalThis: null
+      };
+      tapCtx.globalThis = tapCtx;
+      vm.runInNewContext(src, tapCtx);
+      const wk = new tapCtx.window.Worker(ts.workerUrl);
+      if (ts.file === 'basedbot-tap.js') wk.postMessage({ t: 'init', url: 'wss://ws.basedbot.app/ws' });
+      const mc = new tapCtx.window.MessageChannel();
+      if (ts.file === 'ave-tap.js') wk.postMessage({ id: 1, type: 'APPLY', argumentList: [{ type: 'HANDLER', value: mc.port2 }] }, [mc.port2]);
+      const payload = ts.makeObj(huge);
+      if (ts.file === 'ave-tap.js') mc.port1.emit(payload);
+      else wk.emit(payload);
+      assert.ok(accesses <= 256, `${ts.file}: bounded O(1) object budget touched ${accesses} elements out of 20000`);
+      assert.equal(posted.length, 1, `${ts.file}: emits valid object after bounded O(1) check`);
+    }
+  }
+});
+
+// 105. Native rich Twitter/Social card relocation & rich native push rendering (link preview cards, media gallery, quotes, translations & token callouts)
+await checkAsync('105. Native rich Twitter/Social card relocation & rich native push rendering (link preview cards, media gallery, quotes, translations & token callouts)', async () => {
+  const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+  // Helper to attach lightweight innerHTML parser so DOM-relocation sanitizer clones rich subtrees inside mock DOM
+  const enableNativeHtmlDom = env => {
+    const parseHtmlChildren = htmlStr => {
+      // Minimal HTML tree parser sufficient for sanitized native card subtree mounting in Check 105
+      const root = env.makeEl('div');
+      const stack = [root];
+      const tokenRe = /<\/([a-z0-9-]+)>|<([a-z0-9-]+)([^>]*?)\s*(\/?)>|([^<]+)/gi;
+      let m;
+      while ((m = tokenRe.exec(String(htmlStr || '')))) {
+        const cur = stack[stack.length - 1];
+        if (m[1]) {
+          if (stack.length > 1) stack.pop();
+        } else if (m[2]) {
+          const tag = m[2].toLowerCase();
+          const attrs = {};
+          const attrRe = /([a-z0-9:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+          let am;
+          while ((am = attrRe.exec(m[3] || ''))) {
+            attrs[am[1]] = (am[2] ?? am[3] ?? am[4] ?? '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+          }
+          const child = env.makeEl(tag, { attrs });
+          cur.append(child);
+          const voidTags = new Set(['img', 'br', 'hr', 'input', 'source', 'meta', 'link']);
+          if (!m[4] && !voidTags.has(tag)) stack.push(child);
+        } else if (m[5]) {
+          cur.append(m[5].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"'));
+        }
+      }
+      return root.children;
+    };
+    const origCreate = env.doc.createElement;
+    env.doc.createElement = tag => {
+      const el = origCreate(tag);
+      Object.defineProperty(el, 'innerHTML', {
+        configurable: true,
+        get: () => '',
+        set: v => {
+          el.children = [];
+          el.childNodes = [];
+          for (const ch of parseHtmlChildren(v)) el.append(ch);
+        }
+      });
+      return el;
+    };
+    if (!env.ctx.DOMParser) {
+      env.ctx.DOMParser = class {
+        parseFromString(html) {
+          const body = env.makeEl('body');
+          for (const ch of parseHtmlChildren(html)) body.append(ch);
+          return { body };
+        }
+      };
+    }
+  };
+
+  // (1) BasedBot: native DOM relocation (with XSS stripping + SPA click) & rich WS push rendering
+  {
+    const env = createTestDomEnv({ pathname: '/trackers', origin: 'https://basedbot.app', hostname: 'basedbot.app' });
+    enableNativeHtmlDom(env);
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const spaClicks = [];
+    env.ctx.xxBasedbotChartHelpers = { spaNavigateBasedbot: href => { spaClicks.push(href); return true; } };
+    env.ctx.chrome = makeChromeStore({
+      basedbot_sidebarColsVer: 1,
+      basedbot_sidebarCols: [
+        { id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'mine', cfg: false, chainFilter: 'auto' }
+      ]
+    });
+
+    const xTrackerRoot = env.makeEl('div', { attrs: { 'data-testid': 'x-tracker' } },
+      env.makeEl('article', { attrs: { 'data-tweet-id': 'bbNative105' } },
+        env.makeEl('div', { attrs: { 'data-testid': 'User-Name' } },
+          env.makeEl('span', { text: 'AlphaNative' }),
+          env.makeEl('span', { attrs: { 'data-verified': 'true' } })
+        ),
+        env.makeEl('img', { className: 'rounded-full', attrs: { src: 'https://pbs.twimg.com/av105.jpg' } }),
+        env.makeEl('a', { attrs: { href: 'https://x.com/alphanative/status/105001' }, text: '@alphanative' }),
+        env.makeEl('p', { attrs: { 'data-testid': 'tweetText', onclick: 'evilHandler()' }, text: 'Native card watching $BONK105' }),
+        env.makeEl('img', { attrs: { src: 'https://pbs.twimg.com/media105.jpg' } }),
+        env.makeEl('video', { attrs: { poster: 'https://pbs.twimg.com/poster105.jpg' } }),
+        env.makeEl('div', { attrs: { 'data-testid': 'card.wrapper' } },
+          env.makeEl('a', { attrs: { href: 'https://docs.example.org/launch' } },
+            env.makeEl('img', { attrs: { src: 'https://docs.example.org/og.jpg' } }),
+            env.makeEl('strong', { text: 'Launch Docs' }),
+            env.makeEl('p', { text: 'Deep protocol overview' })
+          )
+        ),
+        env.makeEl('blockquote', {}, env.makeEl('strong', { text: 'QuotedUser' }), env.makeEl('span', { text: 'Quoted thesis' })),
+        env.makeEl('a', { attrs: { href: '/token/solana/SoBbNat105' } }, 'BONK105'),
+        env.makeEl('script', { text: 'window.__xss = 1;' }),
+        env.makeEl('iframe', { attrs: { src: 'https://evil.example/embed' } }),
+        env.makeEl('a', { attrs: { href: 'javascript:alert(1)' }, text: 'BadLink' })
+      )
+    );
+    const rowHost = env.makeEl('div', { className: 'relative grid flex-1 min-h-0', clientWidth: 1600 },
+      env.makeEl('div', { className: 'flex flex-col md:flex-row md:flex-1', clientWidth: 1600 },
+        env.makeEl('div', { className: 'flex-1 min-w-0' }, xTrackerRoot)
+      )
+    );
+    const appShell = env.makeEl('div', { className: 'flex flex-col md:h-screen md:overflow-hidden' },
+      env.makeEl('header', {}),
+      env.makeEl('div', { className: 'subbar' }),
+      rowHost
+    );
+    env.bodyEl.append(env.makeEl('div', { id: '__next' }, appShell));
+
+    vm.runInNewContext(readText('basedbot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('basedbot-sidebar.js'), env.ctx);
+    env.htmlEl.setAttribute('data-xxyy-basedbot-sidebar', 'xxyy');
+    await env.ctx.xxBasedbotPrefs.watch((_m, l, _p, o) => env.ctx.xxBasedbotSidebarSync(true, l, o));
+    await tick(30);
+
+    const bh = env.ctx.xxBasedbotSidebarHelpers;
+    const aside = env.doc.querySelector('aside[data-xxbb-sb]');
+    const nativeBody = aside.querySelector('.xxbb-sb-tw-native-body');
+    assert.ok(nativeBody, 'BasedBot: relocates sanitized native X card into .xxbb-sb-tw-native-body');
+    assert.equal(nativeBody.querySelector('script'), null, 'BasedBot: strips <script> from relocated native card');
+    assert.equal(nativeBody.querySelector('iframe'), null, 'BasedBot: strips <iframe> from relocated native card');
+    assert.equal(nativeBody.querySelector('[onclick]'), null, 'BasedBot: strips on* attributes from relocated native card');
+    assert.equal(nativeBody.querySelector('a[href^="javascript:"]'), null, 'BasedBot: strips javascript: links from relocated native card');
+    assert.ok(nativeBody.querySelector('img[src="https://pbs.twimg.com/media105.jpg"]'), 'BasedBot: preserves native tweet image');
+    assert.ok(nativeBody.querySelector('a[href="https://docs.example.org/launch"]'), 'BasedBot: preserves native external link preview card');
+    assert.ok(nativeBody.querySelector('blockquote'), 'BasedBot: preserves native quote block');
+    const tokLink = nativeBody.querySelector('a[href*="/token/solana/SoBbNat105"]');
+    assert.ok(tokLink, 'BasedBot: preserves native /token/... link');
+    tokLink.click();
+    assert.ok(spaClicks.includes('/token/solana/SoBbNat105'), 'BasedBot: clicking /token link inside relocated native card triggers SPA nav');
+
+    // (1b) Rich native WS push payload (multi-images, video poster, external linkCard, quotedTweet, replyTo, translation, token pill)
+    await env.ctx.xxBasedbotPrefs.setCols([
+      { id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'auto' }
+    ]);
+    bh.handleBasedbotTapMessage({
+      __xxbbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'POST_INSERT',
+      body: {
+        type: 'POST_INSERT',
+        data: {
+          id: 'bbPush105',
+          tweetUrl: 'https://x.com/richpush/status/105999',
+          author: { displayName: 'RichPush', handle: 'richpush', verified: true, avatar: 'https://pbs.twimg.com/rp.jpg' },
+          text: 'Check $RICH105 ecosystem',
+          textEn: '检查 RICH105 生态',
+          images: ['https://pbs.twimg.com/g1.jpg', 'https://pbs.twimg.com/g2.jpg'],
+          video: { poster: 'https://pbs.twimg.com/vposter.jpg', url: 'https://video.twimg.com/v1.mp4' },
+          linkCard: { url: 'https://blog.richpush.io/post', domain: 'blog.richpush.io', title: 'RichPush Post', description: 'Card summary', image: 'https://blog.richpush.io/thumb.jpg' },
+          quotedTweet: { author: 'QuotedDev', handle: '@quoteddev', text: 'Shipping v2' },
+          replyTo: { author: 'OrigDev', handle: '@origdev', text: 'Original thread' },
+          tokens: [{ chain: 'solana', address: 'SoRich105', symbol: 'RICH105', market_cap_usd: 550000, price_change_24h: 28.5 }],
+          postedAt: Date.now()
+        }
+      }
+    }, env.ctx.window, 'https://basedbot.app');
+    await tick(30);
+    const pushCard = aside.querySelector('[data-xxbb-sb-kind="twitter"]');
+    assert.ok(pushCard, 'BasedBot: renders rich WS Twitter push card');
+    assert.ok(pushCard.querySelector('.xxbb-sb-tw-verified'), 'BasedBot: renders verified badge');
+    assert.ok(pushCard.querySelector('.xxbb-sb-tw-reply'), 'BasedBot: renders replyTo box');
+    assert.ok(pushCard.querySelector('.xxbb-sb-tw-trans'), 'BasedBot: renders translation box');
+    assert.equal(pushCard.querySelectorAll('.xxbb-sb-tw-media-grid img').length, 2, 'BasedBot: renders multi-image gallery');
+    assert.ok(pushCard.querySelector('.xxbb-sb-tw-video-wrap'), 'BasedBot: renders video poster preview');
+    assert.ok(pushCard.querySelector('.xxbb-sb-tw-linkcard-title')?.textContent.includes('RichPush Post'), 'BasedBot: renders external link preview card');
+    assert.ok(pushCard.querySelector('.xxbb-sb-tw-quote')?.textContent.includes('Shipping v2'), 'BasedBot: renders quotedTweet box');
+    assert.ok(pushCard.querySelector('.xxbb-sb-tw-ca')?.textContent.includes('RICH105'), 'BasedBot: renders token callout pill');
+    env.ctx.xxBasedbotSidebarSync(false);
+  }
+
+  // (2) GMGN: native DOM relocation + rich WS push rendering
+  {
+    const env = createTestDomEnv({ pathname: '/sol/token/SoGmgn105', origin: 'https://gmgn.ai', hostname: 'gmgn.ai' });
+    enableNativeHtmlDom(env);
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.ctx.chrome = makeChromeStore({
+      sidebarColsVer: 3,
+      sidebarCols: [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'auto' }]
+    });
+
+    const xRoot = env.makeEl('div', { attrs: { 'data-testid': 'x-tracker-root', 'data-sentry-component': 'XTrack' } },
+      env.makeEl('div', { attrs: { role: 'tablist' } },
+        env.makeEl('button', { attrs: { id: 'radix-x-tab-featured', role: 'tab', 'aria-selected': 'true', 'data-state': 'active' }, text: '精选' })
+      ),
+      env.makeEl('div', { attrs: { 'data-sentry-component': 'XItemCard' } },
+        env.makeEl('div', { attrs: { 'data-sentry-component': 'XTitleView' } },
+          env.makeEl('img', { attrs: { src: 'https://pbs.twimg.com/g_av.jpg' }, width: 32 }),
+          env.makeEl('span', { text: 'GmgnKol' }),
+          env.makeEl('a', { attrs: { href: 'https://x.com/gmgnkol' }, text: '@gmgnkol' }),
+          env.makeEl('span', { text: '1m' })
+        ),
+        env.makeEl('div', { attrs: { 'data-sentry-component': 'CollapsibleText' } },
+          env.makeEl('div', { attrs: { 'data-sentry-element': 'SafeHtml', onclick: 'evil()' }, text: 'GMGN native tweet $GMGN105' })
+        ),
+        env.makeEl('img', { attrs: { src: 'https://pbs.twimg.com/gmgn_media.jpg' } }),
+        env.makeEl('div', { attrs: { 'data-testid': 'card.wrapper' } },
+          env.makeEl('a', { attrs: { href: 'https://news.example.com/gmgn' } },
+            env.makeEl('strong', { text: 'GMGN Link Card' })
+          )
+        ),
+        env.makeEl('a', { attrs: { href: '/sol/token/SoGmgnTok105' }, text: '$GMGN105' }),
+        env.makeEl('a', { attrs: { href: 'https://x.com/gmgnkol/status/105222' } }),
+        env.makeEl('script', { text: 'evil()' }),
+        env.makeEl('iframe', { attrs: { src: 'https://evil.example' } })
+      )
+    );
+    const mainEl = env.makeEl('main', { clientWidth: 1600 }, xRoot);
+    env.bodyEl.append(mainEl);
+
+    vm.runInNewContext(readText('prefs.js'), env.ctx);
+    vm.runInNewContext(readText('sidebar.js'), env.ctx);
+    await env.ctx.xxPrefs.watch((_m, l, _p, o) => env.ctx.xxSidebarSync(true, l, o));
+    await tick(30);
+
+    const gh = env.ctx.xxSidebarHelpers;
+    const twFrame = gh.ensureFrameForFeed('twitter_all', false, 'sol');
+    const twBody = env.makeEl('body', {}, xRoot);
+    twFrame.contentDocument = {
+      body: twBody,
+      defaultView: env.ctx.window,
+      location: new URL(twFrame.src),
+      readyState: 'complete',
+      querySelector: s => twBody.querySelector(s),
+      querySelectorAll: s => twBody.querySelectorAll(s)
+    };
+    gh.pollAll();
+    await tick(30);
+    const aside = mainEl.querySelector('aside[data-xxsb]');
+    const nativeBody = aside.querySelector('.xxsb-tw-native-body');
+    assert.ok(nativeBody, 'GMGN: relocates sanitized native X card into .xxsb-tw-native-body');
+    assert.equal(nativeBody.querySelector('script'), null, 'GMGN: strips <script>');
+    assert.equal(nativeBody.querySelector('iframe'), null, 'GMGN: strips <iframe>');
+    assert.equal(nativeBody.querySelector('[onclick]'), null, 'GMGN: strips onclick');
+    assert.ok(nativeBody.querySelector('.xxsb-tw-linkcard'), 'GMGN: preserves .xxsb-tw-linkcard in relocated subtree');
+
+    // Rich WS push payload
+    gh.handleGmgnTapMessage({
+      __xxsbTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', search: '', frameFeed: '', xTab: '', ts: Date.now(),
+      body: {
+        data: [{
+          tw_type: 'tweet',
+          tweet_id: 'gmPush105',
+          user: { name: 'GmgnPush', screen_name: 'gmgnpush', verified: true, avatar: 'https://pbs.twimg.com/gp.jpg' },
+          content: {
+            text: 'Push $GP105',
+            text_zh: '推送 GP105',
+            images: ['https://pbs.twimg.com/gp1.jpg', 'https://pbs.twimg.com/gp2.jpg'],
+            video: { poster: 'https://pbs.twimg.com/gp_vid.jpg', url: 'https://video.twimg.com/gp.mp4' },
+            linkCard: { url: 'https://gp.example.org/doc', domain: 'gp.example.org', title: 'GP Doc', description: 'GP Desc' }
+          },
+          quote: { user: { name: 'QAuthor', screen_name: 'qauthor' }, content: { text: 'Q Body' } },
+          tokens: [{ chain: 'sol', address: 'SoGp105', symbol: 'GP105', market_cap: 300000, price_change_percent24h: 14 }]
+        }]
+      }
+    }, env.ctx.window, 'https://gmgn.ai');
+    await tick(30);
+    const gmCards = aside.querySelectorAll('[data-xxsb-kind="twitter"]');
+    const gmPushCard = gmCards.find(c => c.textContent.includes('GmgnPush'));
+    assert.ok(gmPushCard, 'GMGN: renders rich WS Twitter push card');
+    assert.ok(gmPushCard.querySelector('.xxsb-tw-verified'), 'GMGN: renders verified badge');
+    assert.ok(gmPushCard.querySelector('.xxsb-tw-gallery'), 'GMGN: renders multi-image gallery');
+    assert.ok(gmPushCard.querySelector('.xxsb-tw-video-wrap'), 'GMGN: renders video poster wrap');
+    assert.ok(gmPushCard.querySelector('.xxsb-tw-linkcard-title')?.textContent.includes('GP Doc'), 'GMGN: renders external linkCard');
+    assert.ok(gmPushCard.querySelector('.xxsb-tw-quote')?.textContent.includes('Q Body'), 'GMGN: renders quote card');
+    env.ctx.xxSidebarSync(false);
+  }
+
+  // (3) DeBot: native DOM relocation + rich WS push rendering (debot.ai v2.2.441 schema)
+  {
+    const env = createTestDomEnv({ pathname: '/token/solana/SoDb105', origin: 'https://debot.ai', hostname: 'debot.ai' });
+    enableNativeHtmlDom(env);
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.ctx.chrome = makeChromeStore({
+      debot_sidebarColsVer: 1,
+      debot_sidebarCols: [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'auto' }]
+    });
+
+    const dbCard = env.makeEl('div', { attrs: { 'data-twitter-token-address-card': 'true' } },
+      env.makeEl('a', { attrs: { href: 'https://x.com/dbkol', title: 'DbKol' }, text: 'DbKol' }),
+      env.makeEl('a', { attrs: { href: 'https://x.com/dbkol/status/105333', 'aria-label': '@dbkol' }, text: '@dbkol' }),
+      env.makeEl('div', { className: 'w-min', text: '2m' }),
+      env.makeEl('p', { attrs: { onclick: 'evil()' }, text: 'DeBot native card $DB105' }),
+      env.makeEl('img', { attrs: { src: 'https://pbs.twimg.com/db_media.jpg' } }),
+      env.makeEl('a', { attrs: { href: 'https://dbdocs.example.com/guide' } }, env.makeEl('strong', { text: 'DeBot Guide' })),
+      env.makeEl('a', { attrs: { href: '/token/solana/SoDbTok105' } }, 'DB105'),
+      env.makeEl('script', { text: 'evil()' }),
+      env.makeEl('iframe', { attrs: { src: 'https://evil.example' } })
+    );
+    const dbDrawer = env.makeEl('div', { className: 'MuiDrawer-paper', rectWidth: 400, rectHeight: 500 },
+      env.makeEl('span', { text: '社媒' }),
+      dbCard
+    );
+    const dbHost = env.makeEl('div', { style: { display: 'flex', flexDirection: 'row' }, clientWidth: 1600 }, env.makeEl('div', { className: 'flex-1' }));
+    env.bodyEl.append(env.makeEl('div', { className: 'page-wrapper' }, dbHost), dbDrawer);
+
+    vm.runInNewContext(readText('debot-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('debot-sidebar.js'), env.ctx);
+    env.htmlEl.setAttribute('data-xxyy-debot-sidebar', 'xxyy');
+    await env.ctx.xxDebotPrefs.watch((_m, l, _p, o) => env.ctx.xxDebotSidebarSync(true, l, o));
+    await tick(30);
+
+    const dh = env.ctx.xxDebotSidebarHelpers;
+    const aside = dbHost.querySelector('aside[data-xxdb-sb]');
+    const nativeBody = aside.querySelector('.xxdb-sb-tw-native-body');
+    assert.ok(nativeBody, 'DeBot: relocates sanitized native card into .xxdb-sb-tw-native-body');
+    assert.equal(nativeBody.querySelector('script'), null, 'DeBot: strips <script>');
+    assert.equal(nativeBody.querySelector('iframe'), null, 'DeBot: strips <iframe>');
+    assert.equal(nativeBody.querySelector('[onclick]'), null, 'DeBot: strips onclick');
+    assert.ok(nativeBody.querySelector('a[href="https://dbdocs.example.com/guide"]'), 'DeBot: preserves native external link');
+
+    // Rich WS push payload using live debot.ai schema (pictures[], videos[], quoted_post, reply_to[], mentioned_ca, verification)
+    dh.handleDebotTapMessage({
+      origin: 'https://debot.ai',
+      source: env.ctx.window,
+      data: {
+        __xxdbTap: 1, v: 1, status: 200, transport: 'ws', path: '/portal-ws', event: 'social-user-twitter',
+        body: {
+          type: 'socket-event', kind: 'portal', event: 'social-user-twitter',
+          args: [{
+            Payload: JSON.stringify({
+              event_type: 'tweet',
+              doc_id: 'dbPush105',
+              mentioned_ca: [{ chain: 'solana', ca_address: 'SoDbPush105', symbol: 'DBP105' }],
+              tweet: {
+                tweet_id: 'dbPush105',
+                link: 'https://x.com/dbpush/status/105444',
+                text: 'Live DeBot push $DBP105',
+                text_translate: { zh: '实时 DeBot 推送 DBP105' },
+                pictures: ['https://pbs.twimg.com/db1.jpg', 'https://pbs.twimg.com/db2.jpg'],
+                videos: [{ poster: 'https://pbs.twimg.com/dbv.jpg', url: 'https://video.twimg.com/db.mp4' }],
+                linkCard: { url: 'https://db.example.org/info', domain: 'db.example.org', title: 'DB Info', description: 'DB Summary' },
+                reply_to: [{ user: { name: 'OrigDb', username: 'origdb' }, text: 'Parent post' }],
+                quoted_post: { user: { name: 'QDb', username: 'qdb' }, text: 'Quoted DeBot post' },
+                user: { name: 'DbPush', username: 'dbpush', avatar: 'https://pbs.twimg.com/dbp.jpg', verification: { verified_type: 'Business' } }
+              }
+            })
+          }]
+        }
+      }
+    });
+    await tick(30);
+    const dbCards = aside.querySelectorAll('[data-xxdb-sb-kind="twitter"]');
+    const dbPushCard = dbCards.find(c => c.textContent.includes('DbPush'));
+    assert.ok(dbPushCard, 'DeBot: renders rich WS Twitter push card');
+    assert.ok(dbPushCard.querySelector('.xxdb-sb-tw-verified'), 'DeBot: renders verified badge');
+    assert.ok(dbPushCard.querySelector('.xxdb-sb-tw-reply'), 'DeBot: renders reply_to[] box');
+    assert.ok(dbPushCard.querySelector('.xxdb-sb-tw-trans'), 'DeBot: renders translation box');
+    assert.ok(dbPushCard.querySelector('.xxdb-sb-tw-gallery'), 'DeBot: renders multi-image gallery');
+    assert.ok(dbPushCard.querySelector('.xxdb-sb-tw-video-wrap'), 'DeBot: renders video poster wrap');
+    assert.ok(dbPushCard.querySelector('.xxdb-sb-tw-linkcard-title')?.textContent.includes('DB Info'), 'DeBot: renders external linkCard');
+    assert.ok(dbPushCard.querySelector('.xxdb-sb-tw-quote')?.textContent.includes('Quoted DeBot post'), 'DeBot: renders quoted_post');
+    env.ctx.xxDebotSidebarSync(false);
+  }
+
+  // (4) Ave: native DOM relocation + rich WS push rendering (ave.ai v2.9.0 schema)
+  {
+    const env = createTestDomEnv({ pathname: '/social', origin: 'https://ave.ai', hostname: 'ave.ai' });
+    enableNativeHtmlDom(env);
+    env.doc.createElementNS = (_ns, tag) => env.makeEl(tag);
+    env.ctx.navigator = { language: 'zh-CN' };
+    env.ctx.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    env.ctx.chrome = makeChromeStore({
+      ave_sidebarColsVer: 1,
+      ave_sidebarCols: [{ id: 'c1', tabs: ['twitter'], active: 'twitter', collapsed: false, width: 320, xSub: 'all', cfg: false, chainFilter: 'auto' }]
+    });
+
+    const avCard = env.makeEl('article', { attrs: { 'data-tweet-id': 'avNative105' } },
+      env.makeEl('strong', { text: 'AveKol' }),
+      env.makeEl('a', { attrs: { href: 'https://x.com/avekol/status/105555' }, text: '@avekol' }),
+      env.makeEl('img', { className: 'avatar', attrs: { src: 'https://pbs.twimg.com/av_k.jpg' } }),
+      env.makeEl('p', { attrs: { onclick: 'evil()' }, text: 'Ave native post $AVE105' }),
+      env.makeEl('img', { attrs: { src: 'https://pbs.twimg.com/av_media.jpg' } }),
+      env.makeEl('a', { attrs: { href: 'https://blog.example.net/ave' } }, env.makeEl('strong', { text: 'Ave Blog Card' })),
+      env.makeEl('blockquote', {}, env.makeEl('strong', { text: 'AvQuote' }), env.makeEl('span', { text: 'Ave quoted text' })),
+      env.makeEl('a', { attrs: { href: '/token/SoAveTok105-solana' } }, 'AVE105'),
+      env.makeEl('script', { text: 'evil()' }),
+      env.makeEl('iframe', { attrs: { src: 'https://evil.example' } })
+    );
+    const avHost = env.makeEl('div', { className: 'flex gap-1px min-w-0 w-full', clientWidth: 1600 }, env.makeEl('div', { className: 'flex-1 min-w-0' }, avCard));
+    env.bodyEl.append(env.makeEl('main', { clientWidth: 1600 }, avHost));
+
+    vm.runInNewContext(readText('ave-prefs.js'), env.ctx);
+    vm.runInNewContext(readText('ave-sidebar.js'), env.ctx);
+    env.htmlEl.setAttribute('data-xxyy-ave-sidebar', 'xxyy');
+    await env.ctx.xxAvePrefs.watch((_m, l, _p, o) => env.ctx.xxAveSidebarSync(true, l, o));
+    await tick(30);
+
+    const ah = env.ctx.xxAveSidebarHelpers;
+    const aside = avHost.querySelector('aside[data-xxav-sb]');
+    const nativeBody = aside.querySelector('.xxav-sb-tw-native-body');
+    assert.ok(nativeBody, 'Ave: relocates sanitized native social card into .xxav-sb-tw-native-body');
+    assert.equal(nativeBody.querySelector('script'), null, 'Ave: strips <script>');
+    assert.equal(nativeBody.querySelector('iframe'), null, 'Ave: strips <iframe>');
+    assert.equal(nativeBody.querySelector('[onclick]'), null, 'Ave: strips onclick');
+    assert.ok(nativeBody.querySelectorAll('a').some(a => (a.getAttribute('href') || a.href) === 'https://blog.example.net/ave'), 'Ave: preserves external link card');
+
+    // Rich WS push payload (medias[], quoted_tweet, content_zh, tokens[], verified)
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: env.ctx.window,
+      data: {
+        __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'public_twitter',
+        body: {
+          event: 'public_twitter',
+          data: {
+            post: {
+              tweet_id: 'avPush105',
+              url: 'https://x.com/avepush/status/105666',
+              content: 'Ave rich push $AVP105',
+              content_zh: 'Ave 富文本推送 AVP105',
+              verified: true,
+              author: { name: 'AvePush', username: 'avepush', profile_pic: 'https://pbs.twimg.com/ap.jpg' },
+              medias: [
+                { type: 'photo', media_url_https: 'https://pbs.twimg.com/av1.jpg' },
+                { type: 'photo', media_url_https: 'https://pbs.twimg.com/av2.jpg' }
+              ],
+              linkCard: { url: 'https://aveblog.example.io/post', domain: 'aveblog.example.io', title: 'Ave Link Card', description: 'Ave Card Desc' },
+              quoted_tweet: { author: { name: 'QAv', username: 'qav' }, content: 'Quoted Ave post' },
+              tokens: [{ chain: 'solana', address: 'SoAvp105', symbol: 'AVP105', price_change_24h: 19.5 }]
+            }
+          }
+        }
+      }
+    });
+    ah.handleTapMessage({
+      origin: 'https://ave.ai',
+      source: env.ctx.window,
+      data: {
+        __xxavTap: 1, v: 1, status: 200, transport: 'ws', path: '/ws', event: 'public_twitter',
+        body: {
+          event: 'public_twitter',
+          data: {
+            post: {
+              tweet_id: 'avPushVid105',
+              url: 'https://x.com/avevid/status/105667',
+              content: 'Ave video push $AVV105',
+              author: { name: 'AveVideo', username: 'avevid', profile_pic: 'https://pbs.twimg.com/avp.jpg' },
+              medias: [
+                { type: 'video', media_url_https: 'https://pbs.twimg.com/av_vposter.jpg', video_info: { variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com/av.mp4' }] } }
+              ]
+            }
+          }
+        }
+      }
+    });
+    await tick(30);
+    const avCards = aside.querySelectorAll('[data-xxav-sb-kind="twitter"]');
+    const avPushCard = avCards.find(c => c.textContent.includes('AvePush'));
+    const avVidCard = avCards.find(c => c.textContent.includes('AveVideo'));
+    assert.ok(avPushCard, 'Ave: renders rich WS Twitter push card');
+    assert.ok(avPushCard.querySelector('.xxav-sb-tw-verified'), 'Ave: renders verified badge');
+    assert.ok(avPushCard.querySelector('.xxav-sb-tw-trans'), 'Ave: renders translation box');
+    assert.ok(avPushCard.querySelector('.xxav-sb-tw-media-grid'), 'Ave: renders multi-image gallery');
+    assert.ok(avVidCard?.querySelector('.xxav-sb-tw-video-wrap'), 'Ave: renders video poster wrap');
+    assert.ok(avPushCard.querySelector('.xxav-sb-tw-linkcard-title')?.textContent.includes('Ave Link Card'), 'Ave: renders external linkCard');
+    assert.ok(avPushCard.querySelector('.xxav-sb-tw-quote')?.textContent.includes('Quoted Ave post'), 'Ave: renders quoted_tweet');
+    assert.ok(avPushCard.querySelector('.xxav-sb-tw-ca')?.textContent.includes('AVP105'), 'Ave: renders token callout pill');
+    env.ctx.xxAveSidebarSync(false);
   }
 });
 

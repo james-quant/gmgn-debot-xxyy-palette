@@ -450,18 +450,34 @@
     frame.removeAttribute('data-xxav-chart');
     frame.removeAttribute('data-xxav-preset-active');
     sessions.delete(frame);
+    if (!frame.isConnected) {
+      cachedChartPath = '';
+      cachedChartFrames = [];
+    }
   }
 
   let timer = 0;
+  let rafId = 0;
+  let spaSyncTimer = 0;
+  let wasTapDisabled = false;
+  let cachedChartPath = '';
+  let cachedChartFrames = [];
+  let cachedSpaNavPath = '';
+  let cachedSpaNavEl = null;
+  let cachedSpaNav = null;
   let lastPresetToken = root.dataset.xxyyAveTriggerPreset || '';
   const forced = typeof matchMedia === 'function' ? matchMedia('(forced-colors: active)') : { matches: false };
+  const isTapDisabled = () => (
+    root?.getAttribute?.('data-xxyy-tap-disabled') === 'true'
+    || root?.dataset?.xxyyTapDisabled === 'true'
+  );
   const wantPalette = () => root.dataset.xxyyAveChart === 'xxyy' && !forced.matches;
   const getViewZoom = () => {
     const n = Number(root.dataset.xxyyAveViewZoom);
     return Number.isFinite(n) && n > 1 ? Math.min(20, Math.max(1, n)) : 1;
   };
   const wantChartZoom = () => !forced.matches && root.dataset.xxyyAveViewZoomChart === 'on' && getViewZoom() > 1;
-  const isEnabled = () => wantPalette() || wantChartZoom();
+  const isEnabled = () => !isTapDisabled() && (wantPalette() || wantChartZoom());
   const isHidden = () => typeof document !== 'undefined' && document.hidden === true;
 
   function stopTimer() {
@@ -469,6 +485,40 @@
       clearInterval(timer);
       timer = 0;
     }
+  }
+
+  function stopTimersAndRaf() {
+    stopTimer();
+    if (rafId && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(rafId); } catch {}
+      rafId = 0;
+    }
+    if (spaSyncTimer) {
+      clearTimeout(spaSyncTimer);
+      spaSyncTimer = 0;
+    }
+  }
+
+  function clearCaches() {
+    cachedChartPath = '';
+    cachedChartFrames = [];
+    cachedSpaNavPath = '';
+    cachedSpaNavEl = null;
+    cachedSpaNav = null;
+  }
+
+  function teardownDisabled() {
+    stopTimersAndRaf();
+    for (const f of [...sessions.keys()]) drop(f);
+    clearCaches();
+    try {
+      if (typeof document.querySelectorAll === 'function') {
+        for (const el of document.querySelectorAll('[data-xxav-chart], [data-xxav-preset-active]')) {
+          el.removeAttribute?.('data-xxav-chart');
+          el.removeAttribute?.('data-xxav-preset-active');
+        }
+      }
+    } catch {}
   }
 
   function isSameOriginChartSrc(rawSrc) {
@@ -512,13 +562,21 @@
   }
 
   function sync() {
+    if (isTapDisabled()) {
+      if (!wasTapDisabled || sessions.size > 0 || timer || rafId || spaSyncTimer) {
+        teardownDisabled();
+        wasTapDisabled = true;
+      }
+      return;
+    }
+    wasTapDisabled = false;
     if (!isEnabled()) {
       for (const f of [...sessions.keys()]) drop(f);
-      stopTimer();
+      stopTimersAndRaf();
       return;
     }
     if (isHidden()) {
-      stopTimer();
+      stopTimersAndRaf();
       return;
     }
 
@@ -527,12 +585,42 @@
     }
     if (!timer) {
       timer = setInterval(() => {
+        if (isTapDisabled()) {
+          teardownDisabled();
+          wasTapDisabled = true;
+          return;
+        }
         if (!isHidden()) sync();
       }, 1800);
     }
 
     const palette = wantPalette();
-    for (const f of document.querySelectorAll(selector)) {
+    const curPath = location.pathname || '';
+    let frames;
+    if (
+      cachedChartPath === curPath
+      && cachedChartFrames.length > 0
+      && cachedChartFrames.every(f => f && f.isConnected)
+    ) {
+      frames = cachedChartFrames;
+    } else {
+      frames = [...(document.querySelectorAll?.(selector) || [])];
+      const connected = [];
+      for (let i = 0; i < frames.length; i++) {
+        const cand = frames[i];
+        if (cand && cand.isConnected && isSameOriginChartSrc(cand.getAttribute?.('src') || '')) {
+          connected.push(cand);
+        }
+      }
+      if (connected.length > 0) {
+        cachedChartPath = curPath;
+        cachedChartFrames = connected;
+      } else {
+        cachedChartPath = '';
+        cachedChartFrames = [];
+      }
+    }
+    for (const f of frames) {
       try {
         const rawSrc = f.getAttribute('src') || '';
         if (!isSameOriginChartSrc(rawSrc)) continue;
@@ -622,9 +710,25 @@
   let lastSpaTs = 0;
 
   function findAveSpaNavigator() {
+    if (isTapDisabled()) return null;
+    const curPath = location.pathname || '';
+    if (
+      cachedSpaNav
+      && cachedSpaNavPath === curPath
+      && (!cachedSpaNavEl || cachedSpaNavEl.isConnected !== false)
+      && typeof cachedSpaNav.ref?.push === 'function'
+    ) {
+      return cachedSpaNav;
+    }
+    const cacheAndReturn = (navObj, nuxtNode) => {
+      cachedSpaNavPath = curPath;
+      cachedSpaNavEl = nuxtNode || null;
+      cachedSpaNav = navObj;
+      return navObj;
+    };
     try {
       if (window.$nuxt?.$router && typeof window.$nuxt.$router.push === 'function') {
-        return { kind: 'vue-router', ref: window.$nuxt.$router };
+        return cacheAndReturn({ kind: 'vue-router', ref: window.$nuxt.$router }, null);
       }
     } catch {}
     const nuxtEl = document.getElementById?.('__nuxt') || document.querySelector?.('#__nuxt') || null;
@@ -643,7 +747,7 @@
       ];
       for (const router of candidates) {
         if (router && typeof router.push === 'function') {
-          return { kind: 'vue-router', ref: router };
+          return cacheAndReturn({ kind: 'vue-router', ref: router }, nuxtEl);
         }
       }
       const provideObjs = [app?._context?.provides, vnode?.component?.appContext?.provides];
@@ -653,7 +757,7 @@
         for (const k of keys) {
           const val = prov[k];
           if (val && typeof val.push === 'function' && typeof val.replace === 'function' && 'currentRoute' in val) {
-            return { kind: 'vue-router', ref: val };
+            return cacheAndReturn({ kind: 'vue-router', ref: val }, nuxtEl);
           }
         }
       }
@@ -662,6 +766,7 @@
   }
 
   function spaNavigateAve(rawHref) {
+    if (isTapDisabled()) return false;
     const raw = String(rawHref || '').trim();
     if (!raw) return false;
     let u;
@@ -692,7 +797,8 @@
         const res = found.ref.push(targetPath);
         if (res && typeof res.catch === 'function') res.catch(() => {});
         root.setAttribute?.('data-xxav-spa-nav-ack', targetPath);
-        setTimeout(sync, 40);
+        if (spaSyncTimer) clearTimeout(spaSyncTimer);
+        spaSyncTimer = setTimeout(() => { spaSyncTimer = 0; sync(); }, 40);
         return true;
       } catch {}
     }
@@ -731,11 +837,13 @@
       } catch {}
     }
     root.setAttribute?.('data-xxav-spa-nav-ack', targetPath);
-    setTimeout(sync, 40);
+    if (spaSyncTimer) clearTimeout(spaSyncTimer);
+    spaSyncTimer = setTimeout(() => { spaSyncTimer = 0; sync(); }, 40);
     return true;
   }
 
   function onSpaNavEvent(ev) {
+    if (isTapDisabled()) return;
     const detailHref = typeof ev?.detail === 'string'
       ? ev.detail
       : (ev?.detail?.href || root.getAttribute?.('data-xxav-spa-nav') || root.dataset?.xxavSpaNav || '');
@@ -743,6 +851,14 @@
   }
 
   function handleRootMutation(records) {
+    if (isTapDisabled()) {
+      if (!wasTapDisabled || sessions.size > 0 || timer || rafId || spaSyncTimer) {
+        teardownDisabled();
+        wasTapDisabled = true;
+      }
+      return;
+    }
+    wasTapDisabled = false;
     const navAttr = root.getAttribute?.('data-xxav-spa-nav') || root.dataset?.xxavSpaNav || '';
     if (navAttr) spaNavigateAve(navAttr);
     else if (
@@ -759,17 +875,30 @@
 
   root.addEventListener?.('xxav:spa-nav', onSpaNavEvent);
   window.addEventListener('xxav:spa-nav', onSpaNavEvent);
+  document.addEventListener?.('xxyy:tap-enabled', ev => {
+    if (ev?.detail?.enabled === false) {
+      teardownDisabled();
+      wasTapDisabled = true;
+    } else {
+      wasTapDisabled = false;
+      sync();
+    }
+  });
   new MutationObserver(handleRootMutation).observe(root, {
     attributes: true,
-    attributeFilter: ['data-xxyy-ave-chart', 'data-xxyy-ave-view-zoom', 'data-xxyy-ave-view-zoom-chart', 'data-xxyy-ave-chart-density', 'data-xxyy-ave-trigger-preset', 'data-xxav-spa-nav', 'class']
+    attributeFilter: ['data-xxyy-tap-disabled', 'data-xxyy-ave-chart', 'data-xxyy-ave-view-zoom', 'data-xxyy-ave-view-zoom-chart', 'data-xxyy-ave-chart-density', 'data-xxyy-ave-trigger-preset', 'data-xxav-spa-nav', 'class']
   });
   document.addEventListener?.('visibilitychange', () => {
-    if (isHidden()) stopTimer();
+    if (isTapDisabled()) {
+      teardownDisabled();
+      wasTapDisabled = true;
+      return;
+    }
+    if (isHidden()) stopTimersAndRaf();
     else sync();
   });
   window.addEventListener('pagehide', () => {
-    stopTimer();
-    for (const f of [...sessions.keys()]) drop(f);
+    teardownDisabled();
   });
   window.addEventListener('pageshow', sync);
   sync();
